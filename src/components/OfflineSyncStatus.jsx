@@ -1,0 +1,288 @@
+import { View, Text, TouchableOpacity, Alert } from "react-native";
+import {
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Clock,
+  AlertTriangle,
+  CheckCircle,
+  Upload,
+  Download,
+} from "lucide-react-native";
+
+export function OfflineSyncStatus({
+  isOnline,
+  isSyncing,
+  syncError,
+  lastSyncTime,
+  pendingCount,
+  onForceSync,
+  onClearOfflineData,
+}) {
+  const formatLastSyncTime = (time) => {
+    if (!time) return "Never";
+    const now = new Date();
+    const diffMs = now - time;
+    const diffMinutes = Math.floor(diffMs / (1000 * 60));
+
+    if (diffMinutes < 1) return "Just now";
+    if (diffMinutes < 60) return `${diffMinutes}m ago`;
+    if (diffMinutes < 1440) return `${Math.floor(diffMinutes / 60)}h ago`;
+    return time.toLocaleDateString();
+  };
+
+  const handleClearData = () => {
+    Alert.alert(
+      "Clear Offline Data?",
+      "This will remove all pending sync operations and cached data. This action cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear Data",
+          style: "destructive",
+          onPress: onClearOfflineData,
+        },
+      ],
+    );
+  };
+
+  const getStatusColor = () => {
+    if (syncError) return "#EF4444"; // Red
+    if (!isOnline) return "#F59E0B"; // Yellow
+    if (isSyncing) return "#3B82F6"; // Blue
+    if (pendingCount > 0) return "#F59E0B"; // Yellow
+    return "#10B981"; // Green
+  };
+
+  const getStatusText = () => {
+    if (syncError) return "Sync Error";
+    if (!isOnline) return "Offline";
+    if (isSyncing) return "Syncing...";
+    if (pendingCount > 0) return `${pendingCount} Pending`;
+    return "Online";
+  };
+
+  const getStatusIcon = () => {
+    if (syncError) return <AlertTriangle size={20} color="#EF4444" />;
+    if (!isOnline) return <WifiOff size={20} color="#F59E0B" />;
+    if (isSyncing) return <RefreshCw size={20} color="#3B82F6" />;
+    if (pendingCount > 0) return <Upload size={20} color="#F59E0B" />;
+    return <CheckCircle size={20} color="#10B981" />;
+  };
+
+  return (
+    <View
+      style={{
+        backgroundColor: "white",
+        borderRadius: 12,
+        padding: 16,
+        marginBottom: 16,
+      }}
+    >
+      {/* Header */}
+      <View
+        style={{ flexDirection: "row", alignItems: "center", marginBottom: 16 }}
+      >
+        <View
+          style={{
+            width: 40,
+            height: 40,
+            backgroundColor: isOnline ? "#EEF2FF" : "#FEF3C7",
+            borderRadius: 20,
+            justifyContent: "center",
+            alignItems: "center",
+            marginRight: 12,
+          }}
+        >
+          {isOnline ? (
+            <Wifi size={20} color="#3B82F6" />
+          ) : (
+            <WifiOff size={20} color="#F59E0B" />
+          )}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 18, fontWeight: "600", color: "#111827" }}>
+            Sync Status
+          </Text>
+          <View
+            style={{ flexDirection: "row", alignItems: "center", marginTop: 4 }}
+          >
+            <View
+              style={{
+                width: 8,
+                height: 8,
+                backgroundColor: getStatusColor(),
+                borderRadius: 4,
+                marginRight: 8,
+              }}
+            />
+            <Text style={{ fontSize: 14, color: "#6B7280" }}>
+              {getStatusText()}
+            </Text>
+          </View>
+        </View>
+        <View style={{ alignItems: "center" }}>{getStatusIcon()}</View>
+      </View>
+
+      {/* Error Display */}
+      {syncError && (
+        <View
+          style={{
+            backgroundColor: "#FEF2F2",
+            borderColor: "#F87171",
+            borderWidth: 1,
+            borderRadius: 8,
+            padding: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Text style={{ color: "#DC2626", fontSize: 14, fontWeight: "500" }}>
+            Sync Error
+          </Text>
+          <Text style={{ color: "#DC2626", fontSize: 12, marginTop: 4 }}>
+            {syncError}
+          </Text>
+        </View>
+      )}
+
+      {/* Offline Warning */}
+      {!isOnline && (
+        <View
+          style={{
+            backgroundColor: "#FEF3C7",
+            borderColor: "#F59E0B",
+            borderWidth: 1,
+            borderRadius: 8,
+            padding: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Text style={{ color: "#92400E", fontSize: 14, fontWeight: "500" }}>
+            Working Offline
+          </Text>
+          <Text style={{ color: "#92400E", fontSize: 12, marginTop: 4 }}>
+            Your data will sync automatically when internet connection is
+            restored.
+          </Text>
+        </View>
+      )}
+
+      {/* Sync Information */}
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "space-between",
+          marginBottom: 16,
+        }}
+      >
+        <View>
+          <Text style={{ fontSize: 14, color: "#6B7280" }}>Last Sync</Text>
+          <Text
+            style={{
+              fontSize: 16,
+              fontWeight: "500",
+              color: "#111827",
+              marginTop: 2,
+            }}
+          >
+            {formatLastSyncTime(lastSyncTime)}
+          </Text>
+        </View>
+
+        <View style={{ alignItems: "flex-end" }}>
+          <Text style={{ fontSize: 14, color: "#6B7280" }}>Pending Items</Text>
+          <Text
+            style={{
+              fontSize: 16,
+              fontWeight: "500",
+              color: "#111827",
+              marginTop: 2,
+            }}
+          >
+            {pendingCount}
+          </Text>
+        </View>
+      </View>
+
+      {/* Action Buttons */}
+      <View style={{ flexDirection: "row", gap: 12 }}>
+        <TouchableOpacity
+          onPress={onForceSync}
+          disabled={isSyncing || !isOnline}
+          style={{
+            flex: 1,
+            backgroundColor: !isOnline || isSyncing ? "#D1D5DB" : "#3B82F6",
+            borderRadius: 8,
+            padding: 12,
+            alignItems: "center",
+            flexDirection: "row",
+            justifyContent: "center",
+            opacity: !isOnline || isSyncing ? 0.6 : 1,
+          }}
+        >
+          {isSyncing ? (
+            <RefreshCw size={16} color="white" style={{ marginRight: 8 }} />
+          ) : (
+            <Download size={16} color="white" style={{ marginRight: 8 }} />
+          )}
+          <Text
+            style={{
+              color: "white",
+              fontWeight: "600",
+              fontSize: 14,
+            }}
+          >
+            {isSyncing ? "Syncing..." : "Sync Now"}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={handleClearData}
+          style={{
+            flex: 1,
+            backgroundColor: "#EF4444",
+            borderRadius: 8,
+            padding: 12,
+            alignItems: "center",
+            flexDirection: "row",
+            justifyContent: "center",
+          }}
+        >
+          <AlertTriangle size={16} color="white" style={{ marginRight: 8 }} />
+          <Text
+            style={{
+              color: "white",
+              fontWeight: "600",
+              fontSize: 14,
+            }}
+          >
+            Clear Data
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Pending Operations Detail */}
+      {pendingCount > 0 && (
+        <View
+          style={{
+            marginTop: 16,
+            padding: 12,
+            backgroundColor: "#F9FAFB",
+            borderRadius: 8,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 12,
+              color: "#6B7280",
+              textAlign: "center",
+            }}
+          >
+            {pendingCount} operations waiting to sync: photos, locations, time
+            entries, and activity logs
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}

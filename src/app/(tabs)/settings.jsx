@@ -1,0 +1,328 @@
+import { View, Text, TouchableOpacity, ScrollView } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { useAuth } from "@/utils/auth/useAuth";
+import useUser from "@/utils/useUser";
+import { useLocationTracking } from "@/hooks/useLocationTracking";
+import { useOfflineSync } from "@/hooks/useOfflineSync";
+import { LocationControl } from "@/components/LocationControl";
+import { OfflineSyncStatus } from "@/components/OfflineSyncStatus";
+import { LogOut, User, Bluetooth, Wifi, Package } from "lucide-react-native";
+import { useState } from "react";
+import useBranding from "@/utils/useBranding";
+
+export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
+  const { signOut } = useAuth();
+  const { data: user } = useUser();
+  const { accent } = useBranding();
+
+  // Location tracking hook with all new features
+  const {
+    location,
+    isTracking,
+    hasPermission,
+    error: locationError,
+    manualOverride,
+    privacyMode,
+    batteryMode,
+    locationSettings,
+    requestPermissions,
+    getCurrentLocation,
+    startTracking,
+    stopTracking,
+    toggleManualControl,
+    togglePrivacyMode,
+    toggleBatteryMode,
+    getLocationConfig,
+  } = useLocationTracking(null, false); // Not tied to job, manual control only
+
+  // Offline sync functionality
+  const {
+    isOnline,
+    isSyncing,
+    syncError,
+    lastSyncTime,
+    pendingCount,
+    forceSync,
+    clearOfflineData,
+  } = useOfflineSync();
+
+  // Scanner controls (moved here from the Scanner tab)
+  const [isConnected, setIsConnected] = useState(false);
+  const [connectionType, setConnectionType] = useState("bluetooth");
+
+  const connectScanner = () => {
+    setIsConnected((prev) => !prev);
+  };
+
+  const clearScannerData = () => {
+    // This would clear any local cached scan data if maintained globally
+    // For now, this acts as a no-op UI confirmation point
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
+      <StatusBar style="dark" />
+
+      {/* Header */}
+      <View
+        style={{
+          backgroundColor: "#2563EB",
+          paddingTop: insets.top,
+          paddingBottom: 24,
+          paddingHorizontal: 20,
+        }}
+      >
+        <View style={{ marginTop: 16 }}>
+          <Text style={{ fontSize: 24, fontWeight: "bold", color: "#fff" }}>
+            Settings
+          </Text>
+        </View>
+      </View>
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: 16,
+          paddingBottom: insets.bottom + 20,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* User Info */}
+        <View
+          style={{
+            backgroundColor: "#fff",
+            borderRadius: 12,
+            padding: 16,
+            marginBottom: 16,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: "#2563EB",
+                alignItems: "center",
+                justifyContent: "center",
+                marginRight: 12,
+              }}
+            >
+              <User size={20} color="#fff" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text
+                style={{ fontSize: 16, fontWeight: "600", color: "#374151" }}
+              >
+                {user?.name || "User"}
+              </Text>
+              <Text style={{ fontSize: 14, color: "#6B7280", marginTop: 2 }}>
+                {user?.email}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Offline Sync Status */}
+        <OfflineSyncStatus
+          isOnline={isOnline}
+          isSyncing={isSyncing}
+          syncError={syncError}
+          lastSyncTime={lastSyncTime}
+          pendingCount={pendingCount}
+          onForceSync={forceSync}
+          onClearOfflineData={clearOfflineData}
+        />
+
+        {/* Location Control */}
+        <LocationControl
+          isTracking={isTracking}
+          hasPermission={hasPermission}
+          manualOverride={manualOverride}
+          privacyMode={privacyMode}
+          batteryMode={batteryMode}
+          error={locationError}
+          onToggleManualControl={toggleManualControl}
+          onTogglePrivacyMode={togglePrivacyMode}
+          onToggleBatteryMode={toggleBatteryMode}
+          onStartTracking={startTracking}
+          onStopTracking={stopTracking}
+          onRequestPermissions={requestPermissions}
+          locationConfig={getLocationConfig}
+        />
+
+        {/* Scanner Connection & Controls (moved from bottom tab) */}
+        <View
+          style={{
+            backgroundColor: "#FFFFFF",
+            borderRadius: 12,
+            padding: 16,
+            borderWidth: 1,
+            borderColor: "#E5E7EB",
+            marginBottom: 16,
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 18,
+              fontWeight: "600",
+              color: "#111827",
+              marginBottom: 16,
+            }}
+          >
+            Ring Scanner
+          </Text>
+
+          <View style={{ marginBottom: 16 }}>
+            <Text
+              style={{
+                fontSize: 16,
+                fontWeight: "600",
+                color: "#111827",
+                marginBottom: 8,
+              }}
+            >
+              Connection Type
+            </Text>
+            <View style={{ gap: 8 }}>
+              {[
+                {
+                  id: "bluetooth",
+                  label: "Bluetooth",
+                  icon: Bluetooth,
+                  desc: "Pair with device in Bluetooth settings",
+                },
+                {
+                  id: "wireless",
+                  label: "2.4G Wireless",
+                  icon: Wifi,
+                  desc: "Use included USB dongle",
+                },
+                {
+                  id: "usb",
+                  label: "USB Wired",
+                  icon: Package,
+                  desc: "Plug and play, no setup required",
+                },
+              ].map((option) => (
+                <TouchableOpacity
+                  key={option.id}
+                  onPress={() => setConnectionType(option.id)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    padding: 12,
+                    borderRadius: 8,
+                    backgroundColor:
+                      connectionType === option.id ? "#EBF8FF" : "#F9FAFB",
+                    borderWidth: 1,
+                    borderColor:
+                      connectionType === option.id ? accent : "#E5E7EB",
+                  }}
+                >
+                  <option.icon
+                    size={20}
+                    color={connectionType === option.id ? accent : "#6B7280"}
+                  />
+                  <View style={{ marginLeft: 12, flex: 1 }}>
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: "600",
+                        color:
+                          connectionType === option.id ? accent : "#111827",
+                      }}
+                    >
+                      {option.label}
+                    </Text>
+                    <Text
+                      style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}
+                    >
+                      {option.desc}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          <TouchableOpacity
+            onPress={connectScanner}
+            style={{
+              backgroundColor: accent,
+              paddingVertical: 12,
+              borderRadius: 8,
+              alignItems: "center",
+              marginBottom: 12,
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }}>
+              {isConnected ? "Disconnect Scanner" : "Connect Scanner"}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={clearScannerData}
+            style={{
+              backgroundColor: accent,
+              paddingVertical: 12,
+              borderRadius: 8,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }}>
+              Clear All Data
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Settings Options */}
+        <View
+          style={{
+            backgroundColor: "#fff",
+            borderRadius: 12,
+            marginBottom: 16,
+          }}
+        >
+          <TouchableOpacity
+            onPress={() => signOut()}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: 16,
+              borderBottomWidth: 1,
+              borderBottomColor: "#F3F4F6",
+            }}
+          >
+            <LogOut size={20} color="#EF4444" />
+            <Text
+              style={{
+                fontSize: 16,
+                color: "#EF4444",
+                marginLeft: 12,
+                fontWeight: "500",
+              }}
+            >
+              Sign Out
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* App Info */}
+        <View style={{ alignItems: "center", marginTop: 20 }}>
+          <Text style={{ fontSize: 12, color: "#9CA3AF" }}>
+            Field Service Manager v1.0
+          </Text>
+          {/* Show offline indicator in app info if needed */}
+          {!isOnline && (
+            <Text style={{ fontSize: 12, color: "#F59E0B", marginTop: 4 }}>
+              ● Working Offline
+            </Text>
+          )}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}

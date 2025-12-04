@@ -1,0 +1,139 @@
+import { View, Text, TouchableOpacity } from "react-native";
+import { PenTool } from "lucide-react-native";
+
+export function SignatureSection({ signatures, onGetSignature }) {
+  return (
+    <View
+      style={{
+        backgroundColor: "#fff",
+        borderRadius: 12,
+        padding: 16,
+        marginBottom: 16,
+        borderWidth: 2,
+        borderColor: "#7C3AED",
+      }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 16,
+        }}
+      >
+        <Text
+          style={{
+            fontSize: 16,
+            fontWeight: "600",
+            color: "#374151",
+          }}
+        >
+          🖊️ Customer Signatures ({signatures.length})
+        </Text>
+        <TouchableOpacity
+          onPress={onGetSignature}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            backgroundColor: "#7C3AED",
+            paddingHorizontal: 12,
+            paddingVertical: 8,
+            borderRadius: 8,
+          }}
+        >
+          <PenTool size={16} color="#fff" />
+          <Text
+            style={{
+              fontSize: 14,
+              color: "#fff",
+              marginLeft: 6,
+              fontWeight: "600",
+            }}
+          >
+            Get Signature
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {signatures.length > 0 ? (
+        signatures.map((signature) => (
+          <View
+            key={signature.id}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              paddingVertical: 12,
+              borderBottomWidth: 1,
+              borderBottomColor: "#F3F4F6",
+            }}
+          >
+            <PenTool size={16} color="#10B981" />
+            <View style={{ marginLeft: 12, flex: 1 }}>
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontWeight: "500",
+                  color: "#374151",
+                }}
+              >
+                {signature.signer_name}
+              </Text>
+              <Text style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}>
+                {new Date(signature.signed_at).toLocaleDateString()} at{" "}
+                {new Date(signature.signed_at).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </Text>
+            </View>
+            <View
+              style={{
+                backgroundColor: "#10B981",
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 4,
+              }}
+            >
+              <Text style={{ fontSize: 10, color: "#fff", fontWeight: "500" }}>
+                Signed
+              </Text>
+            </View>
+          </View>
+        ))
+      ) : (
+        <View
+          style={{
+            alignItems: "center",
+            paddingVertical: 24,
+            backgroundColor: "#F8FAFC",
+            borderRadius: 8,
+            marginBottom: 8,
+          }}
+        >
+          <PenTool size={32} color="#7C3AED" />
+          <Text
+            style={{
+              fontSize: 16,
+              color: "#7C3AED",
+              fontWeight: "600",
+              marginTop: 12,
+              textAlign: "center",
+            }}
+          >
+            No customer signatures yet
+          </Text>
+          <Text
+            style={{
+              fontSize: 14,
+              color: "#6B7280",
+              marginTop: 4,
+              textAlign: "center",
+            }}
+          >
+            Tap "Get Signature" to collect customer approval
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}

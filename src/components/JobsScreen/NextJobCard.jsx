@@ -1,0 +1,116 @@
+import { View, Text, TouchableOpacity, Linking } from "react-native";
+import {
+  Calendar,
+  MapPin,
+  Navigation as NavigationIcon,
+} from "lucide-react-native";
+
+export function NextJobCard({ nextJob }) {
+  const openDirections = (job) => {
+    if (!job) return;
+    const parts = [job.job_address, job.job_city, job.job_state, job.job_zip]
+      .filter(Boolean)
+      .join(", ");
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(parts)}`;
+    Linking.openURL(url).catch((e) => console.error("Failed to open maps", e));
+  };
+
+  return (
+    <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
+      <View
+        style={{
+          backgroundColor: "#FFFFFF",
+          borderRadius: 16,
+          padding: 16,
+          borderWidth: 1,
+          borderColor: "#E5E7EB",
+        }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <Text style={{ fontSize: 16, fontWeight: "700", color: "#111827" }}>
+            Next Job
+          </Text>
+          {nextJob && (
+            <TouchableOpacity
+              onPress={() => openDirections(nextJob)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                backgroundColor: "#3B82F6",
+                paddingVertical: 8,
+                paddingHorizontal: 12,
+                borderRadius: 10,
+              }}
+            >
+              <NavigationIcon size={16} color="#FFFFFF" />
+              <Text
+                style={{ color: "#FFFFFF", fontWeight: "700", marginLeft: 6 }}
+              >
+                Directions
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {!nextJob ? (
+          <Text style={{ color: "#6B7280", marginTop: 8 }}>
+            No upcoming jobs scheduled.
+          </Text>
+        ) : (
+          <View style={{ marginTop: 12 }}>
+            <Text style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}>
+              {nextJob.title}
+            </Text>
+            {nextJob.scheduled_start && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  marginTop: 6,
+                }}
+              >
+                <Calendar size={16} color="#6B7280" />
+                <Text style={{ fontSize: 14, color: "#6B7280", marginLeft: 8 }}>
+                  {new Date(nextJob.scheduled_start).toLocaleDateString()} at{" "}
+                  {new Date(nextJob.scheduled_start).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </Text>
+              </View>
+            )}
+            {nextJob.job_address && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  marginTop: 6,
+                }}
+              >
+                <MapPin size={16} color="#6B7280" />
+                <Text
+                  style={{
+                    fontSize: 14,
+                    color: "#6B7280",
+                    marginLeft: 8,
+                    flex: 1,
+                  }}
+                >
+                  {nextJob.job_address}
+                  {nextJob.job_city && `, ${nextJob.job_city}`}
+                  {nextJob.job_state && `, ${nextJob.job_state}`}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
