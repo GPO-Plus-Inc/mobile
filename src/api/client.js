@@ -1,0 +1,255 @@
+import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
+import { AuthRequiredError } from "./errors";
+import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
+
+const AUTH_TOKEN_PATH = "/v1/auth/token";
+const AUTH_REFRESH_PATH = "/v1/auth/refresh";
+const AUTH_LOGOUT_PATH = "/v1/auth/logout";
+
+function parseTokenPair(payload) {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Auth response was not JSON");
+  }
+  const accessToken = payload.accessToken ?? payload.access_token;
+  const refreshToken = payload.refreshToken ?? payload.refresh_token;
+  if (!accessToken || !refreshToken) {
+    throw new Error("Auth response was missing tokens");
+  }
+  const user = payload.user ?? null;
+  return {
+    accessToken: String(accessToken),
+    refreshToken: String(refreshToken),
+    user,
+  };
+}
+
+function mergeHeaders(initHeaders, accessToken) {
+  const headers = new Headers(initHeaders || undefined);
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  } else {
+    headers.delete("Authorization");
+  }
+  return headers;
+}
+
+// Capture the platform fetch at module load, before src/__create/polyfills
+// replaces globalThis.fetch with the app wrapper. Using the live global at
+// request time would recurse through that wrapper.
+const defaultFetch = globalThis.fetch.bind(globalThis);
+
+function getRawFetch(fetchImpl) {
+  return fetchImpl || defaultFetch;
+}
+
+export function createApiClient({
+  fetchImpl,
+  storage = defaultTokenStorage,
+  getBaseUrl = getApiBaseUrl,
+  onForcedSignOut,
+} = {}) {
+  let refreshInFlight = null;
+  let signedOut = false;
+  const forcedSignOutListeners = new Set();
+
+  if (typeof onForcedSignOut === "function") {
+    forcedSignOutListeners.add(onForcedSignOut);
+  }
+
+  function subscribeForcedSignOut(listener) {
+    forcedSignOutListeners.add(listener);
+    return () => forcedSignOutListeners.delete(listener);
+  }
+
+  async function notifyForcedSignOut() {
+    for (const listener of [...forcedSignOutListeners]) {
+      try {
+        await listener();
+      } catch {
+        // Listeners must not block wipe / sign-out.
+      }
+    }
+  }
+
+  async function logoutOnServer() {
+    const fetchFn = getRawFetch(fetchImpl);
+    let accessToken = null;
+    let refreshToken = null;
+    try {
+      accessToken = await storage.getAccessToken();
+      refreshToken = await storage.getRefreshToken();
+    } catch {
+      accessToken = null;
+      refreshToken = null;
+    }
+    try {
+      const url = resolveApiUrl(AUTH_LOGOUT_PATH, getBaseUrl());
+      const headers = mergeHeaders(
+        { Accept: "application/json", "Content-Type": "application/json" },
+        accessToken,
+      );
+      await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+      });
+    } catch {
+      // Best-effort revoke. Local wipe still happens.
+    }
+  }
+
+  async function wipeSession() {
+    signedOut = true;
+    refreshInFlight = null;
+    await storage.wipe();
+  }
+
+  async function forceSignOut() {
+    try {
+      await logoutOnServer();
+    } finally {
+      await wipeSession();
+      await notifyForcedSignOut();
+    }
+    throw new AuthRequiredError();
+  }
+
+  async function refreshSession() {
+    if (refreshInFlight) {
+      return refreshInFlight;
+    }
+    refreshInFlight = (async () => {
+      const fetchFn = getRawFetch(fetchImpl);
+      const refreshToken = await storage.getRefreshToken();
+      if (!refreshToken) {
+        await forceSignOut();
+      }
+      const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
+      const headers = new Headers({
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      });
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (response.status === 401) {
+        // Reuse of a rotated refresh token revokes the session family.
+        await forceSignOut();
+      }
+      if (!response.ok) {
+        throw new Error(`Token refresh failed (${response.status})`);
+      }
+      const payload = await response.json();
+      const pair = parseTokenPair(payload);
+      // Save the new pair before discarding the old values.
+      await storage.saveTokenPair(pair);
+      signedOut = false;
+      return pair;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+    return refreshInFlight;
+  }
+
+  async function signIn({ username, email, password } = {}) {
+    signedOut = false;
+    const fetchFn = getRawFetch(fetchImpl);
+    const url = resolveApiUrl(AUTH_TOKEN_PATH, getBaseUrl());
+    const response = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        username: username ?? email,
+        email,
+        password,
+      }),
+    });
+    if (!response.ok) {
+      let message = "Sign in failed";
+      try {
+        const payload = await response.json();
+        if (payload && typeof payload.error === "string") {
+          message = payload.error;
+        } else if (payload && typeof payload.message === "string") {
+          message = payload.message;
+        }
+      } catch {
+        // Keep the generic message. Never include tokens in errors.
+      }
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+    const payload = await response.json();
+    const pair = parseTokenPair(payload);
+    await storage.saveTokenPair(pair);
+    return { user: pair.user };
+  }
+
+  async function logout() {
+    try {
+      await logoutOnServer();
+    } finally {
+      await wipeSession();
+    }
+  }
+
+  async function request(path, init = {}) {
+    const fetchFn = getRawFetch(fetchImpl);
+    const url = resolveApiUrl(path, getBaseUrl());
+    const skipAuth = isAuthPath(url);
+
+    const send = async (accessToken) => {
+      const headers = mergeHeaders(init.headers, skipAuth ? null : accessToken);
+      return fetchFn(url, { ...init, headers });
+    };
+
+    if (skipAuth) {
+      return send(null);
+    }
+
+    if (signedOut) {
+      throw new AuthRequiredError();
+    }
+
+    let accessToken = await storage.getAccessToken();
+    let response = await send(accessToken);
+
+    if (response.status !== 401) {
+      return response;
+    }
+
+    try {
+      await refreshSession();
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        throw error;
+      }
+      throw error;
+    }
+
+    accessToken = await storage.getAccessToken();
+    response = await send(accessToken);
+    if (response.status === 401) {
+      await forceSignOut();
+    }
+    return response;
+  }
+
+  return {
+    signIn,
+    logout,
+    request,
+    refreshSession,
+    forceSignOut,
+    subscribeForcedSignOut,
+    wipeSession,
+  };
+}
+
+export const apiClient = createApiClient();

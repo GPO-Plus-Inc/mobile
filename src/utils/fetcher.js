@@ -1,4 +1,4 @@
-import { useAuthStore } from "@/utils/auth/store";
+import { apiClient, isAuthRequiredError } from "@/api";
 
 export async function fetchWithAuth(
   input,
@@ -7,13 +7,9 @@ export async function fetchWithAuth(
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeout);
   try {
-    const { auth } = useAuthStore.getState();
-    const authHeaders = auth?.token
-      ? { Authorization: `Bearer ${auth.token}` }
-      : {};
-    const res = await fetch(input, {
+    const res = await apiClient.request(input, {
       method,
-      headers: { ...authHeaders, ...headers },
+      headers,
       signal: controller.signal,
       ...init,
     });
@@ -21,10 +17,15 @@ export async function fetchWithAuth(
     let data;
     try {
       data = text ? JSON.parse(text) : {};
-    } catch (e) {
+    } catch {
       data = { raw: text };
     }
     return { ok: res.ok, status: res.status, data };
+  } catch (error) {
+    if (isAuthRequiredError(error)) {
+      return { ok: false, status: 401, data: { error: "Sign in required" } };
+    }
+    throw error;
   } finally {
     clearTimeout(id);
   }
