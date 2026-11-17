@@ -10,6 +10,9 @@ import { createApiClient } from "../src/api/client";
 import { AuthRequiredError } from "../src/api/errors";
 import { createSecureStoreAdapter, ACCESS_KEY, REFRESH_KEY } from "../src/api/tokenStorage";
 import { normalizeApiBaseUrl, resolveApiUrl } from "../src/api/config";
+import { parseProfile, parseFeatureFlags, isFeatureEnabled } from "../src/api/session";
+import { useAuthStore } from "../src/utils/auth/store";
+import { getFeatureFlag } from "../src/utils/useFeatureFlag";
 import * as SecureStore from "expo-secure-store";
 
 const BASE = "https://api.example.test";
@@ -58,6 +61,45 @@ function createClient(fetchImpl, storage, extras = {}) {
   });
 }
 
+const DEFAULT_ME = {
+  user: { id: "u1", name: "Pat", organization_id: "org-1" },
+  role: { name: "Technician" },
+  permissions: ["jobs.read"],
+};
+
+const DEFAULT_BOOTSTRAP = {
+  featureFlags: { dsd: false },
+};
+
+const PARSED_PROFILE = {
+  id: "u1",
+  name: "Pat",
+  role: "Technician",
+  organizationId: "org-1",
+  permissions: ["jobs.read"],
+};
+
+function withSessionRoutes(handler, { me = DEFAULT_ME, bootstrap = DEFAULT_BOOTSTRAP } = {}) {
+  return async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/v1/me")) {
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (!auth) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return jsonResponse(me);
+    }
+    if (path.endsWith("/v1/bootstrap")) {
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (!auth) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+      return jsonResponse(bootstrap);
+    }
+    return handler(url, init);
+  };
+}
+
 describe("normalizeApiBaseUrl", () => {
   it("accepts HTTPS origins", () => {
     expect(normalizeApiBaseUrl("https://api.example.test/")).toBe(
@@ -95,7 +137,7 @@ describe("resolveApiUrl", () => {
 describe("createApiClient", () => {
   it("signs in via POST /v1/auth/token and persists snake_case or camelCase tokens", async () => {
     const storage = memoryStorage();
-    const fetchImpl = jest.fn(async (url, init) => {
+    const fetchImpl = jest.fn(withSessionRoutes(async (url, init) => {
       expect(url).toBe(`${BASE}/v1/auth/token`);
       expect(init.method).toBe("POST");
       expect(init.headers["Content-Type"]).toBe("application/json");
@@ -106,10 +148,24 @@ describe("createApiClient", () => {
         refresh_token: "refresh-1",
         user: { id: "u1", name: "Pat" },
       });
-    });
+    }));
     const client = createClient(fetchImpl, storage);
     const result = await client.signIn({ username: "pat", password: "secret" });
-    expect(result.user).toEqual({ id: "u1", name: "Pat" });
+    expect(result.profile).toEqual(PARSED_PROFILE);
+    expect(result.user).toEqual(PARSED_PROFILE);
+    expect(result.flags).toEqual({ dsd: false });
+    const urls = fetchImpl.mock.calls.map(([url]) => String(url));
+    expect(urls).toEqual([
+      `${BASE}/v1/auth/token`,
+      `${BASE}/v1/me`,
+      `${BASE}/v1/bootstrap`,
+    ]);
+    expect(new Headers(fetchImpl.mock.calls[1][1].headers).get("Authorization")).toBe(
+      "Bearer access-1",
+    );
+    expect(new Headers(fetchImpl.mock.calls[2][1].headers).get("Authorization")).toBe(
+      "Bearer access-1",
+    );
     expect(storage.data).toEqual({
       accessToken: "access-1",
       refreshToken: "refresh-1",
@@ -248,8 +304,9 @@ describe("createApiClient", () => {
       accessToken: "access-1",
       refreshToken: "refresh-1",
     });
-    const fetchImpl = jest.fn(async (url) => {
+    const fetchImpl = jest.fn(async (url, init) => {
       if (url.endsWith("/v1/auth/logout")) {
+        expect(new Headers(init.headers).get("Authorization")).toBe("Bearer access-1");
         return jsonResponse({ ok: true }, 204);
       }
       return jsonResponse({ error: "unexpected" }, 500);
@@ -260,6 +317,9 @@ describe("createApiClient", () => {
     expect(storage.data.refreshToken).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(String(fetchImpl.mock.calls[0][0])).toBe(`${BASE}/v1/auth/logout`);
+    expect(new Headers(fetchImpl.mock.calls[0][1].headers).get("Authorization")).toBe(
+      "Bearer access-1",
+    );
   });
 
   it("wipes storage if logout request fails", async () => {
@@ -280,16 +340,23 @@ describe("createApiClient", () => {
       accessToken: "stale",
       refreshToken: "stale-r",
     });
-    const fetchImpl = jest.fn(async (url, init) => {
-      expect(new Headers(init.headers).get("Authorization")).toBeNull();
-      return jsonResponse({
-        accessToken: "access-2",
-        refreshToken: "refresh-2",
-        user: { id: "u2" },
-      });
-    });
+    const fetchImpl = jest.fn(withSessionRoutes(async (url, init) => {
+      if (String(url).endsWith("/v1/auth/token")) {
+        expect(new Headers(init.headers).get("Authorization")).toBeNull();
+        return jsonResponse({
+          accessToken: "access-2",
+          refreshToken: "refresh-2",
+          user: { id: "u2" },
+        });
+      }
+      return jsonResponse({ error: "unexpected" }, 500);
+    }));
     const client = createClient(fetchImpl, storage);
     await client.signIn({ username: "pat", password: "secret" });
+    const tokenCall = fetchImpl.mock.calls.find(([url]) =>
+      String(url).endsWith("/v1/auth/token"),
+    );
+    expect(new Headers(tokenCall[1].headers).get("Authorization")).toBeNull();
   });
 });
 
@@ -323,5 +390,151 @@ describe("createSecureStoreAdapter", () => {
     // The test module mock is unused here; assert we did not write to it either
     // with a jwt key from the retired store.
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("session profile and feature flags", () => {
+  it("parses id, name, role, organizationId, and permissions from GET /v1/me", () => {
+    expect(
+      parseProfile({
+        user: { id: "u9", name: "Alex", organization_id: "org-9" },
+        role: { name: "DSD Driver" },
+        permissions: ["dsd.load"],
+      }),
+    ).toEqual({
+      id: "u9",
+      name: "Alex",
+      role: "DSD Driver",
+      organizationId: "org-9",
+      permissions: ["dsd.load"],
+    });
+    expect(
+      parseProfile({
+        id: "u8",
+        name: "Sam",
+        role: "Technician",
+        organizationId: "org-8",
+        permissions: [],
+      }),
+    ).toEqual({
+      id: "u8",
+      name: "Sam",
+      role: "Technician",
+      organizationId: "org-8",
+      permissions: [],
+    });
+  });
+
+  it("parses feature flags including dsd from GET /v1/bootstrap shapes", () => {
+    expect(parseFeatureFlags({ featureFlags: { dsd: true, qbo: false } })).toEqual({
+      dsd: true,
+      qbo: false,
+    });
+    expect(parseFeatureFlags({ feature_flags: { dsd: true } })).toEqual({ dsd: true });
+    expect(parseFeatureFlags({ flags: { dsd: "on" } })).toEqual({ dsd: "on" });
+    expect(parseFeatureFlags({ features: [{ name: "dsd", enabled: true }] })).toEqual({
+      dsd: true,
+    });
+    expect(parseFeatureFlags({ attendance: { status: "clocked_out" } })).toEqual({});
+  });
+
+  it("treats a missing or off dsd flag as disabled", () => {
+    expect(isFeatureEnabled({}, "dsd")).toBe(false);
+    expect(isFeatureEnabled({ dsd: false }, "dsd")).toBe(false);
+    expect(isFeatureEnabled({ dsd: true }, "dsd")).toBe(true);
+    expect(isFeatureEnabled({ dsd: "on" }, "dsd")).toBe(true);
+  });
+
+  it("loads profile then flags with Bearer after sign-in, and on start when a token already exists", async () => {
+    const storage = memoryStorage();
+    const fetchImpl = jest.fn(
+      withSessionRoutes(
+        async (url, init) => {
+          if (String(url).endsWith("/v1/auth/token")) {
+            return jsonResponse({
+              accessToken: "access-1",
+              refreshToken: "refresh-1",
+            });
+          }
+          return jsonResponse({ error: "unexpected" }, 500);
+        },
+        { bootstrap: { featureFlags: { dsd: true } } },
+      ),
+    );
+    const client = createClient(fetchImpl, storage);
+    const signedIn = await client.signIn({ username: "pat", password: "secret" });
+    expect(signedIn.profile).toEqual(PARSED_PROFILE);
+    expect(signedIn.flags).toEqual({ dsd: true });
+
+    // Simulate app start with tokens already in secure storage.
+    const existing = memoryStorage({
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+    });
+    const startFetch = jest.fn(
+      withSessionRoutes(async () => jsonResponse({ error: "unexpected" }, 500), {
+        bootstrap: { flags: { dsd: true } },
+      }),
+    );
+    const started = createClient(startFetch, existing);
+    const session = await started.loadSession();
+    expect(session.profile).toEqual(PARSED_PROFILE);
+    expect(session.flags).toEqual({ dsd: true });
+    expect(startFetch.mock.calls.map(([url]) => String(url))).toEqual([
+      `${BASE}/v1/me`,
+      `${BASE}/v1/bootstrap`,
+    ]);
+    for (const [, init] of startFetch.mock.calls) {
+      expect(new Headers(init.headers).get("Authorization")).toBe("Bearer access-1");
+    }
+  });
+
+  it("keeps profile and flags in non-token state and hides dsd until the server turns it on", () => {
+    useAuthStore.getState().clearAuth();
+    expect(getFeatureFlag("dsd")).toBe(false);
+
+    useAuthStore.getState().setAuth({
+      isAuthenticated: true,
+      user: PARSED_PROFILE,
+      featureFlags: { dsd: false },
+    });
+    const state = useAuthStore.getState();
+    expect(state.user).toEqual(PARSED_PROFILE);
+    expect(state.auth).toEqual({ user: PARSED_PROFILE });
+    expect(state.auth.jwt).toBeUndefined();
+    expect(state.auth.token).toBeUndefined();
+    expect(state.featureFlags).toEqual({ dsd: false });
+    expect(JSON.stringify(state)).not.toMatch(/access-1|refresh-1|Bearer/);
+    expect(getFeatureFlag("dsd")).toBe(false);
+
+    useAuthStore.getState().setFeatureFlags({ dsd: true });
+    expect(getFeatureFlag("dsd")).toBe(true);
+
+    useAuthStore.getState().clearAuth();
+    expect(getFeatureFlag("dsd")).toBe(false);
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+
+  it("leaves flags off when bootstrap fails so DSD UI stays hidden", async () => {
+    const storage = memoryStorage({
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+    });
+    const fetchImpl = jest.fn(async (url, init) => {
+      expect(new Headers(init.headers).get("Authorization")).toBe("Bearer access-1");
+      if (String(url).endsWith("/v1/me")) {
+        return jsonResponse(DEFAULT_ME);
+      }
+      if (String(url).endsWith("/v1/bootstrap")) {
+        return jsonResponse({ error: "mock not ready" }, 503);
+      }
+      return jsonResponse({ error: "unexpected" }, 500);
+    });
+    const client = createClient(fetchImpl, storage);
+    const session = await client.loadSession();
+    expect(session.profile).toEqual(PARSED_PROFILE);
+    expect(session.flags).toEqual({});
+    expect(isFeatureEnabled(session.flags, "dsd")).toBe(false);
   });
 });

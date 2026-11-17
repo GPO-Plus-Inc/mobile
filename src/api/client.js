@@ -1,5 +1,6 @@
 import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
 import { AuthRequiredError } from "./errors";
+import { parseFeatureFlags, parseProfile } from "./session";
 import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
 
 const AUTH_TOKEN_PATH = "/v1/auth/token";
@@ -71,7 +72,10 @@ export function createApiClient({
     }
   }
 
-  async function logoutOnServer() {
+  // POST /v1/auth/logout requires Authorization: Bearer. If the access
+  // token is missing and allowRefresh is set, try one refresh first.
+  // Never refresh from forceSignOut (the refresh token may already be revoked).
+  async function logoutOnServer({ allowRefresh = false } = {}) {
     const fetchFn = getRawFetch(fetchImpl);
     let accessToken = null;
     let refreshToken = null;
@@ -81,6 +85,17 @@ export function createApiClient({
     } catch {
       accessToken = null;
       refreshToken = null;
+    }
+    if (!accessToken && allowRefresh && refreshToken) {
+      try {
+        await refreshSession();
+        accessToken = await storage.getAccessToken();
+      } catch {
+        accessToken = await storage.getAccessToken().catch(() => null);
+      }
+    }
+    if (!accessToken) {
+      return;
     }
     try {
       const url = resolveApiUrl(AUTH_LOGOUT_PATH, getBaseUrl());
@@ -106,7 +121,7 @@ export function createApiClient({
 
   async function forceSignOut() {
     try {
-      await logoutOnServer();
+      await logoutOnServer({ allowRefresh: false });
     } finally {
       await wipeSession();
       await notifyForcedSignOut();
@@ -188,12 +203,42 @@ export function createApiClient({
     const payload = await response.json();
     const pair = parseTokenPair(payload);
     await storage.saveTokenPair(pair);
-    return { user: pair.user };
+    const session = await loadSession();
+    return {
+      user: session.profile,
+      profile: session.profile,
+      flags: session.flags,
+    };
+  }
+
+  async function loadSession() {
+    const meResponse = await request("/v1/me", { method: "GET" });
+    if (!meResponse.ok) {
+      throw new Error(`Failed to load profile (${meResponse.status})`);
+    }
+    const mePayload = await meResponse.json();
+    const profile = parseProfile(mePayload);
+
+    let flags = {};
+    try {
+      const bootstrapResponse = await request("/v1/bootstrap", { method: "GET" });
+      if (bootstrapResponse.ok) {
+        const bootstrapPayload = await bootstrapResponse.json();
+        flags = parseFeatureFlags(bootstrapPayload);
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        throw error;
+      }
+      // Flags default to off so DSD UI stays hidden until bootstrap succeeds.
+      flags = {};
+    }
+    return { profile, flags };
   }
 
   async function logout() {
     try {
-      await logoutOnServer();
+      await logoutOnServer({ allowRefresh: true });
     } finally {
       await wipeSession();
     }
@@ -245,6 +290,7 @@ export function createApiClient({
     signIn,
     logout,
     request,
+    loadSession,
     refreshSession,
     forceSignOut,
     subscribeForcedSignOut,

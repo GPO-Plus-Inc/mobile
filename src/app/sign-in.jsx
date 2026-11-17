@@ -29,7 +29,8 @@ export default function SignInScreen() {
       const result = await apiClient.signIn({ username, password });
       useAuthStore.getState().setAuth({
         isAuthenticated: true,
-        user: result.user ?? null,
+        user: result.profile ?? result.user ?? null,
+        featureFlags: result.flags ?? {},
       });
       if (router.canGoBack()) {
         router.back();

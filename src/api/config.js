@@ -40,6 +40,7 @@ export function resolveApiUrl(path, baseUrl) {
   return `${base}${suffix}`;
 }
 
+// Unauthenticated auth routes only. POST /v1/auth/logout requires a Bearer token.
 export function isAuthPath(url) {
-  return /\/v1\/auth\/(token|refresh|logout)(\/|\?|$)/.test(url);
+  return /\/v1\/auth\/(token|refresh)(\/|\?|$)/.test(url);
 }

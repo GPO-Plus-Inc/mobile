@@ -26,21 +26,18 @@ export const useAuth = () => {
         user: useAuthStore.getState().user,
       });
       try {
-        const res = await apiClient.request("/v1/me");
-        if (res.ok) {
-          const body = await res.json();
-          const profile = body?.user ?? body;
-          useAuthStore.getState().setAuth({
-            isAuthenticated: true,
-            user: profile,
-          });
-        }
+        const session = await apiClient.loadSession();
+        useAuthStore.getState().setAuth({
+          isAuthenticated: true,
+          user: session.profile,
+          featureFlags: session.flags,
+        });
       } catch (error) {
         if (isAuthRequiredError(error)) {
           useAuthStore.getState().clearAuth();
         }
         // Network or missing-mock errors keep the local session flag; the
-        // next API call will refresh or force sign-out.
+        // next API call will refresh or force sign-out. Flags stay off.
       }
     } catch {
       useAuthStore.getState().clearAuth();
