@@ -4,6 +4,6 @@ When this branch is opened as a PR on the Prism monorepo (where this app lives a
 
 `.github/workflows/mobile-android.yml`
 
-Origin does not run this file by itself. Connect a CI app (Depot or Buildkite) from the Origin repo Apps tab. Both can run GitHub Actions-style workflows; Depot may later copy this file into `.depot/workflows/`. Re-enter CI secrets on that app — they do not sync from GitHub.
+Origin CI goes through Depot or Buildkite, not natively. Connect one of those apps from the Origin repo Apps tab and enter secrets there — they do not sync from GitHub.
 
-Do not put `EXPO_TOKEN` or the Play service-account JSON in this repo.
+The workflow uses exactly one CI secret, `EXPO_TOKEN` (EAS robot token). The source of truth is AWS Secrets Manager `prismplus/ci/EXPO_TOKEN`. The Play service-account JSON is stored in EAS, not in CI. Do not put tokens or key files in this repo.

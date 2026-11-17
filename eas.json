@@ -14,6 +14,9 @@
       "credentialsSource": "remote",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://stage.prismplus.ai/api/v1"
       }
     },
     "production": {
@@ -23,7 +26,7 @@
         "buildType": "app-bundle"
       },
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "TODO_REPLACE_WITH_HTTPS_PRODUCTION_API_BASE_URL"
+        "EXPO_PUBLIC_API_BASE_URL": "https://api.prismplus.ai/v1"
       }
     }
   },
@@ -31,8 +34,7 @@
     "production": {
       "android": {
         "track": "internal",
-        "releaseStatus": "draft",
-        "serviceAccountKeyPath": "$GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH"
+        "releaseStatus": "draft"
       }
     }
   }

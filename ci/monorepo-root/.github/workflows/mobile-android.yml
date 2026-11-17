@@ -1,24 +1,26 @@
 # GitHub Actions-compatible workflow for the Prism monorepo.
 # Place this file at the monorepo root: .github/workflows/mobile-android.yml
-# Origin-hosted repos run this through a CI app (Depot or Buildkite), not natively.
-# Secrets (set in the CI app / Platform secrets manager, never in the repo):
-#   EXPO_TOKEN
-#   GOOGLE_PLAY_SERVICE_ACCOUNT_KEY  (the service-account JSON body)
+# Origin-hosted repos run this through Depot or Buildkite, not natively.
+# Enter secrets on that CI app (they do not sync from GitHub).
 
 name: Mobile Android
+
+# CI uses exactly one secret, EXPO_TOKEN (EAS robot token).
+# Source of truth: AWS Secrets Manager prismplus/ci/EXPO_TOKEN.
+# This GitHub Actions line can be swapped for the Origin CI equivalent
+# when the workflow runs on Depot or Buildkite.
+env:
+  EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
 
 on:
   pull_request:
     paths:
       - "apps/mobile/**"
       - ".github/workflows/mobile-android.yml"
-  push:
-    tags:
-      - "mobile-android-v*"
   workflow_dispatch:
     inputs:
       submit:
-        description: "After a successful production EAS build, also run eas submit (Play internal track, draft only)"
+        description: "After a successful production EAS build, also run eas submit (Play internal track, draft only). Uses the Google service account key stored in EAS, not a CI secret."
         type: boolean
         default: false
 
@@ -54,11 +56,9 @@ jobs:
         run: npx expo export --platform android --output-dir /tmp/prism-mobile-android-export
 
   eas-production-android:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/mobile-android-v'))
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: mobile-android-production
-    env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -80,39 +80,18 @@ jobs:
       - name: Require Expo token
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
-            echo "EXPO_TOKEN is not set. Platform must add it as a CI secret after Bryan generates it."
+            echo "EXPO_TOKEN is not set. Platform must provide the EAS robot token from AWS Secrets Manager prismplus/ci/EXPO_TOKEN as a CI secret."
             exit 1
           fi
         working-directory: .
 
       - name: EAS production Android build
-        # Do not run this workflow until Platform has set the Expo owner, EAS projectId,
-        # and EXPO_PUBLIC_API_BASE_URL TODO in eas.json. This step is defined only;
-        # triggering it is a later Platform action.
+        # Manual dispatch only. Do not trigger until Platform has set the Expo
+        # owner and EAS projectId. The Play service-account key is stored in EAS
+        # (eas credentials > Android > Google Service Account key for submissions),
+        # not in CI.
         run: eas build --platform android --profile production --non-interactive
 
-      - name: Materialize Play service account key
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.submit }}
-        env:
-          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
-        run: |
-          if [ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT_KEY" ]; then
-            echo "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY is not set. Cannot submit."
-            exit 1
-          fi
-          KEY_PATH="$(mktemp /tmp/play-service-account.XXXXXX.json)"
-          printf '%s' "$GOOGLE_PLAY_SERVICE_ACCOUNT_KEY" > "$KEY_PATH"
-          chmod 600 "$KEY_PATH"
-          echo "GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
-        working-directory: .
-
       - name: EAS submit (Play internal track, draft)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.submit }}
+        if: ${{ inputs.submit }}
         run: eas submit --platform android --profile production --non-interactive
-        # serviceAccountKeyPath in eas.json is the env reference
-        # $GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, not a file in the repo.
-
-      - name: Remove service account key from the runner
-        if: always() && env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH != ''
-        run: rm -f "$GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH"
-        working-directory: .
