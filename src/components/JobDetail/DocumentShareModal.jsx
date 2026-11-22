@@ -21,7 +21,14 @@ import {
   Download,
 } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { v1, describeFailure } from "@/api/v1";
+import { newIdempotencyKey } from "@/api/client";
+import { resolveApiUrl } from "@/api/config";
+import {
+  PDF_DOWNLOAD_ENABLED,
+  SMS_DOCUMENT_SHARE_ENABLED,
+} from "@/utils/featureLocks";
 
 export function DocumentShareModal({
   visible,
@@ -38,6 +45,7 @@ export function DocumentShareModal({
   const [recipient, setRecipient] = useState("");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
+  const idemKey = useRef(newIdempotencyKey());
 
   const documentInfo = {
     "service-report": {
@@ -85,26 +93,22 @@ export function DocumentShareModal({
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim())) {
+      Alert.alert("Error", "Please enter a valid email address.");
+      return;
+    }
+
     setSending(true);
     try {
-      const response = await fetch("/api/send-document", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          documentType: documentType,
-          documentId: document?.id,
-          method: sendingMethod,
-          recipient: recipient.trim(),
-          message: message.trim(),
-          clientName: clientName,
-        }),
-      });
+      // Strict /v1 body: { documentId, channel: "email", to }. One key per open
+      // dialog, so a retry after a 502 reuses it.
+      const result = await v1.sendDocument(
+        { documentId: document?.id, to: recipient.trim() },
+        { idempotencyKey: idemKey.current },
+      );
 
-      const result = await response.json();
-
-      if (result.success) {
+      if (result.ok && result.data?.success !== false) {
+        idemKey.current = newIdempotencyKey();
         // Call activity logging callback if provided
         onDocumentShared?.(
           documentType,
@@ -119,7 +123,7 @@ export function DocumentShareModal({
           [{ text: "OK", onPress: onClose }],
         );
       } else {
-        throw new Error(result.error || "Failed to send document");
+        throw new Error(describeFailure(result, "sending documents").message);
       }
     } catch (error) {
       console.error("Error sending document:", error);
@@ -138,11 +142,11 @@ export function DocumentShareModal({
 
       const pdfEndpoint =
         documentType === "service-report"
-          ? `/api/service-reports/${document?.id}/pdf`
-          : `/api/invoices/${document?.id}/pdf`;
+          ? v1.pdfPath("service-report", document?.id)
+          : v1.pdfPath("invoice", document?.id);
 
       // For mobile, we'll open the PDF in the browser
-      const fullUrl = `${process.env.EXPO_PUBLIC_BASE_URL}${pdfEndpoint}`;
+      const fullUrl = resolveApiUrl(pdfEndpoint);
 
       // You might want to use expo-sharing or expo-file-system here for better file handling
       Alert.alert(
@@ -343,7 +347,8 @@ export function DocumentShareModal({
                   </View>
                 </TouchableOpacity>
 
-                {/* SMS Option */}
+                {SMS_DOCUMENT_SHARE_ENABLED && (
+                
                 <TouchableOpacity
                   onPress={() => handleMethodSelect("sms")}
                   style={{
@@ -383,8 +388,10 @@ export function DocumentShareModal({
                     </Text>
                   </View>
                 </TouchableOpacity>
+                )}
 
-                {/* Download Option */}
+                {PDF_DOWNLOAD_ENABLED && (
+                
                 <TouchableOpacity
                   onPress={handleDownload}
                   disabled={sending}
@@ -430,6 +437,7 @@ export function DocumentShareModal({
                     </Text>
                   </View>
                 </TouchableOpacity>
+                )}
               </View>
             ) : (
               /* Send Form */

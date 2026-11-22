@@ -10,6 +10,8 @@ import {
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
+import { v1 } from "@/api/v1";
+import { PLANOGRAM_GRID_ENABLED } from "@/utils/featureLocks";
 
 function Cell({ r, c, product, qty, filled, onToggle }) {
   return (
@@ -38,11 +40,11 @@ export default function PlanogramSection({ job }) {
 
   const clientQuery = useQuery({
     queryKey: ["client", clientId],
-    enabled: !!clientId && role === "dsd",
+    enabled: !!clientId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
     queryFn: async () => {
-      const res = await fetch(`/api/clients/${clientId}`);
+      const res = await v1.getClient(clientId);
       if (!res.ok) throw new Error("Failed to load client");
-      return res.json();
+      return res.data;
     },
   });
 
@@ -51,25 +53,22 @@ export default function PlanogramSection({ job }) {
 
   const planogramQuery = useQuery({
     queryKey: ["planogram", assignedPlanogramId],
-    enabled: !!assignedPlanogramId && role === "dsd",
+    enabled: !!assignedPlanogramId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
     queryFn: async () => {
-      const res = await fetch(
-        `/api/inventory/planograms/${assignedPlanogramId}`,
-      );
+      const res = await v1.getPlanogram(assignedPlanogramId);
       if (!res.ok) throw new Error("Failed to load planogram");
-      return res.json();
+      return { planogram: res.data };
     },
   });
 
   // NEW: load persisted progress for this job
   const progressQuery = useQuery({
     queryKey: ["planogram-progress", job?.id],
-    enabled: !!job?.id && !!assignedPlanogramId && role === "dsd",
+    enabled: !!job?.id && !!assignedPlanogramId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
     queryFn: async () => {
-      const res = await fetch(`/api/jobs/${job.id}/planogram-progress`);
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || "Failed to load progress");
-      return j;
+      const res = await v1.getPlanogramProgress(job.id);
+      if (!res.ok) throw new Error(res.data?.error || "Failed to load progress");
+      return res.data;
     },
   });
 
@@ -81,22 +80,23 @@ export default function PlanogramSection({ job }) {
     }
   }, [progressQuery.data, role]);
 
-  if (role !== "dsd") {
+  if (role !== "dsd" || !PLANOGRAM_GRID_ENABLED) {
     return null;
   }
 
   const planogram = planogramQuery.data?.planogram;
   const schema = planogram?.schema || { rows: 0, cols: 0, cells: [] };
 
+  const totalCells = (Number(schema.rows) || 0) * (Number(schema.cols) || 0);
   const getKey = (r, c) => `${r}-${c}`;
   const isFilled = (r, c) => filledSet.has(getKey(r, c));
   const persist = async (nextSet) => {
     try {
       const cells = Array.from(nextSet);
-      await fetch(`/api/jobs/${job.id}/planogram-progress`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cells, planogram_id: assignedPlanogramId }),
+      // v1 stores only { planogramId, completed }: there is no per-cell progress.
+      await v1.savePlanogramProgress(job.id, {
+        planogramId: assignedPlanogramId,
+        completed: cells.length > 0 && cells.length >= totalCells,
       });
     } catch (e) {
       console.error(e);

@@ -12,7 +12,9 @@ import {
 } from "react-native";
 import { X, Navigation, MessageSquare, Clock } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { v1, describeFailure } from "@/api/v1";
+import { newIdempotencyKey } from "@/api/client";
 import { useQuery } from "@tanstack/react-query";
 import useUser from "../../utils/useUser";
 
@@ -28,6 +30,7 @@ export function OnTheWayModal({
   const [customMessage, setCustomMessage] = useState("");
   const [estimatedArrival, setEstimatedArrival] = useState("");
   const [sending, setSending] = useState(false);
+  const idemKey = useRef(newIdempotencyKey());
   const [selectedKey, setSelectedKey] = useState("on_the_way");
   const { data: user } = useUser();
   const currentRole = (user?.role || "technician").toLowerCase();
@@ -35,11 +38,11 @@ export function OnTheWayModal({
   // Load notification templates (optional). Falls back to defaults
   const { data: notifData } = useQuery({
     queryKey: ["notification-templates"],
+    // /v1/admin/notifications is { onTheWayEnabled } only: no templates.
     queryFn: async () => {
-      const res = await fetch("/api/admin/notifications");
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || "Failed to load templates");
-      return j.templates || [];
+      const res = await v1.getNotificationSettings();
+      if (!res.ok) throw new Error(res.data?.error || "Failed to load settings");
+      return res.data;
     },
     enabled: visible === true,
   });
@@ -68,7 +71,7 @@ export function OnTheWayModal({
   const templates = useMemo(() => {
     // merge defaults and any org templates; show templates whose roles include the current role (or no roles specified)
     const map = new Map(defaults.map((t) => [t.key, t]));
-    (notifData || []).forEach((t) => {
+    ((Array.isArray(notifData) ? notifData : notifData?.templates) || []).forEach((t) => {
       const roles = t.roles || [];
       const allowed =
         !roles ||
@@ -118,21 +121,13 @@ export function OnTheWayModal({
 
     setSending(true);
     try {
-      const response = await fetch(`/api/jobs/${job?.id}/notify-on-way`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          customMessage: previewMessage,
-          estimatedArrival: estimatedArrival.trim() || undefined,
-          templateKey: selectedKey,
-        }),
+      // One key per open dialog: a retry after a 502 or timeout reuses it.
+      const result = await v1.notifyOnWay(job?.id, {
+        idempotencyKey: idemKey.current,
       });
 
-      const result = await response.json();
-
-      if (result.success) {
+      if (result.ok && result.data?.success !== false) {
+        idemKey.current = newIdempotencyKey();
         onNotificationSent?.(
           selectedTemplate?.name || "Notification",
           clientPhone,
@@ -140,11 +135,12 @@ export function OnTheWayModal({
 
         Alert.alert(
           "Notification Sent!",
-          `SMS sent successfully to ${clientName || "the customer"}.`,
+          `${clientName || "The customer"} will be notified.`,
           [{ text: "OK", onPress: onClose }],
         );
       } else {
-        throw new Error(result.error || "Failed to send notification");
+        const f = describeFailure(result, "notifications");
+        throw new Error(f.message);
       }
     } catch (error) {
       console.error("Error sending notification:", error);
@@ -453,6 +449,13 @@ export function OnTheWayModal({
                       {previewMessage}
                     </Text>
                   </View>
+                  <Text
+                    testID="on-the-way-note"
+                    style={{ fontSize: 12, color: "#6B7280", marginTop: 6 }}
+                  >
+                    The server sends the standard on-the-way message. Custom
+                    text and ETA are not sent yet.
+                  </Text>
                 </View>
 
                 {/* Send Button */}

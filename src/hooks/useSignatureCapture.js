@@ -2,8 +2,14 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
 import { pngDataUrlFromBase64, validateSignature } from "@/utils/uploadRules";
+import {
+  isNetworkError,
+  queueSignatureOffline,
+  SAVED_OFFLINE_MESSAGE,
+} from "@/utils/offlineCapture";
 
-export function useSignatureCapture(job, fetchJobDetail) {
+// offline: { isOnline, queueSignatureUpload } from useOfflineSync.
+export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [savingSignature, setSavingSignature] = useState(false);
@@ -19,6 +25,21 @@ export function useSignatureCapture(job, fetchJobDetail) {
     try {
       // Real PNG, 1 MB or less; rejected here before any upload.
       const { bytes } = pngDataUrlFromBase64(signatureDataUrl);
+      const saveForLater = async () => {
+        const queued = await queueSignatureOffline(offline.queueSignatureUpload, {
+          jobId: job.id,
+          dataUrl: signatureDataUrl,
+          signerName: customerName.trim(),
+        });
+        if (!queued.ok) throw new Error(queued.error);
+        setShowSignatureModal(false);
+        setCustomerName("");
+        Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
+      };
+      if (offline.isOnline === false && offline.queueSignatureUpload) {
+        await saveForLater();
+        return;
+      }
       const blob = await (await fetch(signatureDataUrl)).blob();
       const sizeError = validateSignature({ size: blob.size, bytes });
       if (sizeError) throw new Error(sizeError);
@@ -43,6 +64,19 @@ export function useSignatureCapture(job, fetchJobDetail) {
       await fetchJobDetail();
       Alert.alert("Success", "Customer signature saved successfully!");
     } catch (error) {
+      if (isNetworkError(error) && offline.queueSignatureUpload) {
+        try {
+          await queueSignatureOffline(offline.queueSignatureUpload, {
+            jobId: job.id,
+            dataUrl: signatureDataUrl,
+            signerName: customerName.trim(),
+          });
+          setShowSignatureModal(false);
+          setCustomerName("");
+          Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
+          return;
+        } catch {}
+      }
       console.error("Failed to save signature:", error);
       Alert.alert("Error", `Failed to save signature: ${error.message}`);
     } finally {

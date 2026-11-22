@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { v1 } from "@/api/v1";
 
 export function useJobReports(jobId) {
   const [serviceReports, setServiceReports] = useState([]);
@@ -13,21 +14,17 @@ export function useJobReports(jobId) {
     setError(null);
 
     try {
-      // Fetch service reports
-      const reportsResponse = await fetch(`/api/jobs/${jobId}/service-reports`);
-      if (!reportsResponse.ok) {
-        throw new Error("Failed to fetch service reports");
+      const reports = await v1.listServiceReports(jobId);
+      if (!reports.ok) {
+        throw new Error(reports.data?.error || "Failed to fetch service reports");
       }
-      const reportsData = await reportsResponse.json();
-      setServiceReports(reportsData);
+      setServiceReports(reports.data.reports);
 
-      // Fetch invoices
-      const invoicesResponse = await fetch(`/api/jobs/${jobId}/invoices`);
-      if (!invoicesResponse.ok) {
-        throw new Error("Failed to fetch invoices");
+      const inv = await v1.listInvoices(jobId);
+      if (!inv.ok) {
+        throw new Error(inv.data?.error || "Failed to fetch invoices");
       }
-      const invoicesData = await invoicesResponse.json();
-      setInvoices(invoicesData);
+      setInvoices(inv.data.invoices);
     } catch (err) {
       console.error("Error fetching reports:", err);
       setError(err.message);

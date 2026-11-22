@@ -106,6 +106,41 @@ export function adaptJob(job) {
   };
 }
 
+// Integration failures (v1.2.2): 409 NOT_CONFIGURED / NOT_CONNECTED are not
+// retryable and show the server's message; 502 UPSTREAM_ERROR is retryable
+// with a friendly message. Returns { message, retryable }.
+export function describeFailure(result, what = "that") {
+  const status = result?.status;
+  const code = result?.data?.errorCode;
+  const server = result?.data?.error;
+  if (status === 409 && (code === "NOT_CONFIGURED" || code === "NOT_CONNECTED")) {
+    return { message: server || "This isn't set up yet.", retryable: false };
+  }
+  if (status === 502 || code === "UPSTREAM_ERROR") {
+    return {
+      message: `We couldn't reach the service for ${what} right now. Please try again in a moment.`,
+      retryable: true,
+    };
+  }
+  if (status === 429 || status >= 500 || status === 0) {
+    return { message: server || "Something went wrong. Please try again.", retryable: true };
+  }
+  return { message: server || "Request failed", retryable: false };
+}
+
+// Thin /v1 document lists are { documents: [{ id, status }] }; the old screens read
+// report_number / invoice_number / created_at, so fill those from the id.
+const shortId = (id) => String(id || "").slice(-6).toUpperCase();
+export function adaptDocuments(list, kind) {
+  return (list?.documents || []).map((d) => ({
+    ...d,
+    ...(kind === "invoice"
+      ? { invoice_number: d.invoice_number ?? `INV-${shortId(d.id)}` }
+      : { report_number: d.report_number ?? `SR-${shortId(d.id)}` }),
+    created_at: d.created_at ?? null,
+  }));
+}
+
 export function adaptActivity(a) {
   if (!a || typeof a !== "object") return a;
   return {
@@ -476,6 +511,46 @@ export function createV1Api(
       }
       return r;
     },
+
+    // --- documents, services, notifications, branding, planograms (thin v1 reads)
+    async listServiceReports(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/service-reports`);
+      if (r.ok) r.data = { ...r.data, reports: adaptDocuments(r.data, "report") };
+      return r;
+    },
+    async listInvoices(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/invoices`);
+      if (r.ok) r.data = { ...r.data, invoices: adaptDocuments(r.data, "invoice") };
+      return r;
+    },
+    listServices: () => call("/v1/services"),
+    getNotificationSettings: () => call("/v1/admin/notifications"),
+    // The spec defines no body for notify-on-way: template, message and ETA are not sent.
+    notifyOnWay: (jobId, opts = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/notify-on-way`, { method: "POST", ...opts }),
+    getOrganization: () => call("/v1/organization"),
+    // channel is email only in v1; `to` is optional.
+    sendDocument: ({ documentId, to }, opts = {}) =>
+      call("/v1/send-document", {
+        method: "POST",
+        body: { documentId, channel: "email", ...(to ? { to } : {}) },
+        ...opts,
+      }),
+    pdfPath: (kind, id) =>
+      kind === "invoice"
+        ? `/v1/invoices/${jid(id)}/pdf`
+        : `/v1/service-reports/${jid(id)}/pdf`,
+    getClient: (clientId) => call(`/v1/clients/${jid(clientId)}`),
+    getPlanogram: (planogramId) =>
+      call(`/v1/inventory/planograms/${jid(planogramId)}`),
+    getPlanogramProgress: (jobId) =>
+      call(`/v1/jobs/${jid(jobId)}/planogram-progress`),
+    savePlanogramProgress: (jobId, { planogramId, completed }, opts = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/planogram-progress`, {
+        method: "POST",
+        body: { planogramId, completed: !!completed },
+        ...opts,
+      }),
 
     // --- user settings, documents, connectivity
     getUserSettings: () => call("/v1/user/settings"),

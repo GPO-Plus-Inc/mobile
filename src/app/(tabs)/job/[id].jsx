@@ -122,7 +122,10 @@ export default function JobDetailScreen() {
     { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
-  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail);
+  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
+    isOnline,
+    queuePhotoUpload,
+  });
 
   const {
     showSignatureModal,
@@ -132,7 +135,10 @@ export default function JobDetailScreen() {
     handleSignature,
     openSignatureModal,
     closeSignatureModal,
-  } = useSignatureCapture(job, fetchJobDetail);
+  } = useSignatureCapture(job, fetchJobDetail, {
+    isOnline,
+    queueSignatureUpload,
+  });
 
   const {
     lineItems,

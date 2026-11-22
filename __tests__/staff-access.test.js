@@ -84,12 +84,12 @@ describe("getVisibleStaffTabs", () => {
     expect(flagOff.scanner).toBe(false);
   });
 
-  it("shows Sales for sales managers and for staff with a sales permission", () => {
-    expect(getVisibleStaffTabs({ role: "sales manager" }).sales).toBe(true);
+  it("keeps Sales hidden: contract v1.2.6 has no /v1 routes for it (featureLocks)", () => {
+    expect(getVisibleStaffTabs({ role: "sales manager" }).sales).toBe(false);
     expect(getVisibleStaffTabs({ role: "technician" }).sales).toBe(false);
     expect(
       getVisibleStaffTabs({ role: "technician", permissions: ["sales.write"] }).sales,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("gives dispatchers and admins office tabs, with scanner still behind dsd", () => {
@@ -98,14 +98,14 @@ describe("getVisibleStaffTabs", () => {
       home: true,
       jobs: true,
       photos: true,
-      sales: true,
+      sales: false,
       settings: true,
       scanner: false,
       schedule: false,
     });
     const admin = getVisibleStaffTabs({ role: "admin", dsdEnabled: true });
     expect(admin.scanner).toBe(true);
-    expect(admin.sales).toBe(true);
+    expect(admin.sales).toBe(false);
     expect(admin.schedule).toBe(false);
   });
 
