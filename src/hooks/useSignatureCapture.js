@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
+import { pngDataUrlFromBase64, validateSignature } from "@/utils/uploadRules";
 
 export function useSignatureCapture(job, fetchJobDetail) {
   const [showSignatureModal, setShowSignatureModal] = useState(false);
@@ -16,7 +17,11 @@ export function useSignatureCapture(job, fetchJobDetail) {
     setSavingSignature(true);
 
     try {
+      // Real PNG, 1 MB or less; rejected here before any upload.
+      const { bytes } = pngDataUrlFromBase64(signatureDataUrl);
       const blob = await (await fetch(signatureDataUrl)).blob();
+      const sizeError = validateSignature({ size: blob.size, bytes });
+      if (sizeError) throw new Error(sizeError);
       const uploadResult = await v1.uploadJobFile(job.id, {
         blob,
         contentType: "image/png",
@@ -26,7 +31,8 @@ export function useSignatureCapture(job, fetchJobDetail) {
         throw new Error(uploadResult.error);
       }
       const response = await v1.createSignature(job.id, {
-        signature_url: uploadResult.url,
+        storage_key: uploadResult.storageKey,
+        ...(uploadResult.storageKey ? {} : { signature_url: uploadResult.url }),
         signer_name: customerName.trim(),
       });
       if (!response.ok) {

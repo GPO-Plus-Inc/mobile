@@ -37,6 +37,7 @@ import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
 import { useQuery } from "@tanstack/react-query";
 import PlanogramSection from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
+import { EQUIPMENT_AI_ENABLED } from "@/utils/featureLocks";
 import { useViewMode } from "@/utils/viewMode";
 
 export default function JobDetailScreen() {
@@ -519,7 +520,9 @@ export default function JobDetailScreen() {
         {role === "dsd" && <PlanogramSection job={job} />}
 
         {/* Equipment & Assets hidden for DSD */}
-        {role !== "dsd" && <EquipmentAssetsSection job={job} />}
+        {EQUIPMENT_AI_ENABLED && role !== "dsd" && (
+          <EquipmentAssetsSection job={job} />
+        )}
 
         {/* REMOVE redundant TimerSection now that timer is in sticky blue header */}
         {/**

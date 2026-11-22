@@ -4,6 +4,11 @@
 // data.error (message string), data.errorCode, data.errorDetails.
 import { apiClient, isAuthRequiredError } from "./index";
 import { newIdempotencyKey } from "./client";
+import {
+  validatePhoto,
+  validateSignature,
+  normalizePhotoType,
+} from "@/utils/uploadRules";
 
 const WORK_ACTIONS = {
   clock_in: "/v1/clock-in",
@@ -286,24 +291,43 @@ export function createV1Api(
       return r;
     },
     listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),
-    createAttachment: (jobId, { file_url, caption, purpose }, opts = {}) =>
+    // v1.2: send storage_key from the presign grant (file_url is still accepted).
+    createAttachment: (
+      jobId,
+      { storage_key, file_url, caption, purpose },
+      opts = {},
+    ) =>
       call(`/v1/jobs/${jid(jobId)}/attachments`, {
         ...opts,
         method: "POST",
         body: {
-          file_url,
+          ...(storage_key ? { storage_key } : { file_url }),
           file_type: "image",
           ...(caption ? { caption } : {}),
           ...(purpose ? { purpose } : {}),
         },
       }),
     listSignatures: (jobId) => call(`/v1/jobs/${jid(jobId)}/signatures`),
-    createSignature: (jobId, { signature_url, signer_name }, opts = {}) =>
+    // v1.2: storage_key replaces signature_url; signer_name is optional; kind is
+    // job_completion (default) or proof_of_delivery.
+    createSignature: (
+      jobId,
+      { storage_key, signature_url, signer_name, kind },
+      opts = {},
+    ) =>
       call(`/v1/jobs/${jid(jobId)}/signatures`, {
         method: "POST",
-        body: { signature_url, signer_name },
+        body: {
+          ...(storage_key ? { storage_key } : { signature_url }),
+          ...(signer_name ? { signer_name } : {}),
+          ...(kind ? { kind } : {}),
+        },
         ...opts,
       }),
+    // v1.2 read-only helpers for the DSD delivery flow (no UI yet).
+    getProof: (jobId) => call(`/v1/jobs/${jid(jobId)}/proof`),
+    listDeliveryLines: (jobId) =>
+      call(`/v1/jobs/${jid(jobId)}/delivery-lines`),
     presignUpload: (jobId, { contentType, byteSize, purpose }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/uploads`, {
         ...opts,
@@ -317,6 +341,13 @@ export function createV1Api(
       { blob, contentType, purpose },
       putImpl = (...a) => fetch(...a),
     ) {
+      // Reject locally before any request (v1.2 limits).
+      const bad =
+        purpose === "signature"
+          ? validateSignature({ size: blob.size, contentType })
+          : validatePhoto({ size: blob.size, contentType });
+      if (bad) return { ok: false, error: bad };
+      if (purpose !== "signature") contentType = normalizePhotoType(contentType);
       const grant = await api.presignUpload(jobId, {
         contentType,
         byteSize: blob.size,
@@ -324,10 +355,16 @@ export function createV1Api(
       });
       if (!grant.ok)
         return { ok: false, error: grant.data.error || "Upload was refused" };
-      const { upload_url, method = "PUT", headers = {}, file_url } = grant.data;
+      const {
+        upload_url,
+        method = "PUT",
+        headers = {},
+        file_url,
+        storage_key,
+      } = grant.data;
       const put = await putImpl(upload_url, { method, headers, body: blob });
       if (!put.ok) return { ok: false, error: `Upload failed [${put.status}]` };
-      return { ok: true, url: file_url };
+      return { ok: true, url: file_url, storageKey: storage_key };
     },
 
     // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)

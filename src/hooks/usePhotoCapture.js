@@ -42,6 +42,7 @@ export function usePhotoCapture(job, fetchJobDetail) {
             throw new Error(uploadResult.error);
           }
           const response = await v1.createAttachment(job.id, {
+            storage_key: uploadResult.storageKey,
             file_url: uploadResult.url,
             caption: `${type} photo`,
             purpose,

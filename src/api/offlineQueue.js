@@ -5,6 +5,12 @@
 // queued and stored with the item. Every replay reuses it, so a replay after a
 // timeout, a 5xx or an app restart cannot double-apply.
 import { newIdempotencyKey } from "./client";
+import {
+  validatePhoto,
+  validateSignature,
+  normalizePhotoType,
+  peekBytes,
+} from "@/utils/uploadRules";
 
 export const MAX_ATTEMPTS = 12;
 const GRANT_REUSE_MS = 240_000; // presign URLs live 300 s
@@ -56,7 +62,12 @@ function jobIdFromEndpoint(endpoint = "") {
 
 const bad = (message) => ({ ok: false, status: 422, data: { error: message } });
 
-async function runPhotoLike(op, api, deps, { purpose, contentType, confirm }) {
+async function runPhotoLike(
+  op,
+  api,
+  deps,
+  { purpose, contentType, confirm, validate },
+) {
   const { jobId } = op.data;
   const key = op.idempotencyKey;
   const progress = (op.progress = op.progress || {});
@@ -67,6 +78,8 @@ async function runPhotoLike(op, api, deps, { purpose, contentType, confirm }) {
     if (!fresh) {
       progress.presignN = (progress.presignN || 0) + (progress.grant ? 1 : 0);
       const blob = await deps.readBlob(op.data);
+      const invalid = await validate?.(blob);
+      if (invalid) return bad(invalid); // 422: never retried, dropped
       progress.byteSize = blob.size;
       const grant = await api.presignUpload(
         jobId,
@@ -90,8 +103,12 @@ async function runPhotoLike(op, api, deps, { purpose, contentType, confirm }) {
       };
     }
     progress.file_url = progress.grant.file_url;
+    progress.storage_key = progress.grant.storage_key;
   }
-  return confirm(progress.file_url, { idempotencyKey: key });
+  return confirm(
+    { file_url: progress.file_url, storage_key: progress.storage_key },
+    { idempotencyKey: key },
+  );
 }
 
 export async function executeOperation(op, api, deps) {
@@ -113,11 +130,16 @@ export async function executeOperation(op, api, deps) {
       const purpose = d.purpose === "after" ? "after" : "before";
       return runPhotoLike(op, api, deps, {
         purpose,
-        contentType: d.contentType || "image/jpeg",
-        confirm: (file_url, opts) =>
+        contentType: normalizePhotoType(d.contentType),
+        validate: (blob) =>
+          validatePhoto({
+            size: blob.size,
+            contentType: normalizePhotoType(d.contentType),
+          }),
+        confirm: (ref, opts) =>
           api.createAttachment(
             d.jobId,
-            { file_url, caption: d.caption, purpose },
+            { ...ref, caption: d.caption, purpose },
             opts,
           ),
       });
@@ -127,10 +149,19 @@ export async function executeOperation(op, api, deps) {
       return runPhotoLike(op, api, deps, {
         purpose: "signature",
         contentType: "image/png",
-        confirm: (signature_url, opts) =>
+        validate: async (blob) =>
+          validateSignature({
+            size: blob.size,
+            bytes: await peekBytes(blob),
+          }),
+        confirm: (ref, opts) =>
           api.createSignature(
             d.jobId,
-            { signature_url, signer_name: d.signer_name || d.signerName },
+            {
+              storage_key: ref.storage_key,
+              ...(ref.storage_key ? {} : { signature_url: ref.file_url }),
+              signer_name: d.signer_name || d.signerName,
+            },
             opts,
           ),
       });
