@@ -2,7 +2,8 @@ import { useAuth } from "@/utils/auth/useAuth";
 import { AuthModal } from "@/utils/auth/useAuthModal";
 import { useAuthStore } from "@/utils/auth/store";
 import { apiClient } from "@/api";
-import { Stack, router } from "expo-router";
+import { isStaffRole } from "@/utils/staffAccess";
+import { Stack, router, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -20,8 +21,13 @@ const queryClient = new QueryClient({
   },
 });
 
+const AUTH_SCREENS = new Set(["sign-in", "sign-in-required"]);
+
 export default function RootLayout() {
   const { initiate, isReady } = useAuth();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
+  const segments = useSegments();
 
   useEffect(() => {
     initiate();
@@ -40,6 +46,23 @@ export default function RootLayout() {
     }
   }, [isReady]);
 
+  useEffect(() => {
+    if (!isReady) return;
+    const root = segments[0];
+    const onAuthScreen = AUTH_SCREENS.has(root);
+    if (!isAuthenticated) {
+      if (!onAuthScreen) {
+        router.replace("/sign-in");
+      }
+      return;
+    }
+    if (!isStaffRole(user?.role)) {
+      if (!onAuthScreen) {
+        router.replace("/sign-in-required");
+      }
+    }
+  }, [isReady, isAuthenticated, user, segments]);
+
   if (!isReady) {
     return null;
   }
@@ -51,6 +74,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="sign-in" options={{ headerShown: false }} />
           <Stack.Screen name="sign-in-required" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         </Stack>
         <AuthModal />
       </GestureHandlerRootView>

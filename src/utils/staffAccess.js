@@ -1,0 +1,152 @@
+/**
+ * Staff tab gating for the v1 Technician app.
+ * Visibility comes from GET /v1/me (role, permissions) plus GET /v1/bootstrap
+ * feature flags. The Schedule tab always ships hidden. DSD / Scanner entry
+ * points stay behind the `dsd` flag. Customer routes are out of this build.
+ */
+
+export const TAB_NAMES = [
+  "home",
+  "jobs",
+  "schedule",
+  "photos",
+  "settings",
+  "sales",
+  "scanner",
+];
+
+const ROLE_ALIASES = {
+  technician: "technician",
+  tech: "technician",
+  "dsd driver": "dsd driver",
+  dsd: "dsd driver",
+  "dsd-driver": "dsd driver",
+  dsd_driver: "dsd driver",
+  "sales manager": "sales manager",
+  sales: "sales manager",
+  sales_manager: "sales manager",
+  "sales-manager": "sales manager",
+  "office dispatcher": "office dispatcher",
+  dispatcher: "office dispatcher",
+  "office_dispatcher": "office dispatcher",
+  "office-dispatcher": "office dispatcher",
+  admin: "admin",
+  administrator: "admin",
+};
+
+const DEFAULT_TABS_BY_ROLE = {
+  technician: ["home", "jobs", "photos", "settings"],
+  "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
+  "sales manager": ["home", "jobs", "sales", "settings"],
+  "office dispatcher": ["home", "jobs", "photos", "sales", "settings"],
+  admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
+};
+
+const SAFE_DEFAULT_TABS = ["home", "jobs", "settings"];
+
+export function normalizeRole(role) {
+  if (role && typeof role === "object") {
+    return normalizeRole(role.name ?? role.role ?? role.title);
+  }
+  if (role == null || role === "") {
+    return null;
+  }
+  const raw = String(role).trim().toLowerCase();
+  const spaced = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  return ROLE_ALIASES[raw] || ROLE_ALIASES[spaced] || spaced;
+}
+
+export function isCustomerRole(role) {
+  return normalizeRole(role) === "customer";
+}
+
+export function isStaffRole(role) {
+  const normalized = normalizeRole(role);
+  if (!normalized || normalized === "customer") {
+    return false;
+  }
+  return Boolean(ROLE_ALIASES[normalized] || DEFAULT_TABS_BY_ROLE[normalized] || normalized);
+}
+
+function permissionList(permissions) {
+  if (!Array.isArray(permissions)) {
+    return [];
+  }
+  return permissions
+    .map((item) => {
+      if (typeof item === "string") return item.toLowerCase();
+      if (item && typeof item === "object") {
+        const name = item.name ?? item.key ?? item.permission ?? item.code;
+        return name ? String(name).toLowerCase() : null;
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function hasPermission(permissions, prefixes) {
+  return permissionList(permissions).some((name) =>
+    prefixes.some((prefix) => name === prefix || name.startsWith(`${prefix}.`)),
+  );
+}
+
+/**
+ * Returns a map of tab key -> visible (boolean).
+ * `jobs` is the (tabs)/index route. `schedule` is always false.
+ * `scanner` is on only when dsdEnabled is true and the role or permissions
+ * allow a DSD entry point.
+ */
+export function getVisibleStaffTabs({
+  role,
+  permissions = [],
+  dsdEnabled = false,
+} = {}) {
+  const visible = Object.fromEntries(TAB_NAMES.map((name) => [name, false]));
+  if (!isStaffRole(role)) {
+    return visible;
+  }
+
+  const normalized = normalizeRole(role);
+  const base = DEFAULT_TABS_BY_ROLE[normalized] || SAFE_DEFAULT_TABS;
+  for (const name of base) {
+    visible[name] = true;
+  }
+
+  if (hasPermission(permissions, ["sales"])) {
+    visible.sales = true;
+  }
+  if (hasPermission(permissions, ["photos"])) {
+    visible.photos = true;
+  }
+  if (hasPermission(permissions, ["dsd", "scanner"])) {
+    visible.scanner = true;
+  }
+
+  // Schedule ships switched off for v1, even if a permission would allow it.
+  visible.schedule = false;
+
+  // DSD / Scanner entry points stay hidden unless the server turns `dsd` on.
+  if (!dsdEnabled) {
+    visible.scanner = false;
+  }
+
+  visible.settings = true;
+  visible.home = true;
+  visible.jobs = true;
+  return visible;
+}
+
+export function isTabVisible(visible, tabName) {
+  return Boolean(visible?.[tabName]);
+}
+
+export function getDefaultStaffHref(visible) {
+  if (visible?.home) return "/(tabs)/home";
+  if (visible?.jobs) return "/(tabs)";
+  if (visible?.settings) return "/(tabs)/settings";
+  return "/sign-in-required";
+}
+
+export function getTabHrefOption(visible, tabName) {
+  return isTabVisible(visible, tabName) ? undefined : null;
+}
