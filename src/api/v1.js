@@ -4,6 +4,7 @@
 // data.error (message string), data.errorCode, data.errorDetails.
 import { apiClient, isAuthRequiredError } from "./index";
 import { newIdempotencyKey } from "./client";
+import { putUpload } from "./uploadPut";
 import {
   validatePhoto,
   validateSignature,
@@ -18,6 +19,23 @@ const WORK_ACTIONS = {
   start_break: "/v1/break/start",
   end_break: "/v1/break/end",
 };
+
+// Contract v1.2.1 rejects unknown request fields (400), so every body is built
+// from the spec's field list only. Undefined/null values are dropped.
+export const BODY_FIELDS = {
+  workPoint: ["latitude", "longitude", "accuracy"],
+  location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
+  activity: ["activityType", "description", "metadata", "durationSeconds", "locationData"],
+  lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
+  checklistItem: ["id", "type", "title", "required", "is_completed"],
+};
+export function pickFields(obj, keys) {
+  const out = {};
+  for (const k of keys) {
+    if (obj && obj[k] !== undefined && obj[k] !== null) out[k] = obj[k];
+  }
+  return out;
+}
 
 const jid = (id) => encodeURIComponent(String(id));
 
@@ -201,7 +219,11 @@ export function createV1Api(
     workAction(action, point) {
       const path = WORK_ACTIONS[action];
       if (!path) throw new Error(`Unknown work action: ${action}`);
-      return call(path, { method: "POST", body: point || undefined });
+      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : undefined;
+      return call(path, {
+        method: "POST",
+        body: body && Object.keys(body).length ? body : undefined,
+      });
     },
 
     // --- jobs
@@ -261,7 +283,7 @@ export function createV1Api(
     async timerAction(jobId, action, notes = "", opts = {}) {
       const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`, {
         method: "POST",
-        body: { action, notes },
+        body: { action, ...(notes ? { notes } : {}) },
         ...opts,
       });
       return {
@@ -339,7 +361,7 @@ export function createV1Api(
     async uploadJobFile(
       jobId,
       { blob, contentType, purpose },
-      putImpl = (...a) => fetch(...a),
+      putImpl = putUpload,
     ) {
       // Reject locally before any request (v1.2 limits).
       const bad =
@@ -363,21 +385,33 @@ export function createV1Api(
         storage_key,
       } = grant.data;
       const put = await putImpl(upload_url, { method, headers, body: blob });
-      if (!put.ok) return { ok: false, error: `Upload failed [${put.status}]` };
+      if (!put.ok) {
+        // Show the server's message (for example "Signatures must be PNG.").
+        let message;
+        try {
+          const j = JSON.parse(await put.text());
+          message = j?.error?.message || (typeof j?.error === "string" ? j.error : undefined);
+        } catch {}
+        return {
+          ok: false,
+          status: put.status,
+          error: message || `Upload failed [${put.status}]`,
+        };
+      }
       return { ok: true, url: file_url, storageKey: storage_key };
     },
 
     // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
     postLocation(point, opts = {}) {
-      const body = Object.fromEntries(
-        Object.entries(point).filter(([, v]) => v !== null && v !== undefined),
-      );
+      const body = pickFields(point, BODY_FIELDS.location);
       return call("/v1/location", { method: "POST", body, ...opts });
     },
     postLocationBatch: (points, opts = {}) =>
       call("/v1/location-batches", {
         method: "POST",
-        body: { points },
+        body: {
+          points: (points || []).map((p) => pickFields(p, BODY_FIELDS.location)),
+        },
         ...opts,
       }),
 
@@ -403,7 +437,7 @@ export function createV1Api(
     async createActivity(jobId, body, opts = {}) {
       const r = await call(`/v1/jobs/${jid(jobId)}/activity-log`, {
         method: "POST",
-        body,
+        body: pickFields(body, BODY_FIELDS.activity),
         ...opts,
       });
       if (r.ok && r.data.activity) {
@@ -424,7 +458,7 @@ export function createV1Api(
     createDocument: (jobId, kind, note = "", opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/${kind}`, {
         method: "POST",
-        body: { note },
+        body: note ? { note } : {},
         ...opts,
       }),
     headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),
@@ -446,11 +480,16 @@ export function createV1Api(
       return r;
     },
     createLineItem: (jobId, body) =>
-      call(`/v1/jobs/${jid(jobId)}/line-items`, { method: "POST", body }),
+      call(`/v1/jobs/${jid(jobId)}/line-items`, {
+        method: "POST",
+        body: pickFields(body, BODY_FIELDS.lineItemCreate),
+      }),
     createLineItemsBulk: (jobId, items) =>
       call(`/v1/jobs/${jid(jobId)}/line-items/bulk`, {
         method: "POST",
-        body: { items },
+        body: {
+          items: (items || []).map((i) => pickFields(i, BODY_FIELDS.lineItemCreate)),
+        },
       }),
     updateLineItem: (jobId, { lineItemId, quantity, description }) =>
       call(`/v1/jobs/${jid(jobId)}/line-items`, {

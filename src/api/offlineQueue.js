@@ -9,6 +9,7 @@ import {
   validatePhoto,
   validateSignature,
   normalizePhotoType,
+  isHeicType,
   peekBytes,
 } from "@/utils/uploadRules";
 
@@ -96,11 +97,15 @@ async function runPhotoLike(
     if (!put.ok) {
       // An expired or rejected grant needs a new presign next time.
       if (put.status >= 400 && put.status < 500) progress.grantAt = 0;
-      return {
-        ok: false,
-        status: put.status >= 400 ? put.status : 503,
-        data: {},
-      };
+      // 401/403 on a PUT means an expired or used grant: presign again and retry.
+      // 413/415 (and other 4xx) can never succeed, so they are dropped.
+      const status =
+        put.status === 401 || put.status === 403
+          ? 503
+          : put.status >= 400
+            ? put.status
+            : 503;
+      return { ok: false, status, data: { error: put.message } };
     }
     progress.file_url = progress.grant.file_url;
     progress.storage_key = progress.grant.storage_key;
@@ -127,6 +132,17 @@ export async function executeOperation(op, api, deps) {
     }
     case "photo_upload": {
       if (!d.jobId) return bad("Missing jobId");
+      // HEIC/HEIF are no longer accepted: convert to JPEG before replay, else drop.
+      if (isHeicType(d.contentType) || /\.(heic|heif)$/i.test(d.uri || "")) {
+        if (!deps.convertToJpeg) return bad("HEIC photos cannot be uploaded");
+        try {
+          const jpg = await deps.convertToJpeg(d.uri);
+          d.uri = jpg.uri;
+          d.contentType = "image/jpeg";
+        } catch {
+          return bad("HEIC photo could not be converted to JPEG");
+        }
+      }
       const purpose = d.purpose === "after" ? "after" : "before";
       return runPhotoLike(op, api, deps, {
         purpose,

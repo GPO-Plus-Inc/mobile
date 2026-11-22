@@ -75,7 +75,7 @@ run("v1.2 uploads, proof and delivery-lines against the mock", () => {
     const big = await api.presignUpload(job, { contentType: "image/png", byteSize: 1024 * 1024 + 1, purpose: "signature" });
     out.bigSignaturePresign = big.status;
 
-    for (const [type, purpose] of [["image/heic", "before"], ["image/jpeg", "proof_of_delivery"]]) {
+    for (const [type, purpose] of [["image/jpeg", "before"], ["image/jpeg", "proof_of_delivery"]]) {
       const ph = await api.uploadJobFile(job, { blob: { size: 15 * 1024 * 1024 }, contentType: type, purpose }, put);
       const at = await api.createAttachment(job, { storage_key: ph.storageKey, caption: "x", purpose });
       out[`photo_${type}_${purpose}`] = [ph.ok, at.status];
@@ -97,6 +97,17 @@ run("v1.2 uploads, proof and delivery-lines against the mock", () => {
     // The mock does not enforce the PNG/1 MB rule (it returns the first example), so check
     // that it can at least serve the documented 415 shape on request.
     const e415 = await api.presignUpload(job, { contentType: "image/jpeg", byteSize: 1000, purpose: "signature" }, { headers: { Prefer: "code=415" } });
+    const e413 = await api.presignUpload(job, { contentType: "image/png", byteSize: 1000, purpose: "signature" }, { headers: { Prefer: "code=413" } });
+    const sigEx = await api.createSignature(job, { storage_key: sig.storageKey, signer_name: "Pat" }, { headers: { Prefer: "example=signature" } });
+    console.log("413/example=signature", e413.status, JSON.stringify(e413.data), sigEx.status);
+    // Strict body: the mock must accept every body the app builds (no unknown fields)
+    const strict = [
+      await api.timerAction(job, "start", ""),
+      await api.postLocation({ latitude: 36.1, longitude: -115.1, accuracy: 5, timestamp: new Date().toISOString(), jobId: job, batteryMode: "balanced", speed: 3 }),
+      await api.createActivity(job, { activityType: "note", description: "x", metadata: {}, durationSeconds: 0, locationData: {}, extra: 1 }),
+      await api.createDocument(job, "invoice", ""),
+    ].map((r) => r.status);
+    console.log("strict-body statuses", JSON.stringify(strict));
     console.log("415 via Prefer", e415.status, JSON.stringify(e415.data));
     expect(proof.status).toBe(200);
     expect(lines.status).toBe(200);

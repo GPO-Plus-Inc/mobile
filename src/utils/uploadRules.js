@@ -1,12 +1,9 @@
 // Upload rules from contract v1.2: photos and signatures.
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_SIGNATURE_BYTES = 1024 * 1024; // 1 MB
-export const PHOTO_CONTENT_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/heic",
-  "image/webp",
-];
+// HEIC/HEIF are not accepted by the server (it cannot strip EXIF from them).
+// Photos are converted to JPEG on the device before upload.
+export const PHOTO_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const SIGNATURE_CONTENT_TYPE = "image/png";
 export const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47];
 
@@ -15,11 +12,17 @@ export function isPngBytes(bytes) {
   return PNG_MAGIC.every((b, i) => bytes[i] === b);
 }
 
-// "image/heif" and "image/jpg" style variants from pickers map onto the spec values.
+export function isHeicType(type) {
+  return /^image\/(heic|heif)(-sequence)?$/.test(
+    String(type || "").toLowerCase().split(";")[0].trim(),
+  );
+}
+
+// "image/jpg" style variants map onto the spec values. HEIC/HEIF are left as-is
+// so validatePhoto refuses them.
 export function normalizePhotoType(type) {
   const t = String(type || "").toLowerCase().split(";")[0].trim();
   if (t === "image/jpg" || t === "") return "image/jpeg";
-  if (t === "image/heif" || t === "image/heic-sequence") return "image/heic";
   return t;
 }
 
@@ -27,7 +30,9 @@ export function normalizePhotoType(type) {
 export function validatePhoto({ size, contentType }) {
   const type = normalizePhotoType(contentType);
   if (!PHOTO_CONTENT_TYPES.includes(type))
-    return `Photos must be JPEG, PNG, HEIC or WebP (got ${type})`;
+    return isHeicType(type)
+      ? "HEIC photos must be converted to JPEG before upload"
+      : `Photos must be JPEG, PNG or WebP (got ${type})`;
   if (!(size > 0)) return "The photo is empty";
   if (size > MAX_PHOTO_BYTES) return "The photo is over the 15 MB limit";
   return null;

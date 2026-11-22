@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { putUpload } from "@/api/uploadPut";
+import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
@@ -170,7 +172,9 @@ export function useOfflineSync() {
       const source = data.uri || data.dataUrl || data.base64;
       return (await fetch(source)).blob();
     },
-    put: (url, init) => fetch(url, init),
+    // Bearer goes only to our own API host, never to presigned S3 URLs.
+    put: (url, init) => putUpload(url, init),
+    convertToJpeg: (uri) => convertToJpeg(uri),
   };
 
   // Replay due items. 401 forces sign-out and discards the queue; 404/409/422

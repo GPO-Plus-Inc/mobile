@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { convertToJpeg } from "@/utils/photoPrep";
 import { Alert } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { v1 } from "@/api/v1";
@@ -32,10 +33,13 @@ export function usePhotoCapture(job, fetchJobDetail) {
           // presign -> PUT bytes -> confirm attachment (Uploadcare is gone)
           const purpose =
             String(type).toLowerCase() === "after" ? "after" : "before";
-          const blob = await (await fetch(result.assets[0].uri)).blob();
+          // Always JPEG on the device (server cannot decode HEIC), ~0.8 quality,
+          // downscaled if still over 15 MB.
+          const jpeg = await convertToJpeg(result.assets[0].uri);
+          const blob = await (await fetch(jpeg.uri)).blob();
           const uploadResult = await v1.uploadJobFile(job.id, {
             blob,
-            contentType: blob.type || "image/jpeg",
+            contentType: "image/jpeg",
             purpose,
           });
           if (!uploadResult.ok) {

@@ -83,9 +83,10 @@ describe("signature PNG export guard", () => {
 });
 
 describe("photo validation (v1.2)", () => {
-  it("allows HEIC and 15 MB, refuses more", () => {
-    expect(validatePhoto({ size: MAX_PHOTO_BYTES, contentType: "image/heic" })).toBeNull();
-    expect(validatePhoto({ size: 12_000_000, contentType: "image/heif" })).toBeNull();
+  it("allows JPEG up to 15 MB, refuses HEIC/HEIF and more", () => {
+    expect(validatePhoto({ size: MAX_PHOTO_BYTES, contentType: "image/jpeg" })).toBeNull();
+    expect(validatePhoto({ size: 1000, contentType: "image/heic" })).toMatch("converted to JPEG");
+    expect(validatePhoto({ size: 1000, contentType: "image/heif" })).toMatch("converted to JPEG");
     expect(validatePhoto({ size: MAX_PHOTO_BYTES + 1, contentType: "image/jpeg" })).toMatch("15 MB");
     expect(validatePhoto({ size: 10, contentType: "image/gif" })).toMatch("JPEG");
   });
@@ -154,13 +155,6 @@ describe("offline replay of signatures and photos", () => {
       expect(r.remaining).toHaveLength(0);
       expect(calls).toHaveLength(0);
     }
-  });
-  it("a queued HEIC photo up to 15 MB uploads with image/heic and storage_key", async () => {
-    const { api, calls, deps, op } = mk({ size: 14_000_000 }, "photo_upload", { uri: "file:///a.heic", contentType: "image/heic", purpose: "after" });
-    const r = await processQueue({ ops: [op], api, deps });
-    expect(r.done).toHaveLength(1);
-    expect(calls[0].body).toEqual({ content_type: "image/heic", byte_size: 14_000_000, purpose: "after" });
-    expect(calls[1].body).toMatchObject({ storage_key: "org/k.heic", purpose: "after" });
   });
   it("a queued photo over 15 MB is dropped locally", async () => {
     const { api, calls, deps, op } = mk({ size: MAX_PHOTO_BYTES + 1 }, "photo_upload", { uri: "f", contentType: "image/jpeg", purpose: "before" });
