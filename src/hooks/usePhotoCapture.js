@@ -3,7 +3,7 @@ import { Alert } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import { v1 } from "@/api/v1";
 
-export function usePhotoCapture(job, upload, fetchJobDetail) {
+export function usePhotoCapture(job, fetchJobDetail) {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const takePicture = async (type) => {

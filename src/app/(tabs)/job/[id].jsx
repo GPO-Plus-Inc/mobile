@@ -5,7 +5,6 @@ import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams } from "expo-router";
 import { useMemo, useState, useEffect } from "react";
 import useUser from "@/utils/useUser";
-import useUpload from "@/utils/useUpload";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
 import { usePhotoCapture } from "@/hooks/usePhotoCapture";
@@ -45,7 +44,6 @@ export default function JobDetailScreen() {
   const { role } = useViewMode();
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
-  const [upload, { loading: uploadLoading }] = useUpload();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
   const [showServicePicker, setShowServicePicker] = useState(false);
   const [creatingReport, setCreatingReport] = useState(false);
@@ -123,11 +121,7 @@ export default function JobDetailScreen() {
     { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
-  const { uploadingPhoto, takePicture } = usePhotoCapture(
-    job,
-    upload,
-    fetchJobDetail,
-  );
+  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail);
 
   const {
     showSignatureModal,
@@ -137,7 +131,7 @@ export default function JobDetailScreen() {
     handleSignature,
     openSignatureModal,
     closeSignatureModal,
-  } = useSignatureCapture(job, upload, fetchJobDetail);
+  } = useSignatureCapture(job, fetchJobDetail);
 
   const {
     lineItems,
@@ -289,17 +283,19 @@ export default function JobDetailScreen() {
       };
 
       if (isOnline) {
-        const response = await fetch(`/api/jobs/${id}/service-report`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestData),
-        });
+        const response = await v1.createDocument(
+          id,
+          "service-report",
+          "Generated from the job screen.",
+        );
 
         if (!response.ok) {
-          throw new Error("Failed to create service report");
+          throw new Error(
+            response.data?.error || "Failed to create service report",
+          );
         }
 
-        const result = await response.json();
+        const result = response.data;
 
         // Log document creation activity
         logDocumentAction(
@@ -318,7 +314,9 @@ export default function JobDetailScreen() {
         );
       } else {
         // Queue for offline sync
-        await queueAPICall(`/api/jobs/${id}/service-report`, requestData);
+        await queueAPICall(`/v1/jobs/${id}/service-report`, {
+          note: "Generated from the job screen.",
+        });
 
         // Queue activity log
         await queueActivityLogEntry({
@@ -355,17 +353,17 @@ export default function JobDetailScreen() {
       };
 
       if (isOnline) {
-        const response = await fetch(`/api/jobs/${id}/invoice`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestData),
-        });
+        const response = await v1.createDocument(
+          id,
+          "invoice",
+          "Generated from the job screen.",
+        );
 
         if (!response.ok) {
-          throw new Error("Failed to create invoice");
+          throw new Error(response.data?.error || "Failed to create invoice");
         }
 
-        const result = await response.json();
+        const result = response.data;
 
         // Log document creation activity
         logDocumentAction(
@@ -384,7 +382,9 @@ export default function JobDetailScreen() {
         );
       } else {
         // Queue for offline sync
-        await queueAPICall(`/api/jobs/${id}/invoice`, requestData);
+        await queueAPICall(`/v1/jobs/${id}/invoice`, {
+          note: "Generated from the job screen.",
+        });
 
         // Queue activity log
         await queueActivityLogEntry({
@@ -538,7 +538,7 @@ export default function JobDetailScreen() {
           beforePhotos={beforePhotos}
           afterPhotos={afterPhotos}
           takePicture={takePicture}
-          uploadingPhoto={uploadLoading || uploadingPhoto}
+          uploadingPhoto={uploadingPhoto}
         />
 
         <InventorySection

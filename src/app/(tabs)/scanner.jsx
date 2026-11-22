@@ -24,6 +24,13 @@ import useBranding from "@/utils/useBranding";
 import { Redirect } from "expo-router";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 
+// v1.1: quantity_on_hand is an int for the caller's vehicle, or null with no vehicle.
+function formatStock(quantity) {
+  return Number.isInteger(quantity)
+    ? `Stock: ${quantity}`
+    : "Stock: not available (no vehicle)";
+}
+
 export default function ScannerScreen() {
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState("scanner");
@@ -69,7 +76,7 @@ export default function ScannerScreen() {
         // Show success feedback
         Alert.alert(
           "Item Found",
-          `${result.item.name} - Stock: ${result.item.quantity_on_hand}`,
+          `${result.item.name} - ${formatStock(result.item.quantity_on_hand)}`,
         );
       } else {
         Alert.alert("Item Not Found", "No inventory item matches this barcode");
@@ -563,7 +570,7 @@ export default function ScannerScreen() {
                       >
                         <View>
                           <Text style={{ fontSize: 12, color: "#6B7280" }}>
-                            SKU: {item.sku} | Stock: {item.quantity_on_hand}
+                            SKU: {item.sku} | {formatStock(item.quantity_on_hand)}
                           </Text>
                           <Text
                             style={{

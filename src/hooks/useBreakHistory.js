@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export function useBreakHistory() {
@@ -21,9 +22,9 @@ export function useBreakHistory() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/user/settings");
+        const res = await v1.getUserSettings();
         if (!res.ok) return;
-        const j = await res.json();
+        const j = res.data;
         const server = j?.settings || {};
         if (typeof server.showBreakHistory === "boolean") {
           setShowBreakHistory(server.showBreakHistory);
@@ -40,11 +41,7 @@ export function useBreakHistory() {
 
   const persistBreakPref = async (next) => {
     try {
-      fetch("/api/user/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ settings: { showBreakHistory: next } }),
-      }).catch(() => {});
+      v1.patchUserSettings({ showBreakHistory: next }).catch(() => {});
     } catch (e) {
       // ignore
     }

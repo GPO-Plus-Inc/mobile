@@ -47,7 +47,7 @@ export function adaptJob(job) {
     job_address: job.job_address ?? job.address ?? loc.address ?? null,
     job_city: job.job_city ?? job.city ?? loc.city ?? null,
     job_state: job.job_state ?? job.state ?? loc.state ?? null,
-    job_zip: job.job_zip ?? loc.zip ?? null,
+    job_zip: job.job_zip ?? job.zip ?? loc.zip ?? null,
     client_id: job.client_id ?? account.id ?? loc.account_id ?? null,
     client_name:
       job.client_name ??
@@ -59,6 +59,16 @@ export function adaptJob(job) {
     client_email: job.client_email ?? contact.email ?? null,
     client_contact_name: contactName || null,
     access_notes: loc.notes ?? null,
+  };
+}
+
+export function adaptActivity(a) {
+  if (!a || typeof a !== "object") return a;
+  return {
+    ...a,
+    activity_type: a.activity_type ?? a.activityType,
+    timestamp_occurred: a.timestamp_occurred ?? a.at,
+    user_name: a.user_name ?? a.actor_name,
   };
 }
 
@@ -111,19 +121,38 @@ export function adaptTimeData(list, now = Date.now()) {
   };
 }
 
+// Retry-After as seconds (number or HTTP date), or null.
+export function parseRetryAfter(value, now = Date.now()) {
+  if (value == null || value === "") return null;
+  const n = Number(value);
+  if (Number.isFinite(n)) return Math.max(0, n);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : null;
+}
+
 export function createV1Api(
   request = (path, init) => apiClient.request(path, init),
 ) {
   async function call(
     path,
-    { method = "GET", body, idempotent, timeout = 8000, headers = {} } = {},
+    {
+      method = "GET",
+      body,
+      idempotent,
+      idempotencyKey,
+      timeout = 8000,
+      headers = {},
+    } = {},
   ) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
     const finalHeaders = { ...headers };
     const mutating = method !== "GET" && method !== "HEAD";
     if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
-    if (idempotent ?? mutating)
+    // A caller-supplied key (queued replays) is reused verbatim so a replay
+    // cannot double-apply.
+    if (idempotencyKey) finalHeaders["Idempotency-Key"] = idempotencyKey;
+    else if (idempotent ?? mutating)
       finalHeaders["Idempotency-Key"] = newIdempotencyKey();
     try {
       const res = await request(path, {
@@ -139,7 +168,12 @@ export function createV1Api(
       } catch {
         data = { raw: text };
       }
-      return { ok: res.ok, status: res.status, data: normalizeError(data) };
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: normalizeError(data),
+        retryAfter: parseRetryAfter(res.headers?.get?.("Retry-After")),
+      };
     } catch (error) {
       if (isAuthRequiredError(error)) {
         return {
@@ -217,15 +251,24 @@ export function createV1Api(
       if (r.ok) r.data = adaptTimeData(r.data);
       return r;
     },
-    async timerAction(jobId, action, notes = "") {
+    // v1.1: stop with nothing open is 200 { stopped: false } (success, no
+    // alert); a real stop is { stopped: true, ...entry }.
+    async timerAction(jobId, action, notes = "", opts = {}) {
       const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`, {
         method: "POST",
         body: { action, notes },
+        ...opts,
       });
       return {
         ...r,
         data: r.ok
-          ? { ...r.data, success: true, totalDuration: entrySeconds(r.data) }
+          ? {
+              ...r.data,
+              success: true,
+              nothingToStop: r.data.stopped === false,
+              totalDuration:
+                r.data.stopped === false ? 0 : entrySeconds(r.data),
+            }
           : { ...r.data, success: false },
       };
     },
@@ -243,8 +286,9 @@ export function createV1Api(
       return r;
     },
     listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),
-    createAttachment: (jobId, { file_url, caption, purpose }) =>
+    createAttachment: (jobId, { file_url, caption, purpose }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/attachments`, {
+        ...opts,
         method: "POST",
         body: {
           file_url,
@@ -254,13 +298,15 @@ export function createV1Api(
         },
       }),
     listSignatures: (jobId) => call(`/v1/jobs/${jid(jobId)}/signatures`),
-    createSignature: (jobId, { signature_url, signer_name }) =>
+    createSignature: (jobId, { signature_url, signer_name }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/signatures`, {
         method: "POST",
         body: { signature_url, signer_name },
+        ...opts,
       }),
-    presignUpload: (jobId, { contentType, byteSize, purpose }) =>
+    presignUpload: (jobId, { contentType, byteSize, purpose }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/uploads`, {
+        ...opts,
         method: "POST",
         body: { content_type: contentType, byte_size: byteSize, purpose },
       }),
@@ -285,14 +331,66 @@ export function createV1Api(
     },
 
     // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
-    postLocation(point) {
+    postLocation(point, opts = {}) {
       const body = Object.fromEntries(
         Object.entries(point).filter(([, v]) => v !== null && v !== undefined),
       );
-      return call("/v1/location", { method: "POST", body });
+      return call("/v1/location", { method: "POST", body, ...opts });
     },
-    postLocationBatch: (points) =>
-      call("/v1/location-batches", { method: "POST", body: { points } }),
+    postLocationBatch: (points, opts = {}) =>
+      call("/v1/location-batches", {
+        method: "POST",
+        body: { points },
+        ...opts,
+      }),
+
+    // --- activity log (spec page { activities, total }; aliases keep
+    // ActivityTimeline working)
+    async listActivity(jobId, { limit = 20, offset = 0 } = {}) {
+      const r = await call(
+        `/v1/jobs/${jid(jobId)}/activity-log?limit=${limit}&offset=${offset}`,
+      );
+      if (r.ok) {
+        const activities = (r.data.activities || []).map(adaptActivity);
+        const total = Number.isFinite(r.data.total)
+          ? r.data.total
+          : offset + activities.length;
+        r.data = {
+          activities,
+          totalCount: total,
+          hasMore: offset + activities.length < total,
+        };
+      }
+      return r;
+    },
+    async createActivity(jobId, body, opts = {}) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/activity-log`, {
+        method: "POST",
+        body,
+        ...opts,
+      });
+      if (r.ok && r.data.activity) {
+        r.data = { ...r.data, activity: adaptActivity(r.data.activity) };
+      }
+      return r;
+    },
+
+    // --- user settings, documents, connectivity
+    getUserSettings: () => call("/v1/user/settings"),
+    patchUserSettings: (settings, opts = {}) =>
+      call("/v1/user/settings", {
+        method: "PATCH",
+        body: { settings },
+        ...opts,
+      }),
+    // kind: "service-report" | "invoice"
+    createDocument: (jobId, kind, note = "", opts = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/${kind}`, {
+        method: "POST",
+        body: { note },
+        ...opts,
+      }),
+    headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),
 
     // --- line items and inventory
     searchInventory: (search, limit = 20) =>

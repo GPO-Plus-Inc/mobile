@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
 
-export function useSignatureCapture(job, upload, fetchJobDetail) {
+export function useSignatureCapture(job, fetchJobDetail) {
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [savingSignature, setSavingSignature] = useState(false);
