@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import {
   Modal,
   View,
@@ -113,9 +114,7 @@ export function InventoryScannerModal({
     setSearchError(null);
 
     try {
-      const response = await fetch(
-        `/api/inventory?search=${encodeURIComponent(query)}&limit=20`,
-      );
+      const response = await v1.searchInventory(query, 20);
 
       if (!response.ok) {
         if (response.status === 401) {
@@ -124,8 +123,7 @@ export function InventoryScannerModal({
         throw new Error(`Search failed: ${response.status}`);
       }
 
-      const data = await response.json();
-      setSearchResults(data.items || []);
+      setSearchResults(response.data.items || []);
     } catch (error) {
       console.error("Search error:", error);
       setSearchError(error.message || "Failed to search inventory");
@@ -141,24 +139,20 @@ export function InventoryScannerModal({
     try {
       // For barcode scanning, we'll add directly to cart instead of the job
       // First, lookup the item by barcode
-      const response = await fetch(
-        `/api/inventory/barcode-lookup?barcode=${encodeURIComponent(barcodeInput.trim())}`,
-      );
+      // GET /v1/inventory/barcode-lookup: 200 is the item, 404 is not found.
+      const response = await v1.lookupBarcode(barcodeInput.trim());
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.item) {
-          addToCart(data.item);
-          setBarcodeInput("");
-          if (!manualEntry) {
-            inputRef.current?.focus();
-          }
-        } else {
-          Alert.alert(
-            "Item Not Found",
-            "No inventory item found with this barcode.",
-          );
+      if (response.ok && response.data.item) {
+        addToCart(response.data.item);
+        setBarcodeInput("");
+        if (!manualEntry) {
+          inputRef.current?.focus();
         }
+      } else if (response.status === 404) {
+        Alert.alert(
+          "Item Not Found",
+          "No inventory item found with this barcode.",
+        );
       } else {
         Alert.alert("Error", "Failed to lookup barcode. Please try again.");
       }

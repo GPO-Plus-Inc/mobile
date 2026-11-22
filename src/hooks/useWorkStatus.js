@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchWithAuth } from "@/utils/fetcher";
+import { v1 } from "@/api/v1";
 
 export function useWorkStatus() {
   const queryClient = useQueryClient();
@@ -7,9 +7,7 @@ export function useWorkStatus() {
   const workStatusQuery = useQuery({
     queryKey: ["work-status"],
     queryFn: async () => {
-      const { ok, status, data } = await fetchWithAuth("/api/work-sessions", {
-        timeout: 8000,
-      });
+      const { ok, status, data } = await v1.getWorkStatus();
       if (!ok) {
         throw new Error(`Failed to load work status [${status}]`);
       }
@@ -22,12 +20,7 @@ export function useWorkStatus() {
 
   const clockMutation = useMutation({
     mutationFn: async (action) => {
-      const { ok, data, status } = await fetchWithAuth("/api/work-sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-        timeout: 8000,
-      });
+      const { ok, data } = await v1.workAction(action);
       if (!ok) {
         throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
       }
@@ -40,12 +33,7 @@ export function useWorkStatus() {
 
   const lunchMutation = useMutation({
     mutationFn: async (action) => {
-      const { ok, data } = await fetchWithAuth("/api/work-sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-        timeout: 8000,
-      });
+      const { ok, data } = await v1.workAction(action);
       if (!ok) {
         throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
       }
@@ -58,12 +46,7 @@ export function useWorkStatus() {
 
   const breakMutation = useMutation({
     mutationFn: async (action) => {
-      const { ok, data } = await fetchWithAuth("/api/work-sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-        timeout: 8000,
-      });
+      const { ok, data } = await v1.workAction(action);
       if (!ok) {
         throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
       }

@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { Alert } from "react-native";
+import { v1 } from "@/api/v1";
 
 export function useJobActions(job, fetchJobDetail, controls = {}) {
   const [updating, setUpdating] = useState(false);
@@ -21,19 +22,42 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
       console.log("Updating job status from", job.status, "to", newStatus);
       setUpdating(true);
       try {
-        const response = await fetch(`/api/jobs/${job.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            status: newStatus,
-            actual_start:
-              newStatus === "in_progress"
-                ? new Date().toISOString()
-                : job.actual_start,
-            actual_end:
-              newStatus === "completed" ? new Date().toISOString() : null,
-          }),
+        // The server rejects completion while a timer is open (TIME_ENTRY_OPEN),
+        // so stop the timer first. A "nothing to stop" result is fine.
+        if (newStatus === "completed" && stopTimer) {
+          try {
+            await stopTimer("Job completed automatically");
+          } catch (timerError) {
+            console.error(
+              "Failed to stop timer before completion:",
+              timerError,
+            );
+          }
+        }
+        const response = await v1.updateJobStatus(job.id, {
+          status: newStatus,
+          actual_start:
+            newStatus === "in_progress"
+              ? new Date().toISOString()
+              : job.actual_start,
+          actual_end:
+            newStatus === "completed" ? new Date().toISOString() : null,
         });
+
+        if (!response.ok) {
+          const gaps = (response.data?.errorDetails || [])
+            .map((d) => `• ${d.message}`)
+            .join("\n");
+          Alert.alert(
+            response.data?.errorCode === "PROOF_MISSING"
+              ? "Finish required steps"
+              : "Error",
+            [response.data?.error || "Failed to update job status", gaps]
+              .filter(Boolean)
+              .join("\n"),
+          );
+          return;
+        }
 
         if (response.ok) {
           console.log("Job status update successful, refreshing job detail");
@@ -59,24 +83,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             }
           }
 
-          // Automatically stop timer when job completes
-          if (newStatus === "completed" && stopTimer) {
-            try {
-              console.log("Auto-stopping timer for job completion");
-              await stopTimer("Job completed automatically");
-              Alert.alert(
-                "Job Completed",
-                "The job has been completed and timer has been stopped.",
-                [{ text: "OK" }],
-              );
-            } catch (timerError) {
-              console.error("Failed to auto-stop timer:", timerError);
-              Alert.alert(
-                "Job Completed",
-                "Job completed successfully, but failed to stop timer. Please check your time tracking.",
-                [{ text: "OK" }],
-              );
-            }
+          if (newStatus === "completed") {
+            Alert.alert("Job Completed", "The job has been completed.", [
+              { text: "OK" },
+            ]);
           }
 
           // Show simple confirmation for restart
@@ -105,11 +115,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     updatedItems[itemIndex].completed = !updatedItems[itemIndex].completed;
 
     try {
-      const response = await fetch(`/api/jobs/${job.id}/checklist`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: updatedItems }),
-      });
+      const response = await v1.putChecklist(job.id, updatedItems);
 
       if (response.ok) {
         setChecklist({ ...checklist, items: updatedItems });

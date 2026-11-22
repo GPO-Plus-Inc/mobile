@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert } from "react-native";
 import * as ImagePicker from "expo-image-picker";
+import { v1 } from "@/api/v1";
 
 export function usePhotoCapture(job, upload, fetchJobDetail) {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -28,38 +29,30 @@ export function usePhotoCapture(job, upload, fetchJobDetail) {
         setUploadingPhoto(true);
 
         try {
-          const asset = {
-            uri: result.assets[0].uri,
-            name: `${type}_${Date.now()}.jpg`,
-            mimeType: "image/jpeg",
-          };
-
-          const uploadResult = await upload({
-            reactNativeAsset: asset,
+          // presign -> PUT bytes -> confirm attachment (Uploadcare is gone)
+          const purpose =
+            String(type).toLowerCase() === "after" ? "after" : "before";
+          const blob = await (await fetch(result.assets[0].uri)).blob();
+          const uploadResult = await v1.uploadJobFile(job.id, {
+            blob,
+            contentType: blob.type || "image/jpeg",
+            purpose,
           });
-
-          if (uploadResult && uploadResult.url) {
-            const response = await fetch(`/api/jobs/${job.id}/attachments`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                file_url: uploadResult.url,
-                file_type: "image",
-                caption: `${type} photo`,
-              }),
-            });
-
-            if (response.ok) {
-              await fetchJobDetail();
-              Alert.alert("Success", `${type} photo uploaded successfully!`);
-            } else {
-              throw new Error("Failed to save attachment");
-            }
-          } else if (uploadResult && uploadResult.error) {
+          if (!uploadResult.ok) {
             throw new Error(uploadResult.error);
-          } else {
-            throw new Error("Upload failed - no URL returned");
           }
+          const response = await v1.createAttachment(job.id, {
+            file_url: uploadResult.url,
+            caption: `${type} photo`,
+            purpose,
+          });
+          if (!response.ok) {
+            throw new Error(
+              response.data?.error || "Failed to save attachment",
+            );
+          }
+          await fetchJobDetail();
+          Alert.alert("Success", `${type} photo uploaded successfully!`);
         } catch (error) {
           console.error("Failed to upload photo:", error);
           Alert.alert("Error", `Failed to upload photo: ${error.message}`);

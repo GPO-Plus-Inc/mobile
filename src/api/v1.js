@@ -1,0 +1,345 @@
+// Technician /v1 endpoints (OpenAPI contract v1). Every call goes through the
+// bearer-aware apiClient, so there is no cookie or `auth.token` path.
+// Each function returns { ok, status, data }. Errors are normalized to
+// data.error (message string), data.errorCode, data.errorDetails.
+import { apiClient, isAuthRequiredError } from "./index";
+import { newIdempotencyKey } from "./client";
+
+const WORK_ACTIONS = {
+  clock_in: "/v1/clock-in",
+  clock_out: "/v1/clock-out",
+  start_lunch: "/v1/lunch/start",
+  end_lunch: "/v1/lunch/end",
+  start_break: "/v1/break/start",
+  end_break: "/v1/break/end",
+};
+
+const jid = (id) => encodeURIComponent(String(id));
+
+export function normalizeError(data) {
+  if (
+    data &&
+    typeof data === "object" &&
+    data.error &&
+    typeof data.error === "object"
+  ) {
+    return {
+      ...data,
+      error: data.error.message || data.error.code || "Request failed",
+      errorCode: data.error.code,
+      errorDetails: data.error.details || [],
+    };
+  }
+  return data;
+}
+
+// Spec job summary/detail -> the field names the screens already read.
+export function adaptJob(job) {
+  if (!job || typeof job !== "object") return job;
+  const loc = job.service_location || {};
+  const account = job.account || {};
+  const contact = (account.contacts || [])[0] || {};
+  const contactName = [contact.first_name, contact.last_name]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    ...job,
+    job_address: job.job_address ?? job.address ?? loc.address ?? null,
+    job_city: job.job_city ?? job.city ?? loc.city ?? null,
+    job_state: job.job_state ?? job.state ?? loc.state ?? null,
+    job_zip: job.job_zip ?? loc.zip ?? null,
+    client_id: job.client_id ?? account.id ?? loc.account_id ?? null,
+    client_name:
+      job.client_name ??
+      account.name ??
+      job.location_name ??
+      loc.location_name ??
+      null,
+    client_phone: job.client_phone ?? contact.phone ?? null,
+    client_email: job.client_email ?? contact.email ?? null,
+    client_contact_name: contactName || null,
+    access_notes: loc.notes ?? null,
+  };
+}
+
+export function adaptChecklist(checklist) {
+  const items = (checklist?.items || []).map((item) => ({
+    ...item,
+    completed: !!item.is_completed,
+  }));
+  return { ...(checklist || {}), items };
+}
+
+export function checklistBody(items) {
+  return {
+    items: (items || []).map((item) => ({
+      id: item.id,
+      type: item.type,
+      title: item.title,
+      required: !!item.required,
+      is_completed:
+        item.completed !== undefined ? !!item.completed : !!item.is_completed,
+    })),
+  };
+}
+
+export function entrySeconds(entry, now = Date.now()) {
+  if (!entry) return 0;
+  if (entry.ended_at) {
+    if (Number.isFinite(entry.duration_minutes))
+      return entry.duration_minutes * 60;
+    return Math.max(
+      0,
+      Math.floor(
+        (Date.parse(entry.ended_at) - Date.parse(entry.started_at)) / 1000,
+      ),
+    );
+  }
+  return Math.max(0, Math.floor((now - Date.parse(entry.started_at)) / 1000));
+}
+
+// Spec { entries, running } -> the shape useTimeTracking already uses.
+export function adaptTimeData(list, now = Date.now()) {
+  const entries = list?.entries || [];
+  const running = list?.running || entries.find((e) => !e.ended_at) || null;
+  return {
+    activeSession: running,
+    allSessions: entries,
+    totalTime: entries.reduce((sum, e) => sum + entrySeconds(e, now), 0),
+    isActive: !!running,
+    flags: entries.flatMap((e) => e.flags || []),
+  };
+}
+
+export function createV1Api(
+  request = (path, init) => apiClient.request(path, init),
+) {
+  async function call(
+    path,
+    { method = "GET", body, idempotent, timeout = 8000, headers = {} } = {},
+  ) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    const finalHeaders = { ...headers };
+    const mutating = method !== "GET" && method !== "HEAD";
+    if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
+    if (idempotent ?? mutating)
+      finalHeaders["Idempotency-Key"] = newIdempotencyKey();
+    try {
+      const res = await request(path, {
+        method,
+        headers: finalHeaders,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const text = res.status === 204 ? "" : await res.text();
+      let data;
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        data = { raw: text };
+      }
+      return { ok: res.ok, status: res.status, data: normalizeError(data) };
+    } catch (error) {
+      if (isAuthRequiredError(error)) {
+        return {
+          ok: false,
+          status: 401,
+          data: { error: "Sign in required", errorCode: "UNAUTHENTICATED" },
+        };
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const api = {
+    call,
+
+    // --- clock in/out, work-session status
+    getWorkStatus: () => call("/v1/work-sessions"),
+    workAction(action, point) {
+      const path = WORK_ACTIONS[action];
+      if (!path) throw new Error(`Unknown work action: ${action}`);
+      return call(path, { method: "POST", body: point || undefined });
+    },
+
+    // --- jobs
+    async listJobs({ date = "today", limit = 25, offset = 0, role } = {}) {
+      const q = new URLSearchParams({
+        date,
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (role) q.set("role", role);
+      const r = await call(`/v1/jobs?${q}`);
+      if (r.ok)
+        r.data = {
+          ...r.data,
+          jobs: (r.data.jobs || []).map(adaptJob),
+          hasMore: !!r.data.hasMore,
+        };
+      return r;
+    },
+    async getJob(id) {
+      const r = await call(`/v1/jobs/${jid(id)}`);
+      if (!r.ok) return r;
+      const d = r.data;
+      return {
+        ...r,
+        data: {
+          job: adaptJob(d),
+          checklist: adaptChecklist({ items: d.checklist || [] }),
+          attachments: d.attachments || [],
+          signatures: d.signature ? [d.signature] : [],
+          timeEntry: d.time_entry || null,
+          lineItems: d.line_items || [],
+          proof: d.proof || null,
+        },
+      };
+    },
+    completeJob: (id) =>
+      call(`/v1/jobs/${jid(id)}/complete`, { method: "POST" }),
+    // `completed` goes to /complete so server-side proof checks cannot be skipped.
+    updateJobStatus(id, { status, actual_start, actual_end, notes }) {
+      if (status === "completed") return api.completeJob(id);
+      const body = { status };
+      if (actual_start !== undefined) body.actual_start = actual_start;
+      if (actual_end !== undefined) body.actual_end = actual_end;
+      if (notes !== undefined) body.notes = notes;
+      return call(`/v1/jobs/${jid(id)}`, { method: "PUT", body });
+    },
+
+    // --- proof of work
+    async getTimeTracking(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`);
+      if (r.ok) r.data = adaptTimeData(r.data);
+      return r;
+    },
+    async timerAction(jobId, action, notes = "") {
+      const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`, {
+        method: "POST",
+        body: { action, notes },
+      });
+      return {
+        ...r,
+        data: r.ok
+          ? { ...r.data, success: true, totalDuration: entrySeconds(r.data) }
+          : { ...r.data, success: false },
+      };
+    },
+    async getChecklist(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/checklist`);
+      if (r.ok) r.data = adaptChecklist(r.data);
+      return r;
+    },
+    async putChecklist(jobId, items) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/checklist`, {
+        method: "PUT",
+        body: checklistBody(items),
+      });
+      if (r.ok) r.data = adaptChecklist(r.data);
+      return r;
+    },
+    listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),
+    createAttachment: (jobId, { file_url, caption, purpose }) =>
+      call(`/v1/jobs/${jid(jobId)}/attachments`, {
+        method: "POST",
+        body: {
+          file_url,
+          file_type: "image",
+          ...(caption ? { caption } : {}),
+          ...(purpose ? { purpose } : {}),
+        },
+      }),
+    listSignatures: (jobId) => call(`/v1/jobs/${jid(jobId)}/signatures`),
+    createSignature: (jobId, { signature_url, signer_name }) =>
+      call(`/v1/jobs/${jid(jobId)}/signatures`, {
+        method: "POST",
+        body: { signature_url, signer_name },
+      }),
+    presignUpload: (jobId, { contentType, byteSize, purpose }) =>
+      call(`/v1/jobs/${jid(jobId)}/uploads`, {
+        method: "POST",
+        body: { content_type: contentType, byte_size: byteSize, purpose },
+      }),
+
+    // Presign -> PUT bytes to the grant (no bearer) -> caller confirms with createAttachment/createSignature.
+    async uploadJobFile(
+      jobId,
+      { blob, contentType, purpose },
+      putImpl = (...a) => fetch(...a),
+    ) {
+      const grant = await api.presignUpload(jobId, {
+        contentType,
+        byteSize: blob.size,
+        purpose,
+      });
+      if (!grant.ok)
+        return { ok: false, error: grant.data.error || "Upload was refused" };
+      const { upload_url, method = "PUT", headers = {}, file_url } = grant.data;
+      const put = await putImpl(upload_url, { method, headers, body: blob });
+      if (!put.ok) return { ok: false, error: `Upload failed [${put.status}]` };
+      return { ok: true, url: file_url };
+    },
+
+    // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
+    postLocation(point) {
+      const body = Object.fromEntries(
+        Object.entries(point).filter(([, v]) => v !== null && v !== undefined),
+      );
+      return call("/v1/location", { method: "POST", body });
+    },
+    postLocationBatch: (points) =>
+      call("/v1/location-batches", { method: "POST", body: { points } }),
+
+    // --- line items and inventory
+    searchInventory: (search, limit = 20) =>
+      call(`/v1/inventory?search=${encodeURIComponent(search)}&limit=${limit}`),
+    async listLineItems(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/line-items`);
+      if (r.ok) {
+        r.data = {
+          ...r.data,
+          lineItems: (r.data.line_items || []).map((li) => ({
+            ...li,
+            total: (Number(li.quantity) || 0) * (Number(li.unit_price) || 0),
+          })),
+        };
+      }
+      return r;
+    },
+    createLineItem: (jobId, body) =>
+      call(`/v1/jobs/${jid(jobId)}/line-items`, { method: "POST", body }),
+    createLineItemsBulk: (jobId, items) =>
+      call(`/v1/jobs/${jid(jobId)}/line-items/bulk`, {
+        method: "POST",
+        body: { items },
+      }),
+    updateLineItem: (jobId, { lineItemId, quantity, description }) =>
+      call(`/v1/jobs/${jid(jobId)}/line-items`, {
+        method: "PUT",
+        body: { lineItemId, quantity, ...(description ? { description } : {}) },
+      }),
+    deleteLineItem: (jobId, lineItemId) =>
+      call(
+        `/v1/jobs/${jid(jobId)}/line-items?lineItemId=${encodeURIComponent(lineItemId)}`,
+        { method: "DELETE" },
+      ),
+    async lookupBarcode(barcode) {
+      const r = await call(
+        `/v1/inventory/barcode-lookup?barcode=${encodeURIComponent(barcode)}`,
+      );
+      return {
+        ...r,
+        data: r.ok
+          ? { found: true, item: r.data }
+          : { ...r.data, found: false },
+      };
+    },
+  };
+  return api;
+}
+
+export const v1 = createV1Api();
