@@ -194,7 +194,7 @@ describe("createApiClient", () => {
       }
       if (url.endsWith("/v1/auth/refresh")) {
         const body = JSON.parse(init.body);
-        expect(body.refreshToken).toBe("refresh-old");
+        expect(body.refresh_token).toBe("refresh-old"); expect(init.headers.get("Idempotency-Key")).toMatch(/^.{8,128}$/);
         expect(new Headers(init.headers).get("Authorization")).toBeNull();
         return jsonResponse({
           accessToken: "access-new",
@@ -536,5 +536,64 @@ describe("session profile and feature flags", () => {
     expect(session.profile).toEqual(PARSED_PROFILE);
     expect(session.flags).toEqual({});
     expect(isFeatureEnabled(session.flags, "dsd")).toBe(false);
+  });
+});
+
+describe("OpenAPI contract v1 wire format", () => {
+  it("sends exactly { email, password } to POST /v1/auth/token and reads spec-shaped /me and /bootstrap", async () => {
+    const storage = memoryStorage();
+    const fetchImpl = jest.fn(async (url, init) => {
+      const path = String(url).replace(BASE, "");
+      if (path === "/v1/auth/token") {
+        expect(JSON.parse(init.body)).toEqual({ email: "tech@example.com", password: "correct-horse-battery" });
+        return jsonResponse({
+          token_type: "Bearer",
+          access_token: "a1",
+          expiresIn: 900,
+          refresh_token: "r1-refresh-token-value",
+          refresh_expires_in: 2592000,
+          refresh_idle_timeout: 604800,
+          user: { id: "u1", name: "Terry Tech", email: "tech@example.com" },
+        });
+      }
+      if (path === "/v1/me") {
+        return jsonResponse({ id: "u1", name: "Terry Tech", role: "Technician", organizationId: "org1", permissions: ["job.view"] });
+      }
+      if (path === "/v1/bootstrap") {
+        return jsonResponse({ feature_flags: { schedule_tab: false, dsd: true }, role: { name: "Technician", permissions: [] } });
+      }
+      return jsonResponse({}, 500);
+    });
+    const client = createClient(fetchImpl, storage);
+    const out = await client.signIn({ email: "tech@example.com", password: "correct-horse-battery" });
+    expect(out.profile).toEqual({ id: "u1", name: "Terry Tech", role: "Technician", organizationId: "org1", permissions: ["job.view"] });
+    expect(out.flags).toEqual({ schedule_tab: false, dsd: true });
+    expect(isFeatureEnabled(out.flags, "dsd")).toBe(true);
+    expect(isFeatureEnabled(out.flags, "schedule_tab")).toBe(false);
+  });
+
+  it("logout sends refresh_token (snake_case), Bearer, and an Idempotency-Key", async () => {
+    const storage = memoryStorage({ accessToken: "a1", refreshToken: "r1-refresh-token-value" });
+    const fetchImpl = jest.fn(async () => new Response(null, { status: 204 }));
+    await createClient(fetchImpl, storage).logout();
+    const [, init] = fetchImpl.mock.calls[0];
+    const h = new Headers(init.headers);
+    expect(JSON.parse(init.body)).toEqual({ refresh_token: "r1-refresh-token-value" });
+    expect(h.get("Authorization")).toBe("Bearer a1");
+    expect(h.get("Idempotency-Key")).toMatch(/^.{8,128}$/);
+  });
+
+  it("surfaces the spec error body message and Retry-After on sign-in failures", async () => {
+    const fetchImpl = jest.fn(async () =>
+      new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "Too many attempts. Try again shortly." } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "30" },
+      }),
+    );
+    await expect(createClient(fetchImpl, memoryStorage()).signIn({ email: "a@b.co", password: "x".repeat(12) })).rejects.toMatchObject({
+      message: "Too many attempts. Try again shortly.",
+      status: 429,
+      retryAfter: 30,
+    });
   });
 });

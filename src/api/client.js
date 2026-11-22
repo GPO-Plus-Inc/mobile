@@ -24,6 +24,12 @@ function parseTokenPair(payload) {
   };
 }
 
+// Spec: Idempotency-Key (8-128 chars) is required on /v1/auth/refresh and /v1/auth/logout.
+export function newIdempotencyKey() {
+  const rand = () => Math.random().toString(36).slice(2, 10);
+  return `prism-${Date.now().toString(36)}-${rand()}${rand()}`;
+}
+
 function mergeHeaders(initHeaders, accessToken) {
   const headers = new Headers(initHeaders || undefined);
   if (accessToken) {
@@ -100,13 +106,17 @@ export function createApiClient({
     try {
       const url = resolveApiUrl(AUTH_LOGOUT_PATH, getBaseUrl());
       const headers = mergeHeaders(
-        { Accept: "application/json", "Content-Type": "application/json" },
+        {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "Idempotency-Key": newIdempotencyKey(),
+        },
         accessToken,
       );
       await fetchFn(url, {
         method: "POST",
         headers,
-        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
       });
     } catch {
       // Best-effort revoke. Local wipe still happens.
@@ -143,11 +153,12 @@ export function createApiClient({
       const headers = new Headers({
         Accept: "application/json",
         "Content-Type": "application/json",
+        "Idempotency-Key": newIdempotencyKey(),
       });
       const response = await fetchFn(url, {
         method: "POST",
         headers,
-        body: JSON.stringify({ refreshToken }),
+        body: JSON.stringify({ refresh_token: refreshToken }),
       });
       if (response.status === 401) {
         // Reuse of a rotated refresh token revokes the session family.
@@ -168,7 +179,7 @@ export function createApiClient({
     return refreshInFlight;
   }
 
-  async function signIn({ username, email, password } = {}) {
+  async function signIn({ email, username, password } = {}) {
     signedOut = false;
     const fetchFn = getRawFetch(fetchImpl);
     const url = resolveApiUrl(AUTH_TOKEN_PATH, getBaseUrl());
@@ -178,17 +189,16 @@ export function createApiClient({
         Accept: "application/json",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        username: username ?? email,
-        email,
-        password,
-      }),
+      // Spec LoginRequest: only { email, password } (additionalProperties: false).
+      body: JSON.stringify({ email: email ?? username, password }),
     });
     if (!response.ok) {
       let message = "Sign in failed";
       try {
         const payload = await response.json();
-        if (payload && typeof payload.error === "string") {
+        if (payload && payload.error && typeof payload.error.message === "string") {
+          message = payload.error.message;
+        } else if (payload && typeof payload.error === "string") {
           message = payload.error;
         } else if (payload && typeof payload.message === "string") {
           message = payload.message;
@@ -198,6 +208,8 @@ export function createApiClient({
       }
       const error = new Error(message);
       error.status = response.status;
+      const retryAfter = response.headers?.get?.("Retry-After");
+      if (retryAfter) error.retryAfter = Number(retryAfter) || retryAfter;
       throw error;
     }
     const payload = await response.json();

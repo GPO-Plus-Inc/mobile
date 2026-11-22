@@ -26,7 +26,7 @@ export default function SignInScreen() {
     setError(null);
     setLoading(true);
     try {
-      const result = await apiClient.signIn({ username, password });
+      const result = await apiClient.signIn({ email: username.trim(), password });
       useAuthStore.getState().setAuth({
         isAuthenticated: true,
         user: result.profile ?? result.user ?? null,
@@ -56,8 +56,9 @@ export default function SignInScreen() {
         style={styles.input}
         autoCapitalize="none"
         autoCorrect={false}
-        autoComplete="username"
-        placeholder="Username or email"
+        autoComplete="email"
+        keyboardType="email-address"
+        placeholder="Email"
         placeholderTextColor="#9CA3AF"
         value={username}
         onChangeText={setUsername}
