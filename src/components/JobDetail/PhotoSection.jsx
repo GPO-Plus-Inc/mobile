@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { Camera } from "lucide-react-native";
+import MissingImage, { hasImageUrl } from "@/components/MissingImage";
 
 function PhotoGallery({ photos, emptyMessage }) {
   if (photos.length === 0) {
@@ -33,7 +34,10 @@ function PhotoGallery({ photos, emptyMessage }) {
 
   return (
     <>
-      {photos.map((photo) => (
+      {photos.map((photo) =>
+        !hasImageUrl(photo.file_url) ? (
+          <MissingImage key={photo.id} testID="photo-missing" />
+        ) : (
         <Image
           key={photo.id}
           source={{ uri: photo.file_url }}
@@ -45,7 +49,8 @@ function PhotoGallery({ photos, emptyMessage }) {
           }}
           contentFit="cover"
         />
-      ))}
+        ),
+      )}
     </>
   );
 }

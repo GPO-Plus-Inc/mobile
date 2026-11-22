@@ -37,20 +37,38 @@ export function pickFields(obj, keys) {
   return out;
 }
 
+function dayRange(from, to) {
+  const q = new URLSearchParams();
+  if (from) q.set("from", from);
+  if (to) q.set("to", to);
+  const str = q.toString();
+  return str ? `?${str}` : "";
+}
+
 const jid = (id) => encodeURIComponent(String(id));
 
+// Error shapes: the single v1.2.6 envelope
+// { error: { code, message, details: [{ code, path, message? }] } }
+// (a top-level success:false / code / message may repeat it and is ignored), a
+// plain string `error`, or the older { message, errors } body. Always yields
+// data.error (message string), data.errorCode and data.errorDetails.
 export function normalizeError(data) {
-  if (
-    data &&
-    typeof data === "object" &&
-    data.error &&
-    typeof data.error === "object"
-  ) {
+  if (!data || typeof data !== "object") return data;
+  if (data.error && typeof data.error === "object") {
     return {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
-      errorDetails: data.error.details || [],
+      errorDetails: Array.isArray(data.error.details) ? data.error.details : [],
+    };
+  }
+  if (typeof data.error === "string") return data;
+  if (data.success === false && typeof data.message === "string") {
+    return {
+      ...data,
+      error: data.message,
+      errorCode: data.code,
+      errorDetails: Array.isArray(data.errors) ? data.errors : [],
     };
   }
   return data;
@@ -67,6 +85,9 @@ export function adaptJob(job) {
     .join(" ");
   return {
     ...job,
+    // actual_start/actual_end are null on older jobs; keep them null, never undefined.
+    actual_start: job.actual_start ?? null,
+    actual_end: job.actual_end ?? null,
     job_address: job.job_address ?? job.address ?? loc.address ?? null,
     job_city: job.job_city ?? job.city ?? loc.city ?? null,
     job_state: job.job_state ?? job.state ?? loc.state ?? null,
@@ -257,6 +278,10 @@ export function createV1Api(
           timeEntry: d.time_entry || null,
           lineItems: d.line_items || [],
           proof: d.proof || null,
+          // v1.2.4/1.2.5 optional extras (web fields); absent on older servers.
+          timeline: d.timeline || [],
+          timelineComplete: d.timeline_complete ?? null,
+          statusLabel: d.status_label ?? null,
         },
       };
     },
@@ -400,6 +425,12 @@ export function createV1Api(
       }
       return { ok: true, url: file_url, storageKey: storage_key };
     },
+
+    // --- time entries (v1.2.4). from/to are org-local days (max 31, default last 7).
+    getJobTimeEntries: (jobId, { from, to } = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/time-entries${dayRange(from, to)}`),
+    getUserTimeEntries: (userId, { from, to } = {}) =>
+      call(`/v1/users/${jid(userId)}/time-entries${dayRange(from, to)}`),
 
     // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
     postLocation(point, opts = {}) {

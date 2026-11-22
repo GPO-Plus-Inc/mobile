@@ -92,3 +92,17 @@ export function isFeatureEnabled(flags, name) {
   const value = flags?.[name];
   return value === true || value === "on" || value === "true" || value === 1;
 }
+
+export const DEFAULT_ORG_TIMEZONE = "America/Los_Angeles";
+
+// organization.timezone (v1.2.4, IANA name); unset or invalid reads as Los Angeles.
+export function parseOrgTimezone(payload) {
+  const tz = payload?.organization?.timezone ?? payload?.time_zone;
+  if (typeof tz === "string" && tz) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      return tz;
+    } catch {}
+  }
+  return DEFAULT_ORG_TIMEZONE;
+}
