@@ -12,11 +12,39 @@ import {
 } from "react-native";
 import { X, Navigation, MessageSquare, Clock } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { v1, describeFailure } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
+import { mockOnlyRoutesEnabled } from "@/utils/featureLocks";
 import { useQuery } from "@tanstack/react-query";
-import useUser from "../../utils/useUser";
+
+export const TEMPLATES = [
+  {
+    key: "on_my_way",
+    name: "On the Way",
+    content:
+      "Hi {customer_name}, your technician is on the way to {address}.{eta_line}",
+  },
+  {
+    key: "running_late",
+    name: "Running Late",
+    content:
+      "Hi {customer_name}, we're running a bit behind. New ETA: {eta}. Thanks for your patience.",
+  },
+];
+
+// Strict snake_case body. estimated_arrival is ISO 8601 with a zone, in the future.
+export function buildNotifyBody(templateKey, minutesText, now = Date.now()) {
+  const body = {};
+  if (templateKey === "on_my_way" || templateKey === "running_late") {
+    body.template_key = templateKey;
+  }
+  const minutes = parseInt(minutesText, 10);
+  if (minutes >= 1 && minutes <= 1439) {
+    body.estimated_arrival = new Date(now + minutes * 60_000).toISOString();
+  }
+  return body;
+}
 
 export function OnTheWayModal({
   visible,
@@ -27,13 +55,10 @@ export function OnTheWayModal({
   onNotificationSent, // callback for activity logging
 }) {
   const insets = useSafeAreaInsets();
-  const [customMessage, setCustomMessage] = useState("");
   const [estimatedArrival, setEstimatedArrival] = useState("");
   const [sending, setSending] = useState(false);
   const idemKey = useRef(newIdempotencyKey());
-  const [selectedKey, setSelectedKey] = useState("on_the_way");
-  const { data: user } = useUser();
-  const currentRole = (user?.role || "technician").toLowerCase();
+  const [selectedKey, setSelectedKey] = useState("on_my_way");
 
   // Load notification templates (optional). Falls back to defaults
   const { data: notifData } = useQuery({
@@ -47,50 +72,12 @@ export function OnTheWayModal({
     enabled: visible === true,
   });
 
-  const defaults = [
-    {
-      key: "on_the_way",
-      name: "On the Way",
-      content:
-        "🚗 Hi {customer_name}, your technician is on the way to {address}.{eta_line}",
-    },
-    {
-      key: "running_late",
-      name: "Running Late",
-      content:
-        "⏰ Hi {customer_name}, we’re running a bit behind. New ETA: {eta}. Thanks for your patience.",
-    },
-    {
-      key: "arrived",
-      name: "Arrived",
-      content:
-        "✅ Hi {customer_name}, your technician has arrived at {address}. See you shortly.",
-    },
-  ];
-
-  const templates = useMemo(() => {
-    // merge defaults and any org templates; show templates whose roles include the current role (or no roles specified)
-    const map = new Map(defaults.map((t) => [t.key, t]));
-    ((Array.isArray(notifData) ? notifData : notifData?.templates) || []).forEach((t) => {
-      const roles = t.roles || [];
-      const allowed =
-        !roles ||
-        roles.length === 0 ||
-        roles.map((r) => String(r).toLowerCase()).includes(currentRole);
-      if (t.key && allowed) {
-        map.set(t.key, {
-          key: t.key,
-          name: t.name || t.key,
-          content: t.content || "",
-        });
-      }
-    });
-    return Array.from(map.values());
-  }, [notifData, currentRole]);
+  // v1.2.7: the server accepts two template keys. Preview text is local only.
+  const templates = TEMPLATES;
 
   // Construct an ETA line only when provided
   const etaLine = estimatedArrival
-    ? ` Estimated arrival: ${estimatedArrival}.`
+    ? ` Estimated arrival in about ${estimatedArrival} minutes.`
     : "";
 
   // Helper: replace placeholders
@@ -101,7 +88,7 @@ export function OnTheWayModal({
     return raw
       .replaceAll("{customer_name}", clientName || "customer")
       .replaceAll("{address}", address)
-      .replaceAll("{eta}", estimatedArrival || "soon")
+      .replaceAll("{eta}", estimatedArrival ? `${estimatedArrival} minutes` : "soon")
       .replaceAll("{eta_line}", etaLine);
   };
 
@@ -110,8 +97,7 @@ export function OnTheWayModal({
     templates.find((t) => t.key === selectedKey) || templates[0];
 
   // Generate default message when no custom override
-  const previewMessage =
-    customMessage.trim() || formatContent(selectedTemplate?.content || "");
+  const previewMessage = formatContent(selectedTemplate?.content || "");
 
   const handleSend = async () => {
     if (!clientPhone) {
@@ -122,7 +108,13 @@ export function OnTheWayModal({
     setSending(true);
     try {
       // One key per open dialog: a retry after a 502 or timeout reuses it.
-      const result = await v1.notifyOnWay(job?.id, {
+      const minutes = parseInt(estimatedArrival, 10);
+      if (estimatedArrival.trim() && !(minutes >= 1 && minutes <= 1439)) {
+        Alert.alert("Estimated arrival", "Enter minutes from 1 to 1439.");
+        setSending(false);
+        return;
+      }
+      const result = await v1.notifyOnWay(job?.id, buildNotifyBody(selectedKey, estimatedArrival), {
         idempotencyKey: idemKey.current,
       });
 
@@ -151,10 +143,9 @@ export function OnTheWayModal({
   };
 
   const resetModal = () => {
-    setCustomMessage("");
     setEstimatedArrival("");
     setSending(false);
-    setSelectedKey("on_the_way");
+    setSelectedKey("on_my_way");
   };
 
   const handleClose = () => {
@@ -162,7 +153,7 @@ export function OnTheWayModal({
     onClose();
   };
 
-  if (!visible) return null;
+  if (!visible || !mockOnlyRoutesEnabled()) return null;
 
   return (
     <Modal
@@ -375,12 +366,13 @@ export function OnTheWayModal({
                       marginBottom: 8,
                     }}
                   >
-                    Estimated Arrival Time (Optional)
+                    Minutes until arrival (Optional)
                   </Text>
                   <TextInput
                     value={estimatedArrival}
                     onChangeText={setEstimatedArrival}
-                    placeholder="e.g., 15 minutes, 2:30 PM, etc."
+                    placeholder="e.g., 15"
+                    keyboardType="number-pad"
                     style={{
                       backgroundColor: "white",
                       padding: 12,
@@ -388,36 +380,6 @@ export function OnTheWayModal({
                       borderWidth: 1,
                       borderColor: "#D1D5DB",
                       fontSize: 16,
-                    }}
-                  />
-                </View>
-
-                {/* Custom Message Input */}
-                <View>
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      fontWeight: "600",
-                      color: "#374151",
-                      marginBottom: 8,
-                    }}
-                  >
-                    Custom Message (Optional)
-                  </Text>
-                  <TextInput
-                    value={customMessage}
-                    onChangeText={setCustomMessage}
-                    placeholder="Leave blank to use the selected message..."
-                    multiline
-                    numberOfLines={4}
-                    style={{
-                      backgroundColor: "white",
-                      padding: 12,
-                      borderRadius: 8,
-                      borderWidth: 1,
-                      borderColor: "#D1D5DB",
-                      fontSize: 16,
-                      textAlignVertical: "top",
                     }}
                   />
                 </View>
@@ -453,14 +415,15 @@ export function OnTheWayModal({
                     testID="on-the-way-note"
                     style={{ fontSize: 12, color: "#6B7280", marginTop: 6 }}
                   >
-                    The server sends the standard on-the-way message. Custom
-                    text and ETA are not sent yet.
+                    Messages use the standard templates. Custom text isn't
+                    supported yet.
                   </Text>
                 </View>
 
                 {/* Send Button */}
                 <TouchableOpacity
-                  onPress={handleSend}
+                  testID="on-the-way-send"
+                onPress={handleSend}
                   disabled={sending}
                   style={{
                     backgroundColor: sending ? "#9CA3AF" : "#3B82F6",

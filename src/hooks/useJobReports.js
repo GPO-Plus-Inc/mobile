@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { v1 } from "@/api/v1";
+import { mockOnlyRoutesEnabled } from "@/utils/featureLocks";
 
 export function useJobReports(jobId) {
   const [serviceReports, setServiceReports] = useState([]);
@@ -9,6 +10,12 @@ export function useJobReports(jobId) {
 
   const fetchReports = async () => {
     if (!jobId) return;
+    // The lists exist only in the contract mock today: no call against a real server.
+    if (!mockOnlyRoutesEnabled()) {
+      setServiceReports([]);
+      setInvoices([]);
+      return;
+    }
 
     setLoading(true);
     setError(null);

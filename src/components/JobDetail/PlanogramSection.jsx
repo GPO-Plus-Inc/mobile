@@ -2,209 +2,135 @@ import {
   View,
   Text,
   ScrollView,
-  Image,
-  StyleSheet,
   Modal,
   TouchableOpacity,
+  StyleSheet,
 } from "react-native";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
 import { v1 } from "@/api/v1";
 import { PLANOGRAM_GRID_ENABLED } from "@/utils/featureLocks";
 
-function Cell({ r, c, product, qty, filled, onToggle }) {
+// Read-only planogram grid (contract v1.2.7): GET /v1/jobs/{id}/planogram.
+// There are no write calls: the cell update route is not out yet.
+export function cellLabel(cell) {
+  if (cell.product_name) return cell.product_name;
+  if (cell.product_id) return `Item …${String(cell.product_id).slice(-4)}`;
+  return "";
+}
+
+export function buildGrid(cells) {
+  const list = Array.isArray(cells) ? cells : [];
+  const rows = list.reduce((m, c) => Math.max(m, Number(c.row) + 1 || 0), 0);
+  const cols = list.reduce((m, c) => Math.max(m, Number(c.col) + 1 || 0), 0);
+  const byKey = new Map(list.map((c) => [`${c.row}-${c.col}`, c]));
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    const row = [];
+    for (let c = 0; c < cols; c++) row.push(byKey.get(`${r}-${c}`) || null);
+    grid.push(row);
+  }
+  return grid;
+}
+
+const STATUS_STYLE = {
+  done: { bg: "#ECFDF5", mark: "Done", color: "#059669" },
+  issue: { bg: "#FEF2F2", mark: "Issue", color: "#DC2626" },
+  pending: { bg: "#fff", mark: "", color: "#6B7280" },
+};
+
+function Cell({ cell }) {
+  if (!cell) return <View style={styles.cell} />;
+  const st = STATUS_STYLE[cell.status] || STATUS_STYLE.pending;
   return (
-    <TouchableOpacity onPress={onToggle} activeOpacity={0.7}>
-      <View style={[styles.cell, filled && styles.cellFilled]}>
-        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={styles.cellLabel}>{`R${r + 1} • C${c + 1}`}</Text>
-          {filled && <Text style={styles.cellCheck}>✓</Text>}
-        </View>
-        {!!product && <Text style={styles.cellProduct}>{product}</Text>}
-        {qty !== undefined && qty !== null && (
-          <Text style={styles.cellQty}>{`Qty: ${qty}`}</Text>
-        )}
-      </View>
-    </TouchableOpacity>
+    <View
+      testID={`planogram-cell-${cell.cell_id}`}
+      style={[styles.cell, { backgroundColor: st.bg }]}
+    >
+      <Text style={styles.cellLabel}>{cell.cell_id}</Text>
+      <Text style={styles.cellProduct} numberOfLines={2}>
+        {cellLabel(cell)}
+      </Text>
+      {cell.expected_qty != null && (
+        <Text style={styles.cellQty}>Qty {cell.expected_qty}</Text>
+      )}
+      {!!st.mark && (
+        <Text style={[styles.cellMark, { color: st.color }]}>{st.mark}</Text>
+      )}
+    </View>
   );
 }
 
 export default function PlanogramSection({ job }) {
   const { role } = useViewMode();
-
   const [fullscreen, setFullscreen] = useState(false);
-  const [filledSet, setFilledSet] = useState(() => new Set());
+  const planogramId = job?.planogram_id || null;
+  const active = PLANOGRAM_GRID_ENABLED && role === "dsd" && !!planogramId;
 
-  const clientId = job?.client_id || job?.clientId || job?.client?.id || null;
-
-  const clientQuery = useQuery({
-    queryKey: ["client", clientId],
-    enabled: !!clientId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
+  const query = useQuery({
+    queryKey: ["job-planogram", job?.id],
+    enabled: active && !!job?.id,
     queryFn: async () => {
-      const res = await v1.getClient(clientId);
-      if (!res.ok) throw new Error("Failed to load client");
+      const res = await v1.getJobPlanogram(job.id);
+      if (!res.ok) throw new Error(res.data?.error || "Failed to load planogram");
       return res.data;
     },
   });
 
-  const assignedPlanogramId =
-    clientQuery.data?.client?.custom_fields?.assigned_planogram_id || null;
+  // Nothing at all when the lock is off, the user is not a driver, or planogram_id is null.
+  if (!active) return null;
 
-  const planogramQuery = useQuery({
-    queryKey: ["planogram", assignedPlanogramId],
-    enabled: !!assignedPlanogramId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
-    queryFn: async () => {
-      const res = await v1.getPlanogram(assignedPlanogramId);
-      if (!res.ok) throw new Error("Failed to load planogram");
-      return { planogram: res.data };
-    },
-  });
+  const grid = buildGrid(query.data?.cells);
+  const hasGrid = grid.length > 0;
 
-  // NEW: load persisted progress for this job
-  const progressQuery = useQuery({
-    queryKey: ["planogram-progress", job?.id],
-    enabled: !!job?.id && !!assignedPlanogramId && role === "dsd" && PLANOGRAM_GRID_ENABLED,
-    queryFn: async () => {
-      const res = await v1.getPlanogramProgress(job.id);
-      if (!res.ok) throw new Error(res.data?.error || "Failed to load progress");
-      return res.data;
-    },
-  });
-
-  useEffect(() => {
-    if (role !== "dsd") return;
-    const cells = progressQuery.data?.cells || [];
-    if (Array.isArray(cells)) {
-      setFilledSet(new Set(cells));
-    }
-  }, [progressQuery.data, role]);
-
-  if (role !== "dsd" || !PLANOGRAM_GRID_ENABLED) {
-    return null;
-  }
-
-  const planogram = planogramQuery.data?.planogram;
-  const schema = planogram?.schema || { rows: 0, cols: 0, cells: [] };
-
-  const totalCells = (Number(schema.rows) || 0) * (Number(schema.cols) || 0);
-  const getKey = (r, c) => `${r}-${c}`;
-  const isFilled = (r, c) => filledSet.has(getKey(r, c));
-  const persist = async (nextSet) => {
-    try {
-      const cells = Array.from(nextSet);
-      // v1 stores only { planogramId, completed }: there is no per-cell progress.
-      await v1.savePlanogramProgress(job.id, {
-        planogramId: assignedPlanogramId,
-        completed: cells.length > 0 && cells.length >= totalCells,
-      });
-    } catch (e) {
-      console.error(e);
-    }
-  };
-  const toggleFilled = (r, c) => {
-    setFilledSet((prev) => {
-      const next = new Set(prev);
-      const k = getKey(r, c);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      // persist on change
-      persist(next);
-      return next;
-    });
-  };
-
-  const renderGrid = () => {
-    if (!(schema?.rows > 0 && schema?.cols > 0)) return null;
-    const rows = [];
-    for (let r = 0; r < Number(schema.rows) || 0; r++) {
-      const cells = [];
-      for (let c = 0; c < Number(schema.cols) || 0; c++) {
-        const cell = (schema.cells || []).find(
-          (x) => x.r === r && x.c === c,
-        ) || {
-          r,
-          c,
-          product: "",
-          qty: 0,
-        };
-        cells.push(
-          <Cell
-            key={`${r}-${c}`}
-            r={r}
-            c={c}
-            product={cell.product}
-            qty={cell.qty}
-            filled={isFilled(r, c)}
-            onToggle={() => toggleFilled(r, c)}
-          />,
-        );
-      }
-      rows.push(
+  const renderGrid = () => (
+    <View>
+      {grid.map((row, r) => (
         <View key={r} style={styles.row}>
-          {cells}
-        </View>,
-      );
-    }
-    return <View>{rows}</View>;
-  };
+          {row.map((cell, c) => (
+            <Cell key={`${r}-${c}`} cell={cell} />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
 
   return (
-    <View style={styles.container}>
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
+    <View style={styles.container} testID="planogram-section">
+      <View style={styles.header}>
         <Text style={styles.title}>Assigned Planogram</Text>
-        {!!(schema?.rows > 0 && schema?.cols > 0) && (
+        {hasGrid && (
           <TouchableOpacity onPress={() => setFullscreen(true)}>
             <Text style={styles.link}>View Fullscreen</Text>
           </TouchableOpacity>
         )}
       </View>
-      {!assignedPlanogramId && (
-        <Text style={styles.muted}>No planogram set for this location.</Text>
+      {query.isLoading && <Text style={styles.muted}>Loading…</Text>}
+      {query.isError && (
+        <Text style={styles.muted}>Couldn't load the planogram.</Text>
       )}
-      {!!planogram?.image_url && (
-        <Image source={{ uri: planogram.image_url }} style={styles.image} />
+      {query.isSuccess && !hasGrid && (
+        <Text style={styles.muted}>This planogram has no cells yet.</Text>
       )}
-      {schema?.rows > 0 && schema?.cols > 0 && (
+      {hasGrid && (
         <ScrollView horizontal style={{ marginTop: 8 }}>
           {renderGrid()}
         </ScrollView>
       )}
 
-      {/* Full-screen modal for zooming */}
       <Modal
         visible={fullscreen}
         animationType="slide"
         onRequestClose={() => setFullscreen(false)}
       >
         <View style={{ flex: 1, backgroundColor: "#fff" }}>
-          <View
-            style={{
-              padding: 12,
-              flexDirection: "row",
-              justifyContent: "space-between",
-              alignItems: "center",
-              borderBottomWidth: 1,
-              borderColor: "#E5E7EB",
-            }}
-          >
+          <View style={[styles.header, styles.modalHeader]}>
             <Text style={{ fontSize: 16, fontWeight: "600" }}>Planogram</Text>
             <TouchableOpacity onPress={() => setFullscreen(false)}>
               <Text style={styles.link}>Close</Text>
             </TouchableOpacity>
           </View>
-          {!!planogram?.image_url && (
-            <Image
-              source={{ uri: planogram.image_url }}
-              style={{ width: "100%", height: 220 }}
-            />
-          )}
           <ScrollView
             style={{ flex: 1, padding: 12 }}
             horizontal
@@ -229,21 +155,15 @@ const styles = StyleSheet.create({
     borderColor: "#E5E7EB",
     marginBottom: 12,
   },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  modalHeader: { padding: 12, borderBottomWidth: 1, borderColor: "#E5E7EB" },
   title: { fontSize: 16, fontWeight: "600", color: "#111827" },
   muted: { marginTop: 4, color: "#6B7280", fontSize: 12 },
   link: { color: "#3B82F6", fontSize: 12 },
-  image: {
-    marginTop: 8,
-    width: "100%",
-    height: 160,
-    borderRadius: 8,
-    backgroundColor: "#F3F4F6",
-  },
   row: { flexDirection: "row", borderBottomWidth: 1, borderColor: "#E5E7EB" },
-  cell: { width: 120, padding: 6, borderRightWidth: 1, borderColor: "#E5E7EB" },
-  cellFilled: { backgroundColor: "#ECFDF5" },
+  cell: { width: 120, minHeight: 64, padding: 6, borderRightWidth: 1, borderColor: "#E5E7EB" },
   cellLabel: { fontSize: 10, color: "#6B7280" },
   cellProduct: { fontSize: 12, color: "#111827" },
   cellQty: { fontSize: 12, color: "#111827" },
-  cellCheck: { fontSize: 12, color: "#059669", fontWeight: "700" },
+  cellMark: { fontSize: 12, fontWeight: "700" },
 });

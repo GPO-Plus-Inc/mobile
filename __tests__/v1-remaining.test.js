@@ -49,19 +49,17 @@ describe("rewired /v1 calls", () => {
     await api.sendDocument({ documentId: "d1", to: "pat@example.com", message: "dropped", method: "sms" });
     await api.getClient("c1");
     await api.getPlanogram("p1");
-    await api.getPlanogramProgress("j1");
-    await api.savePlanogramProgress("j1", { planogramId: "p1", completed: 1, cells: [1] });
+    await api.getJobPlanogram("j1");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
       "GET /v1/jobs/j1/service-reports", "GET /v1/jobs/j1/invoices", "GET /v1/services", "GET /v1/admin/notifications",
       "POST /v1/jobs/j1/notify-on-way", "GET /v1/organization", "POST /v1/send-document", "GET /v1/clients/c1",
-      "GET /v1/inventory/planograms/p1", "GET /v1/jobs/j1/planogram-progress", "POST /v1/jobs/j1/planogram-progress",
+      "GET /v1/inventory/planograms/p1", "GET /v1/jobs/j1/planogram",
     ]);
     const byPath = (p) => calls.find((c) => c.path === p);
     expect(byPath("/v1/send-document").body).toEqual({ documentId: "d1", channel: "email", to: "pat@example.com" });
     expect(byPath("/v1/jobs/j1/notify-on-way").body).toBeUndefined();
-    expect(calls.at(-1).body).toEqual({ planogramId: "p1", completed: true });
     for (const c of calls.filter((x) => x.method === "POST")) expect(c.headers["Idempotency-Key"]).toBeTruthy();
-    expect(reports.data.reports[0]).toMatchObject({ id: "64f0aaaaaaaaaaaaaaaaab12", report_number: "SR-AAAB12", created_at: null });
+    expect(reports.data.reports[0]).toMatchObject({ id: "64f0aaaaaaaaaaaaaaaaab12", report_number: "SR-AAAB12", created_at: null, total: null, pdf_url: null });
     expect(invoices.data.invoices[0].invoice_number).toBe("INV-AAAB12");
     expect(api.pdfPath("invoice", "i 1")).toBe("/v1/invoices/i%201/pdf");
     expect(api.pdfPath("service-report", "r1")).toBe("/v1/service-reports/r1/pdf");
@@ -69,7 +67,7 @@ describe("rewired /v1 calls", () => {
   it("a caller idempotency key is reused for retries", async () => {
     const { api, calls } = fakeApi();
     await api.sendDocument({ documentId: "d" }, { idempotencyKey: "k-1" });
-    await api.notifyOnWay("j", { idempotencyKey: "k-2" });
+    await api.notifyOnWay("j", {}, { idempotencyKey: "k-2" });
     expect(calls.map((c) => c.headers["Idempotency-Key"])).toEqual(["k-1", "k-2"]);
   });
   it("adaptDocuments tolerates an empty or missing list", () => {
@@ -205,7 +203,7 @@ describe("modals no longer use /api", () => {
     expect(read("OnTheWayModal.jsx")).toMatch(/v1\.getNotificationSettings/);
     expect(read("DocumentShareModal.jsx")).toMatch(/v1\.sendDocument/);
     expect(read("ServicePickerModal.jsx")).toMatch(/v1\.listServices/);
-    expect(read("PlanogramSection.jsx")).toMatch(/v1\.getPlanogramProgress/);
+    expect(read("PlanogramSection.jsx")).toMatch(/v1\.getJobPlanogram/);
     for (const f of ["OnTheWayModal.jsx", "DocumentShareModal.jsx", "ServicePickerModal.jsx", "PlanogramSection.jsx"]) {
       expect(read(f)).not.toMatch(/["'`]\/api\//);
     }

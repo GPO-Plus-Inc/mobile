@@ -24,10 +24,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useState } from "react";
 import { v1, describeFailure } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
-import { resolveApiUrl } from "@/api/config";
+import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import {
   PDF_DOWNLOAD_ENABLED,
   SMS_DOCUMENT_SHARE_ENABLED,
+  mockOnlyRoutesEnabled,
 } from "@/utils/featureLocks";
 
 export function DocumentShareModal({
@@ -38,6 +39,7 @@ export function DocumentShareModal({
   clientPhone = "",
   clientEmail = "",
   clientName = "",
+  jobId,
   onDocumentShared, // callback for activity logging
 }) {
   const insets = useSafeAreaInsets();
@@ -136,37 +138,25 @@ export function DocumentShareModal({
     }
   };
 
+  // Open the signed pdf_url (no Bearer). The list is read fresh right before, and
+  // an expired link is refetched once.
   const handleDownload = async () => {
     try {
       setSending(true);
-
-      const pdfEndpoint =
-        documentType === "service-report"
-          ? v1.pdfPath("service-report", document?.id)
-          : v1.pdfPath("invoice", document?.id);
-
-      // For mobile, we'll open the PDF in the browser
-      const fullUrl = resolveApiUrl(pdfEndpoint);
-
-      // You might want to use expo-sharing or expo-file-system here for better file handling
-      Alert.alert(
-        "Download PDF",
-        "The PDF will open in your browser where you can download or share it.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Open PDF",
-            onPress: () => {
-              // Open in browser - you might want to use Linking.openURL here
-              console.log("Opening PDF URL:", fullUrl);
-              Alert.alert("PDF Ready", `PDF URL: ${fullUrl}`);
-            },
-          },
-        ],
-      );
+      const result = await openDocumentPdf({
+        kind: documentType === "invoice" ? "invoice" : "service-report",
+        id: document?.id,
+        list: () =>
+          documentType === "invoice"
+            ? v1.listInvoices(jobId)
+            : v1.listServiceReports(jobId),
+        open: linkingOpen,
+        probe: headProbe,
+      });
+      if (!result.ok) Alert.alert("PDF", result.error);
     } catch (error) {
-      console.error("Error downloading PDF:", error);
-      Alert.alert("Error", "Failed to download PDF");
+      console.error("Error opening PDF:", error);
+      Alert.alert("Error", "Failed to open the PDF.");
     } finally {
       setSending(false);
     }
@@ -184,7 +174,7 @@ export function DocumentShareModal({
     onClose();
   };
 
-  if (!visible) return null;
+  if (!visible || !mockOnlyRoutesEnabled()) return null;
 
   return (
     <Modal

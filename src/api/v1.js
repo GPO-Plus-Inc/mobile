@@ -47,6 +47,16 @@ function dayRange(from, to) {
 
 const jid = (id) => encodeURIComponent(String(id));
 
+// details[].code: the mock says unknown_field, the real API still sends zod's
+// unrecognized_keys until Security maps it. Accept both as "unknown_field".
+// details[].path may be a string or a zod path array.
+export function normalizeDetail(d) {
+  if (!d || typeof d !== "object") return d;
+  const code = d.code === "unrecognized_keys" ? "unknown_field" : d.code;
+  const path = Array.isArray(d.path) ? d.path.join(".") : d.path;
+  return { ...d, code, path };
+}
+
 // Error shapes: the single v1.2.6 envelope
 // { error: { code, message, details: [{ code, path, message? }] } }
 // (a top-level success:false / code / message may repeat it and is ignored), a
@@ -59,7 +69,9 @@ export function normalizeError(data) {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
-      errorDetails: Array.isArray(data.error.details) ? data.error.details : [],
+      errorDetails: Array.isArray(data.error.details)
+        ? data.error.details.map(normalizeDetail)
+        : [],
     };
   }
   if (typeof data.error === "string") return data;
@@ -86,6 +98,9 @@ export function adaptJob(job) {
   return {
     ...job,
     // actual_start/actual_end are null on older jobs; keep them null, never undefined.
+    // job_type is the stored value (service or delivery); never assume "service".
+    job_type: job.job_type ?? null,
+    planogram_id: job.planogram_id ?? null,
     actual_start: job.actual_start ?? null,
     actual_end: job.actual_end ?? null,
     job_address: job.job_address ?? job.address ?? loc.address ?? null,
@@ -113,10 +128,13 @@ export function describeFailure(result, what = "that") {
   const status = result?.status;
   const code = result?.data?.errorCode;
   const server = result?.data?.error;
-  if (status === 409 && (code === "NOT_CONFIGURED" || code === "NOT_CONNECTED")) {
+  if (
+    status === 409 &&
+    /^(INTEGRATION_)?NOT_(CONFIGURED|CONNECTED)$/.test(String(code))
+  ) {
     return { message: server || "This isn't set up yet.", retryable: false };
   }
-  if (status === 502 || code === "UPSTREAM_ERROR") {
+  if (status === 502 || /^(INTEGRATION_)?UPSTREAM_ERROR$/.test(String(code))) {
     return {
       message: `We couldn't reach the service for ${what} right now. Please try again in a moment.`,
       retryable: true,
@@ -128,17 +146,26 @@ export function describeFailure(result, what = "that") {
   return { message: server || "Request failed", retryable: false };
 }
 
-// Thin /v1 document lists are { documents: [{ id, status }] }; the old screens read
-// report_number / invoice_number / created_at, so fill those from the id.
+// v1.2.7 document list items: { id, status, number, created_at, total: {amount,currency}|null,
+// pdf_url }. The old screens read report_number / invoice_number / created_at / total, so
+// map to those. The id-derived number is only a fallback when `number` is null.
 const shortId = (id) => String(id || "").slice(-6).toUpperCase();
 export function adaptDocuments(list, kind) {
-  return (list?.documents || []).map((d) => ({
-    ...d,
-    ...(kind === "invoice"
-      ? { invoice_number: d.invoice_number ?? `INV-${shortId(d.id)}` }
-      : { report_number: d.report_number ?? `SR-${shortId(d.id)}` }),
-    created_at: d.created_at ?? null,
-  }));
+  return (list?.documents || []).map((d) => {
+    const fallback = kind === "invoice" ? `INV-${shortId(d.id)}` : `SR-${shortId(d.id)}`;
+    const number = d.number ?? fallback;
+    const amount = d.total?.amount;
+    return {
+      ...d,
+      ...(kind === "invoice"
+        ? { invoice_number: number }
+        : { report_number: number }),
+      created_at: d.created_at ?? null,
+      total: amount != null ? Number(amount) : null,
+      currency: d.total?.currency ?? null,
+      pdf_url: d.pdf_url ?? null,
+    };
+  });
 }
 
 export function adaptActivity(a) {
@@ -525,9 +552,17 @@ export function createV1Api(
     },
     listServices: () => call("/v1/services"),
     getNotificationSettings: () => call("/v1/admin/notifications"),
-    // The spec defines no body for notify-on-way: template, message and ETA are not sent.
-    notifyOnWay: (jobId, opts = {}) =>
-      call(`/v1/jobs/${jid(jobId)}/notify-on-way`, { method: "POST", ...opts }),
+    // Optional strict snake_case body (v1.2.7). estimated_arrival: ISO 8601 with a zone,
+    // in the future, within 24 h. template_key: on_my_way | running_late. Free text is
+    // not supported.
+    notifyOnWay(jobId, fields = {}, opts = {}) {
+      const body = pickFields(fields, ["estimated_arrival", "template_key"]);
+      return call(`/v1/jobs/${jid(jobId)}/notify-on-way`, {
+        method: "POST",
+        ...(Object.keys(body).length ? { body } : {}),
+        ...opts,
+      });
+    },
     getOrganization: () => call("/v1/organization"),
     // channel is email only in v1; `to` is optional.
     sendDocument: ({ documentId, to }, opts = {}) =>
@@ -543,14 +578,10 @@ export function createV1Api(
     getClient: (clientId) => call(`/v1/clients/${jid(clientId)}`),
     getPlanogram: (planogramId) =>
       call(`/v1/inventory/planograms/${jid(planogramId)}`),
+    // v1.2.7 read-only grid for a job: { planogram_id, cells: [...] }. No write route yet.
+    getJobPlanogram: (jobId) => call(`/v1/jobs/${jid(jobId)}/planogram`),
     getPlanogramProgress: (jobId) =>
       call(`/v1/jobs/${jid(jobId)}/planogram-progress`),
-    savePlanogramProgress: (jobId, { planogramId, completed }, opts = {}) =>
-      call(`/v1/jobs/${jid(jobId)}/planogram-progress`, {
-        method: "POST",
-        body: { planogramId, completed: !!completed },
-        ...opts,
-      }),
 
     // --- user settings, documents, connectivity
     getUserSettings: () => call("/v1/user/settings"),
