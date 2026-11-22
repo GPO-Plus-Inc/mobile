@@ -3,17 +3,53 @@ import {
   Text,
   ScrollView,
   Modal,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
+  Alert,
 } from "react-native";
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
-import { v1 } from "@/api/v1";
+import { v1, MAX_CELL_NOTE, CELL_STATUSES } from "@/api/v1";
+import { newIdempotencyKey } from "@/api/client";
 import { PLANOGRAM_GRID_ENABLED } from "@/utils/featureLocks";
 
-// Read-only planogram grid (contract v1.2.7): GET /v1/jobs/{id}/planogram.
-// There are no write calls: the cell update route is not out yet.
+// Planogram grid (contract v1.2.7 read, v1.2.8 write).
+// GET /v1/jobs/{id}/planogram; PUT /v1/jobs/{id}/planogram/cells/{cell_id}.
+
+// Editing needs job.update or job.update.assigned and a job that is not completed.
+export function canEditPlanogram(permissions, job) {
+  if (!job || String(job.status).toLowerCase() === "completed") return false;
+  return (Array.isArray(permissions) ? permissions : []).some(
+    (p) => p === "job.update" || p === "job.update.assigned",
+  );
+}
+
+// One update. Online: send now with the change's key. A network error, 429 or 5xx
+// queues it (same key); 403/404/409/422 and other 4xx are errors to roll back.
+// Offline, or a cell that already has a queued change: queue to keep order.
+export async function submitCellUpdate({
+  jobId, cell, status, note, isOnline, hasQueued, queue, key, api = v1,
+}) {
+  const fields = { status, ...(note !== undefined ? { note } : {}) };
+  const data = { jobId, cellId: cell.cell_id, ...fields };
+  if (!isOnline || hasQueued) {
+    await queue(data, key);
+    return { state: "queued" };
+  }
+  const res = await api.updatePlanogramCell(jobId, cell.cell_id, fields, { idempotencyKey: key });
+  if (res.ok) return { state: "saved", cell: res.data };
+  if (res.status === 0 || res.status === 429 || res.status >= 500) {
+    await queue(data, key);
+    return { state: "queued" };
+  }
+  return {
+    state: "error",
+    status: res.status,
+    message: res.data?.error || res.data?.message || "Couldn't update the cell.",
+  };
+}
 export function cellLabel(cell) {
   if (cell.product_name) return cell.product_name;
   if (cell.product_id) return `Item …${String(cell.product_id).slice(-4)}`;
@@ -40,12 +76,14 @@ const STATUS_STYLE = {
   pending: { bg: "#fff", mark: "", color: "#6B7280" },
 };
 
-function Cell({ cell }) {
+function Cell({ cell, onPress, queued }) {
   if (!cell) return <View style={styles.cell} />;
   const st = STATUS_STYLE[cell.status] || STATUS_STYLE.pending;
+  const Wrap = onPress ? TouchableOpacity : View;
   return (
-    <View
+    <Wrap
       testID={`planogram-cell-${cell.cell_id}`}
+      onPress={onPress}
       style={[styles.cell, { backgroundColor: st.bg }]}
     >
       <Text style={styles.cellLabel}>{cell.cell_id}</Text>
@@ -58,13 +96,31 @@ function Cell({ cell }) {
       {!!st.mark && (
         <Text style={[styles.cellMark, { color: st.color }]}>{st.mark}</Text>
       )}
-    </View>
+      {!!cell.note && (
+        <Text style={styles.cellNote} numberOfLines={2}>
+          {cell.note}
+        </Text>
+      )}
+      {queued && <Text style={styles.cellQueued}>Saved, will upload when online</Text>}
+    </Wrap>
   );
 }
 
-export default function PlanogramSection({ job }) {
+export default function PlanogramSection({
+  job,
+  canEdit = false,
+  isOnline = true,
+  queueCellUpdate,
+}) {
   const { role } = useViewMode();
   const [fullscreen, setFullscreen] = useState(false);
+  const qc = useQueryClient();
+  const [overrides, setOverrides] = useState({}); // optimistic: cell_id -> fields
+  const [queuedCells, setQueuedCells] = useState({}); // cell_id -> true
+  const [editing, setEditing] = useState(null);
+  const [draftNote, setDraftNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const keys = useRef(new Map()); // `${cell}|${status}|${note}` -> key, reused on retry
   const planogramId = job?.planogram_id || null;
   const active = PLANOGRAM_GRID_ENABLED && role === "dsd" && !!planogramId;
 
@@ -81,7 +137,62 @@ export default function PlanogramSection({ job }) {
   // Nothing at all when the lock is off, the user is not a driver, or planogram_id is null.
   if (!active) return null;
 
-  const grid = buildGrid(query.data?.cells);
+  const editable = !!canEdit && String(job?.status).toLowerCase() !== "completed";
+  const merged = (query.data?.cells || []).map((c) =>
+    overrides[c.cell_id] ? { ...c, ...overrides[c.cell_id] } : c,
+  );
+  const grid = buildGrid(merged);
+
+  const openEditor = (cell) => {
+    setEditing(cell);
+    setDraftNote(cell.note || "");
+  };
+
+  const save = async (status) => {
+    const cell = editing;
+    if (!cell || saving) return;
+    const note = draftNote.trim();
+    const sameNote = note === (cell.note || "");
+    // Leaving note out keeps the earlier note, so send it only when it changed.
+    const body = sameNote ? undefined : note;
+    const sig = `${cell.cell_id}|${status}|${body ?? ""}`;
+    if (!keys.current.has(sig)) keys.current.set(sig, newIdempotencyKey());
+    const key = keys.current.get(sig);
+    const before = overrides[cell.cell_id];
+    setSaving(true);
+    setOverrides((o) => ({
+      ...o,
+      [cell.cell_id]: { status, ...(body !== undefined ? { note: body } : {}) },
+    }));
+    setEditing(null);
+    try {
+      const r = await submitCellUpdate({
+        jobId: job.id, cell, status, note: body, isOnline,
+        hasQueued: !!queuedCells[cell.cell_id],
+        queue: queueCellUpdate || (async () => { throw new Error("offline queue unavailable"); }),
+        key,
+      });
+      if (r.state === "queued") {
+        setQueuedCells((q) => ({ ...q, [cell.cell_id]: true }));
+        return;
+      }
+      keys.current.delete(sig); // a later identical change is a new change: new key
+      if (r.state === "saved") {
+        setOverrides((o) => { const n = { ...o }; delete n[cell.cell_id]; return n; });
+        qc.invalidateQueries({ queryKey: ["job-planogram", job.id] });
+        return;
+      }
+      // Rollback with the server's message.
+      setOverrides((o) => { const n = { ...o }; if (before) n[cell.cell_id] = before; else delete n[cell.cell_id]; return n; });
+      Alert.alert("Planogram", r.message);
+    } catch (e) {
+      keys.current.delete(sig);
+      setOverrides((o) => { const n = { ...o }; if (before) n[cell.cell_id] = before; else delete n[cell.cell_id]; return n; });
+      Alert.alert("Planogram", e?.message || "Couldn't update the cell.");
+    } finally {
+      setSaving(false);
+    }
+  };
   const hasGrid = grid.length > 0;
 
   const renderGrid = () => (
@@ -89,7 +200,12 @@ export default function PlanogramSection({ job }) {
       {grid.map((row, r) => (
         <View key={r} style={styles.row}>
           {row.map((cell, c) => (
-            <Cell key={`${r}-${c}`} cell={cell} />
+            <Cell
+              key={`${r}-${c}`}
+              cell={cell}
+              queued={!!(cell && queuedCells[cell.cell_id])}
+              onPress={editable && cell ? () => openEditor(cell) : undefined}
+            />
           ))}
         </View>
       ))}
@@ -142,6 +258,46 @@ export default function PlanogramSection({ job }) {
           </ScrollView>
         </View>
       </Modal>
+
+      <Modal
+        visible={!!editing}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditing(null)}
+      >
+        <View style={styles.backdrop}>
+          <View style={styles.sheet} testID="planogram-editor">
+            <Text style={styles.title}>Cell {editing?.cell_id}</Text>
+            <Text style={styles.muted}>{editing ? cellLabel(editing) : ""}</Text>
+            <TextInput
+              testID="planogram-note"
+              value={draftNote}
+              onChangeText={(t) => setDraftNote(t.slice(0, MAX_CELL_NOTE))}
+              maxLength={MAX_CELL_NOTE}
+              multiline
+              placeholder="Note (optional)"
+              style={styles.input}
+            />
+            <Text style={styles.muted}>{draftNote.length}/{MAX_CELL_NOTE}</Text>
+            <View style={styles.statusRow}>
+              {CELL_STATUSES.map((s) => (
+                <TouchableOpacity
+                  key={s}
+                  testID={`planogram-set-${s}`}
+                  disabled={saving}
+                  onPress={() => save(s)}
+                  style={styles.statusBtn}
+                >
+                  <Text style={styles.link}>{STATUS_STYLE[s].mark || "Pending"}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity onPress={() => setEditing(null)}>
+              <Text style={styles.link}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -165,5 +321,12 @@ const styles = StyleSheet.create({
   cellLabel: { fontSize: 10, color: "#6B7280" },
   cellProduct: { fontSize: 12, color: "#111827" },
   cellQty: { fontSize: 12, color: "#111827" },
+  cellNote: { fontSize: 11, color: "#374151", fontStyle: "italic" },
+  cellQueued: { fontSize: 10, color: "#B45309" },
+  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", padding: 24 },
+  sheet: { backgroundColor: "#fff", borderRadius: 12, padding: 16, gap: 8 },
+  input: { borderWidth: 1, borderColor: "#D1D5DB", borderRadius: 8, padding: 10, minHeight: 70, textAlignVertical: "top" },
+  statusRow: { flexDirection: "row", justifyContent: "space-between", marginVertical: 8 },
+  statusBtn: { padding: 10, borderWidth: 1, borderColor: "#D1D5DB", borderRadius: 8 },
   cellMark: { fontSize: 12, fontWeight: "700" },
 });

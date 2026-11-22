@@ -29,6 +29,10 @@ export const BODY_FIELDS = {
   lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
   checklistItem: ["id", "type", "title", "required", "is_completed"],
 };
+export const CELL_ID_RE = /^r\d+c\d+$/;
+export const CELL_STATUSES = ["pending", "done", "issue"];
+export const MAX_CELL_NOTE = 500;
+
 export function pickFields(obj, keys) {
   const out = {};
   for (const k of keys) {
@@ -580,6 +584,17 @@ export function createV1Api(
       call(`/v1/inventory/planograms/${jid(planogramId)}`),
     // v1.2.7 read-only grid for a job: { planogram_id, cells: [...] }. No write route yet.
     getJobPlanogram: (jobId) => call(`/v1/jobs/${jid(jobId)}/planogram`),
+    // v1.2.8: set one cell. cellId is r<row>c<col>. Body is strict {status, note?}: leaving
+    // note out keeps the earlier note. Idempotency-Key is required (missing key: 422).
+    updatePlanogramCell(jobId, cellId, fields, opts = {}) {
+      if (!CELL_ID_RE.test(String(cellId))) {
+        return Promise.resolve({ ok: false, status: 422, data: { error: "Invalid cell." } });
+      }
+      return call(
+        `/v1/jobs/${jid(jobId)}/planogram/cells/${encodeURIComponent(cellId)}`,
+        { method: "PUT", body: pickFields(fields, ["status", "note"]), ...opts },
+      );
+    },
     getPlanogramProgress: (jobId) =>
       call(`/v1/jobs/${jid(jobId)}/planogram-progress`),
 

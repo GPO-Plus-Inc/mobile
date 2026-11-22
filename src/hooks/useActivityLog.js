@@ -111,6 +111,11 @@ export function useActivityLog(jobId) {
   // Get activity icon and color based on type
   const getActivityDisplay = (activityType) => {
     const activityTypes = {
+      planogram_cell: {
+        icon: "CheckSquare",
+        color: "#0EA5E9",
+        label: "Planogram Cell Updated",
+      },
       time_tracking_start: {
         icon: "Play",
         color: "#10B981",

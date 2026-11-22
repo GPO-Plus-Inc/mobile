@@ -291,6 +291,11 @@ export function useOfflineSync() {
     });
   };
 
+  // Same Idempotency-Key as the online attempt, so a replay can never double-apply.
+  const queuePlanogramCell = async (data, idempotencyKey) => {
+    return await queueOperation({ type: "planogram_cell", data, idempotencyKey });
+  };
+
   const queueTimeTrackingUpdate = async (timeData) => {
     return await queueOperation({
       type: "time_tracking",
@@ -336,6 +341,7 @@ export function useOfflineSync() {
     queueLocationUpdate,
     queuePhotoUpload,
     queueSignatureUpload,
+    queuePlanogramCell,
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,

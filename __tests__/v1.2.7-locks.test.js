@@ -48,9 +48,10 @@ describe("planogram grid (read only)", () => {
       expect(spy).not.toHaveBeenCalled();
     }
   });
-  it("has no write calls", () => {
+  it("writes only through updatePlanogramCell", () => {
     const src = fs.readFileSync(path.join(__dirname, "../src/components/JobDetail/PlanogramSection.jsx"), "utf8");
-    expect(src).not.toMatch(/method:\s*"(POST|PUT|PATCH|DELETE)"|savePlanogram|fetch\(/);
+    // v1.2.8 added the PUT cell route, called only through v1.updatePlanogramCell.
+    expect(src).not.toMatch(/savePlanogram|fetch\(/);
     expect(typeof createV1Api(async () => ({})).savePlanogramProgress).toBe("undefined");
   });
 });

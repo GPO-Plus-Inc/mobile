@@ -35,7 +35,7 @@ import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
 import { useQuery } from "@tanstack/react-query";
-import PlanogramSection from "@/components/JobDetail/PlanogramSection";
+import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
 import {
   EQUIPMENT_AI_ENABLED,
@@ -93,6 +93,7 @@ export default function JobDetailScreen() {
     queueLocationUpdate,
     queuePhotoUpload,
     queueSignatureUpload,
+    queuePlanogramCell,
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
@@ -545,7 +546,14 @@ export default function JobDetailScreen() {
         <JobInfo job={job} />
 
         {/* Show Planogram ONLY for DSD drivers */}
-        {role === "dsd" && <PlanogramSection job={job} />}
+        {role === "dsd" && (
+          <PlanogramSection
+            job={job}
+            canEdit={canEditPlanogram(user?.permissions, job)}
+            isOnline={isOnline}
+            queueCellUpdate={queuePlanogramCell}
+          />
+        )}
 
         {/* Equipment & Assets hidden for DSD */}
         {EQUIPMENT_AI_ENABLED && role !== "dsd" && (
