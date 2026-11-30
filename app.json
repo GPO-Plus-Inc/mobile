@@ -1,6 +1,8 @@
 {
   "expo": {
     "name": "PRISM+ Technician",
+    "slug": "prismplus-technician",
+    "scheme": "prismplus",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
