@@ -8,6 +8,10 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { initCrashReporting, setCrashUser, wrapRoot } from "@/utils/crashReporting";
+
+// No-op unless EXPO_PUBLIC_SENTRY_DSN is set.
+initCrashReporting();
 SplashScreen.preventAutoHideAsync();
 
 const queryClient = new QueryClient({
@@ -23,7 +27,7 @@ const queryClient = new QueryClient({
 
 const AUTH_SCREENS = new Set(["sign-in", "sign-in-required"]);
 
-export default function RootLayout() {
+function RootLayout() {
   const { initiate, isReady } = useAuth();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
@@ -39,6 +43,10 @@ export default function RootLayout() {
       router.replace("/sign-in-required");
     });
   }, []);
+
+  useEffect(() => {
+    setCrashUser(isAuthenticated ? user : null);
+  }, [isAuthenticated, user]);
 
   useEffect(() => {
     if (isReady) {
@@ -81,3 +89,5 @@ export default function RootLayout() {
     </QueryClientProvider>
   );
 }
+
+export default wrapRoot(RootLayout);
