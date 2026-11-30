@@ -42,3 +42,9 @@ app-example
 .metro-virtual/*
 
 caches/*
+# Android / Play signing and API credentials — never commit these
+*.keystore
+*service-account*.json
+google-play*.json
+credentials/
+play-keys/
