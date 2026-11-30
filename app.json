@@ -10,7 +10,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "bundleIdentifier": "ai.prismplus.technician"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +19,7 @@
         "backgroundColor": "#1F2937"
       },
       "permissions": [],
-      "package": "xyz.create.CreateExpoEnvironment",
+      "package": "ai.prismplus.technician",
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ]
