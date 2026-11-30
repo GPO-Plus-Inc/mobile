@@ -5,6 +5,11 @@ import { v1 } from "@/api/v1";
 import { BRAND } from "@/constants/brand";
 
 const STORAGE_KEY = "branding:v1";
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+export function isHexColor(value) {
+  return typeof value === "string" && HEX_COLOR_RE.test(value);
+}
 
 export default function useBranding() {
   const [cached, setCached] = useState(null);
@@ -48,8 +53,9 @@ export default function useBranding() {
   });
 
   const data = query.data || cached || {};
-  const accent = data?.accent_color || BRAND.accent; // fallback only if nothing cached/fetched
-  const header = data?.header_color || BRAND.header;
+  // Only hex colors (#rgb, #rrggbb, #rrggbbaa) from org branding; anything else falls back to BRAND.
+  const accent = isHexColor(data?.accent_color) ? data.accent_color : BRAND.accent;
+  const header = isHexColor(data?.header_color) ? data.header_color : BRAND.header;
 
   const clearBranding = async () => {
     try {
