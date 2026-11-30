@@ -1,0 +1,313 @@
+import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
+import { AuthRequiredError } from "./errors";
+import { parseFeatureFlags, parseProfile } from "./session";
+import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
+
+const AUTH_TOKEN_PATH = "/v1/auth/token";
+const AUTH_REFRESH_PATH = "/v1/auth/refresh";
+const AUTH_LOGOUT_PATH = "/v1/auth/logout";
+
+function parseTokenPair(payload) {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Auth response was not JSON");
+  }
+  const accessToken = payload.accessToken ?? payload.access_token;
+  const refreshToken = payload.refreshToken ?? payload.refresh_token;
+  if (!accessToken || !refreshToken) {
+    throw new Error("Auth response was missing tokens");
+  }
+  const user = payload.user ?? null;
+  return {
+    accessToken: String(accessToken),
+    refreshToken: String(refreshToken),
+    user,
+  };
+}
+
+// Spec: Idempotency-Key (8-128 chars) is required on /v1/auth/refresh and /v1/auth/logout.
+export function newIdempotencyKey() {
+  const rand = () => Math.random().toString(36).slice(2, 10);
+  return `prism-${Date.now().toString(36)}-${rand()}${rand()}`;
+}
+
+function mergeHeaders(initHeaders, accessToken) {
+  const headers = new Headers(initHeaders || undefined);
+  if (accessToken) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  } else {
+    headers.delete("Authorization");
+  }
+  return headers;
+}
+
+// Capture the platform fetch at module load, before src/__create/polyfills
+// replaces globalThis.fetch with the app wrapper. Using the live global at
+// request time would recurse through that wrapper.
+const defaultFetch = globalThis.fetch.bind(globalThis);
+
+function getRawFetch(fetchImpl) {
+  return fetchImpl || defaultFetch;
+}
+
+export function createApiClient({
+  fetchImpl,
+  storage = defaultTokenStorage,
+  getBaseUrl = getApiBaseUrl,
+  onForcedSignOut,
+} = {}) {
+  let refreshInFlight = null;
+  let signedOut = false;
+  const forcedSignOutListeners = new Set();
+
+  if (typeof onForcedSignOut === "function") {
+    forcedSignOutListeners.add(onForcedSignOut);
+  }
+
+  function subscribeForcedSignOut(listener) {
+    forcedSignOutListeners.add(listener);
+    return () => forcedSignOutListeners.delete(listener);
+  }
+
+  async function notifyForcedSignOut() {
+    for (const listener of [...forcedSignOutListeners]) {
+      try {
+        await listener();
+      } catch {
+        // Listeners must not block wipe / sign-out.
+      }
+    }
+  }
+
+  // POST /v1/auth/logout requires Authorization: Bearer. If the access
+  // token is missing and allowRefresh is set, try one refresh first.
+  // Never refresh from forceSignOut (the refresh token may already be revoked).
+  async function logoutOnServer({ allowRefresh = false } = {}) {
+    const fetchFn = getRawFetch(fetchImpl);
+    let accessToken = null;
+    let refreshToken = null;
+    try {
+      accessToken = await storage.getAccessToken();
+      refreshToken = await storage.getRefreshToken();
+    } catch {
+      accessToken = null;
+      refreshToken = null;
+    }
+    if (!accessToken && allowRefresh && refreshToken) {
+      try {
+        await refreshSession();
+        accessToken = await storage.getAccessToken();
+      } catch {
+        accessToken = await storage.getAccessToken().catch(() => null);
+      }
+    }
+    if (!accessToken) {
+      return;
+    }
+    try {
+      const url = resolveApiUrl(AUTH_LOGOUT_PATH, getBaseUrl());
+      const headers = mergeHeaders(
+        {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "Idempotency-Key": newIdempotencyKey(),
+        },
+        accessToken,
+      );
+      await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {}),
+      });
+    } catch {
+      // Best-effort revoke. Local wipe still happens.
+    }
+  }
+
+  async function wipeSession() {
+    signedOut = true;
+    refreshInFlight = null;
+    await storage.wipe();
+  }
+
+  async function forceSignOut() {
+    try {
+      await logoutOnServer({ allowRefresh: false });
+    } finally {
+      await wipeSession();
+      await notifyForcedSignOut();
+    }
+    throw new AuthRequiredError();
+  }
+
+  async function refreshSession() {
+    if (refreshInFlight) {
+      return refreshInFlight;
+    }
+    refreshInFlight = (async () => {
+      const fetchFn = getRawFetch(fetchImpl);
+      const refreshToken = await storage.getRefreshToken();
+      if (!refreshToken) {
+        await forceSignOut();
+      }
+      const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
+      const headers = new Headers({
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "Idempotency-Key": newIdempotencyKey(),
+      });
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (response.status === 401) {
+        // Reuse of a rotated refresh token revokes the session family.
+        await forceSignOut();
+      }
+      if (!response.ok) {
+        throw new Error(`Token refresh failed (${response.status})`);
+      }
+      const payload = await response.json();
+      const pair = parseTokenPair(payload);
+      // Save the new pair before discarding the old values.
+      await storage.saveTokenPair(pair);
+      signedOut = false;
+      return pair;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+    return refreshInFlight;
+  }
+
+  async function signIn({ email, username, password } = {}) {
+    signedOut = false;
+    const fetchFn = getRawFetch(fetchImpl);
+    const url = resolveApiUrl(AUTH_TOKEN_PATH, getBaseUrl());
+    const response = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      // Spec LoginRequest: only { email, password } (additionalProperties: false).
+      body: JSON.stringify({ email: email ?? username, password }),
+    });
+    if (!response.ok) {
+      let message = "Sign in failed";
+      try {
+        const payload = await response.json();
+        if (payload && payload.error && typeof payload.error.message === "string") {
+          message = payload.error.message;
+        } else if (payload && typeof payload.error === "string") {
+          message = payload.error;
+        } else if (payload && typeof payload.message === "string") {
+          message = payload.message;
+        }
+      } catch {
+        // Keep the generic message. Never include tokens in errors.
+      }
+      const error = new Error(message);
+      error.status = response.status;
+      const retryAfter = response.headers?.get?.("Retry-After");
+      if (retryAfter) error.retryAfter = Number(retryAfter) || retryAfter;
+      throw error;
+    }
+    const payload = await response.json();
+    const pair = parseTokenPair(payload);
+    await storage.saveTokenPair(pair);
+    const session = await loadSession();
+    return {
+      user: session.profile,
+      profile: session.profile,
+      flags: session.flags,
+    };
+  }
+
+  async function loadSession() {
+    const meResponse = await request("/v1/me", { method: "GET" });
+    if (!meResponse.ok) {
+      throw new Error(`Failed to load profile (${meResponse.status})`);
+    }
+    const mePayload = await meResponse.json();
+    const profile = parseProfile(mePayload);
+
+    let flags = {};
+    try {
+      const bootstrapResponse = await request("/v1/bootstrap", { method: "GET" });
+      if (bootstrapResponse.ok) {
+        const bootstrapPayload = await bootstrapResponse.json();
+        flags = parseFeatureFlags(bootstrapPayload);
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        throw error;
+      }
+      // Flags default to off so DSD UI stays hidden until bootstrap succeeds.
+      flags = {};
+    }
+    return { profile, flags };
+  }
+
+  async function logout() {
+    try {
+      await logoutOnServer({ allowRefresh: true });
+    } finally {
+      await wipeSession();
+    }
+  }
+
+  async function request(path, init = {}) {
+    const fetchFn = getRawFetch(fetchImpl);
+    const url = resolveApiUrl(path, getBaseUrl());
+    const skipAuth = isAuthPath(url);
+
+    const send = async (accessToken) => {
+      const headers = mergeHeaders(init.headers, skipAuth ? null : accessToken);
+      return fetchFn(url, { ...init, headers });
+    };
+
+    if (skipAuth) {
+      return send(null);
+    }
+
+    if (signedOut) {
+      throw new AuthRequiredError();
+    }
+
+    let accessToken = await storage.getAccessToken();
+    let response = await send(accessToken);
+
+    if (response.status !== 401) {
+      return response;
+    }
+
+    try {
+      await refreshSession();
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        throw error;
+      }
+      throw error;
+    }
+
+    accessToken = await storage.getAccessToken();
+    response = await send(accessToken);
+    if (response.status === 401) {
+      await forceSignOut();
+    }
+    return response;
+  }
+
+  return {
+    signIn,
+    logout,
+    request,
+    loadSession,
+    refreshSession,
+    forceSignOut,
+    subscribeForcedSignOut,
+    wipeSession,
+  };
+}
+
+export const apiClient = createApiClient();

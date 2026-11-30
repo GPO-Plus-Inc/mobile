@@ -1,6 +1,8 @@
 import { useAuth } from "@/utils/auth/useAuth";
 import { AuthModal } from "@/utils/auth/useAuthModal";
-import { Stack } from "expo-router";
+import { useAuthStore } from "@/utils/auth/store";
+import { apiClient } from "@/api";
+import { Stack, router } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -26,6 +28,13 @@ export default function RootLayout() {
   }, [initiate]);
 
   useEffect(() => {
+    return apiClient.subscribeForcedSignOut(() => {
+      useAuthStore.getState().clearAuth();
+      router.replace("/sign-in-required");
+    });
+  }, []);
+
+  useEffect(() => {
     if (isReady) {
       SplashScreen.hideAsync();
     }
@@ -40,6 +49,8 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Stack screenOptions={{ headerShown: false }} initialRouteName="index">
           <Stack.Screen name="index" />
+          <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+          <Stack.Screen name="sign-in-required" options={{ headerShown: false }} />
         </Stack>
         <AuthModal />
       </GestureHandlerRootView>

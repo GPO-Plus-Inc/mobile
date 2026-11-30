@@ -27,7 +27,6 @@ import {
   Check,
 } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
-import { useAuthStore } from "@/utils/auth/store";
 
 export function InventoryScannerModal({
   visible,
@@ -37,7 +36,6 @@ export function InventoryScannerModal({
   onMultipleItemsAdded, // New callback for adding multiple items
   scanning = false,
 }) {
-  const { auth } = useAuthStore();
   const [barcodeInput, setBarcodeInput] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("ready");
   const [manualEntry, setManualEntry] = useState(false);
@@ -115,14 +113,8 @@ export function InventoryScannerModal({
     setSearchError(null);
 
     try {
-      const headers = {};
-      if (auth?.token) {
-        headers.Authorization = `Bearer ${auth.token}`;
-      }
-
       const response = await fetch(
         `/api/inventory?search=${encodeURIComponent(query)}&limit=20`,
-        { headers },
       );
 
       if (!response.ok) {
@@ -149,14 +141,8 @@ export function InventoryScannerModal({
     try {
       // For barcode scanning, we'll add directly to cart instead of the job
       // First, lookup the item by barcode
-      const headers = {};
-      if (auth?.token) {
-        headers.Authorization = `Bearer ${auth.token}`;
-      }
-
       const response = await fetch(
         `/api/inventory/barcode-lookup?barcode=${encodeURIComponent(barcodeInput.trim())}`,
-        { headers },
       );
 
       if (response.ok) {
