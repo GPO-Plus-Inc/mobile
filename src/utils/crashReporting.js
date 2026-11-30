@@ -8,48 +8,38 @@ import * as Sentry from "@sentry/react-native";
 
 const REDACTED = "[Filtered]";
 
-// Keys whose values are always removed (compared lower-case, "-" and "_" ignored).
-const SENSITIVE_KEYS = new Set(
+// Keys whose values are always removed. Matched by pattern on the normalized key
+// (lower case, with "_", "-", "." and spaces removed), so customer.name, street,
+// address_line1, accessToken, X-Api-Key and so on are all caught.
+const SENSITIVE_KEY_RE = new RegExp(
   [
-    "authorization",
-    "proxy-authorization",
-    "cookie",
-    "set-cookie",
-    "x-api-key",
-    "api_key",
-    "token",
-    "access_token",
-    "refresh_token",
-    "id_token",
-    "accesstoken",
-    "refreshtoken",
-    "bearer",
-    "idempotency-key",
-    "x-idempotency-key",
-    "password",
-    "secret",
-    "client_secret",
-    "session",
-    "email",
-    "phone",
-    "phone_number",
-    "first_name",
-    "last_name",
-    "full_name",
-    "display_name",
-    "client_name",
-    "customer_name",
-    "username",
-    "address",
-    "pdf_url",
-    "file_url",
-    "signature_url",
-    "upload_url",
-    "presigned_url",
-    "signed_url",
-    "storage_key",
-  ].map((k) => normKey(k))
+    // credentials
+    "authorization", "cookie", "token", "secret", "password", "passwd", "apikey",
+    "session", "^sid$", "bearer", "idempotency", "credential",
+    // signed / private URLs and storage
+    "^pdfurl$", "^fileurl$", "^uploadurl$", "presignedurl", "signedurl", "storagekey", "signature",
+    // personal data
+    "name$", "^username$", "email", "phone", "mobile", "^tel$", "telephone",
+    "address", "street", "^line[12]$", "^city$", "postal", "zip",
+    "^lat$", "^lng$", "^lon$", "latitude", "longitude", "coords", "coordinate", "location",
+    "^ip$", "ipaddress",
+  ].join("|")
 );
+
+// Normalized keys that look sensitive by pattern but carry code/debug info only.
+const NEVER_FILTER_KEYS = new Set([
+  "filename", "functionname", "modulename", "componentname", "routename",
+  "screenname", "eventname", "typename", "packagename",
+]);
+
+// System contexts (os, app, runtime...) whose plain "name" is not personal.
+const SYSTEM_CONTEXTS = new Set(["os", "app", "runtime", "device", "culture", "reactnativecontext", "expo", "trace"]);
+
+export function isSensitiveKey(k) {
+  const nk = normKey(k);
+  if (NEVER_FILTER_KEYS.has(nk)) return false;
+  return SENSITIVE_KEY_RE.test(nk);
+}
 
 // Keys that carry request/response bodies; removed outright.
 const BODY_KEYS = new Set(
@@ -59,7 +49,7 @@ const BODY_KEYS = new Set(
 );
 
 function normKey(k) {
-  return String(k).toLowerCase().replace(/[-_]/g, "");
+  return String(k).toLowerCase().replace(/[-_.\s]/g, "");
 }
 
 const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9\-._~+/=]+/gi;
@@ -70,9 +60,16 @@ const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 const PDF_TOKEN_RE = /(\/v1\/documents\/pdf\/)[^\s/?#"']+/gi;
 // Query strings (signed URL signatures, X-Amz-*, token=...) are dropped from any URL.
 const URL_QUERY_RE = /(https?:\/\/[^\s?#"']+)[?#][^\s"']*/gi;
+// "password":"v", token=v, Idempotency-Key: v, Cookie: sid=v ... (JSON, query and header style).
+const KV_SENSITIVE_RE =
+  /(["']?\b(?:password|passwd|secret|client[-_]?secret|token|access[-_]?token|refresh[-_]?token|id[-_]?token|authorization|proxy-authorization|cookie|set-cookie|sid|session(?:[-_]?id)?|idempotency[-_]key|x-idempotency-key|x-api-key|api[-_]?key)\b["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&}]+)/gi;
 const KV_SECRET_RE =
   /\b(access_token|refresh_token|token|idempotency[-_]key|signature|x-amz-signature|x-amz-credential|sig)=([^&\s"']+)/gi;
 
+// KNOWN LIMITATION (D5b): a street address written as plain text inside an error message
+// (e.g. "Geocode failed for 1234 Elm Street") is NOT detected. Addresses are filtered by key
+// only. By Bryan's decision (Nov 30, 2026) there is no regex for free-text addresses, so never
+// put addresses, names or other customer data in error strings; pass ids instead.
 export function scrubString(value) {
   if (typeof value !== "string" || value.length === 0) return value;
   return value
@@ -81,6 +78,7 @@ export function scrubString(value) {
     .replace(PDF_TOKEN_RE, `$1${REDACTED}`)
     .replace(URL_QUERY_RE, "$1")
     .replace(KV_SECRET_RE, `$1=${REDACTED}`)
+    .replace(KV_SENSITIVE_RE, `$1"${REDACTED}"`)
     .replace(EMAIL_RE, REDACTED)
     .replace(PHONE_RE, REDACTED);
 }
@@ -90,7 +88,7 @@ export function scrubUrl(url) {
   return scrubString(url.split(/[?#]/)[0]);
 }
 
-export function scrubValue(value, depth = 0) {
+export function scrubValue(value, depth = 0, allowKeys = null) {
   if (depth > 8) return REDACTED;
   if (typeof value === "string") return scrubString(value);
   if (Array.isArray(value)) return value.map((v) => scrubValue(v, depth + 1));
@@ -99,7 +97,7 @@ export function scrubValue(value, depth = 0) {
     for (const [k, v] of Object.entries(value)) {
       const nk = normKey(k);
       if (BODY_KEYS.has(nk)) continue;
-      if (SENSITIVE_KEYS.has(nk)) {
+      if (!(allowKeys && allowKeys.has(nk)) && isSensitiveKey(k)) {
         out[k] = REDACTED;
         continue;
       }
@@ -143,13 +141,25 @@ export function scrubEvent(event) {
       values: e.exception.values.map((ex) => ({
         ...ex,
         value: scrubString(ex.value),
+        ...(ex.stacktrace ? { stacktrace: scrubValue(ex.stacktrace) } : {}),
+        ...(ex.mechanism ? { mechanism: scrubValue(ex.mechanism) } : {}),
       })),
     };
   }
+  if (e.threads) e.threads = scrubValue(e.threads);
   if (e.extra) e.extra = scrubValue(e.extra);
   if (e.contexts) {
-    const c = scrubValue(e.contexts);
-    delete c.response;
+    const c = {};
+    for (const [name, ctx] of Object.entries(e.contexts)) {
+      if (normKey(name) === "response") continue;
+      if (isSensitiveKey(name)) {
+        c[name] = REDACTED;
+        continue;
+      }
+      c[name] = SYSTEM_CONTEXTS.has(normKey(name))
+        ? scrubValue(ctx, 1, new Set(["name", "appname"]))
+        : scrubValue(ctx, 1);
+    }
     // Device name can be the owner's name ("Bryan's iPhone").
     if (c.device && typeof c.device === "object") delete c.device.name;
     e.contexts = c;
@@ -181,7 +191,7 @@ export function getSentryDsn() {
 
 export function getSentryEnvironment() {
   const env = process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT;
-  if (typeof env === "string" && env.trim()) return env.trim();
+  if (typeof env === "string" && env.trim()) return env.trim().toLowerCase();
   return typeof __DEV__ !== "undefined" && __DEV__ ? "development" : "production";
 }
 
@@ -194,9 +204,9 @@ export function initCrashReporting() {
     dsn,
     environment: getSentryEnvironment(),
     sendDefaultPii: false,
-    tracesSampleRate: 0,
-    replaysSessionSampleRate: 0,
-    replaysOnErrorSampleRate: 0,
+    // No sample-rate keys: setting them (even to 0) makes the SDK install tracing/replay.
+    enableAutoPerformanceTracing: false,
+    integrations: (defaults) => defaults.filter((i) => i && i.name !== "MobileReplay"),
     attachScreenshot: false,
     attachViewHierarchy: false,
     maxBreadcrumbs: 50,
@@ -235,7 +245,7 @@ export function isCrashTestEnabled({
   flag = process.env.EXPO_PUBLIC_ENABLE_CRASH_TEST,
   environment = getSentryEnvironment(),
 } = {}) {
-  if (environment === "production") return dev === true;
+  if (String(environment ?? "").trim().toLowerCase() === "production") return dev === true;
   return dev === true || flag === "1";
 }
 

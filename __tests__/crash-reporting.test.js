@@ -53,9 +53,11 @@ describe("init", () => {
     const opts = Sentry.init.mock.calls[0][0];
     expect(opts.environment).toBe("preview");
     expect(opts.sendDefaultPii).toBe(false);
-    expect(opts.tracesSampleRate).toBe(0);
-    expect(opts.replaysSessionSampleRate).toBe(0);
-    expect(opts.replaysOnErrorSampleRate).toBe(0);
+    expect(opts).not.toHaveProperty("tracesSampleRate");
+    expect(opts).not.toHaveProperty("replaysSessionSampleRate");
+    expect(opts).not.toHaveProperty("replaysOnErrorSampleRate");
+    expect(opts.enableAutoPerformanceTracing).toBe(false);
+    expect(opts.integrations([{ name: "MobileReplay" }, { name: "Breadcrumbs" }])).toEqual([{ name: "Breadcrumbs" }]);
     expect(typeof opts.beforeSend).toBe("function");
     expect(typeof opts.beforeBreadcrumb).toBe("function");
     m.setCrashUser({ id: 7, email: "a@b.co", name: "Bryan", organization_id: 3 });
@@ -137,6 +139,29 @@ describe("scrubber", () => {
     expect(JSON.stringify(out)).not.toContain(secret);
     expect(out.data.status_code).toBe(401);
     expect(out.data.body).toBeUndefined();
+  });
+});
+
+describe("scrubber fix1 regressions", () => {
+  const m = load();
+  test("stack frames keep filename/function, vars scrubbed; threads scrubbed", () => {
+    const out = m.scrubEvent({
+      exception: { values: [{ type: "Error", value: "x", mechanism: { type: "generic", data: { token: "t0k" } },
+        stacktrace: { frames: [{ filename: "app:///index.bundle", function: "f", lineno: 3, vars: { email: "a@b.co" } }] } }] },
+      threads: { values: [{ id: 1, stacktrace: { frames: [{ filename: "x.js", vars: { password: "pw" } }] } }] },
+    });
+    const f = out.exception.values[0].stacktrace.frames[0];
+    expect(f.filename).toBe("app:///index.bundle");
+    expect(f.function).toBe("f");
+    expect(JSON.stringify(out)).not.toMatch(/t0k|a@b\.co|"pw"/);
+  });
+  test("JSON and header-style secrets in text", () => {
+    const out = m.scrubString('{"password":"pw1","access_token":"at1"} Idempotency-Key: ik1; Cookie: sid=c1');
+    expect(out).not.toMatch(/pw1|at1|ik1|c1/);
+  });
+  test("environment is normalized", () => {
+    process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT = " Production ";
+    expect(load().getSentryEnvironment()).toBe("production");
   });
 });
 
