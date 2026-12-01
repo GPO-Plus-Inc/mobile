@@ -8,6 +8,8 @@ if (__DEV__) {
 
 import 'react-native-url-polyfill/auto';
 import './src/__create/polyfills';
+// F3: define the background location task at module scope, before the app mounts.
+import './src/tasks/backgroundLocationTask';
 global.Buffer = require('buffer').Buffer;
 
 import 'expo-router/entry';

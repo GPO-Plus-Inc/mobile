@@ -1,10 +1,16 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import * as TaskManager from "expo-task-manager";
 import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
+import {
+  MAX_START_ATTEMPTS,
+  startBackoffMs,
+  hasGivenUp,
+} from "@/utils/locationRetry";
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -23,7 +29,20 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   });
 
   const locationSubscription = useRef(null);
-  const backgroundLocationTask = useRef(null);
+  // startLocationUpdatesAsync resolves with no value, so track "started" ourselves.
+  const backgroundStarted = useRef(false);
+  const startingRef = useRef(false);
+  const autoRef = useRef(trackingEnabled);
+  autoRef.current = trackingEnabled;
+  const mountedRef = useRef(true);
+  // F3: bounded retries, surfaced to the UI.
+  const failuresRef = useRef(0);
+  const retryTimerRef = useRef(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const [trackingState, setTrackingState] = useState("idle"); // idle | starting | tracking | retrying | failed
+  const [startFailures, setStartFailures] = useState(0);
+  const [retryAt, setRetryAt] = useState(null);
+  const [backgroundActive, setBackgroundActive] = useState(false);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -240,17 +259,83 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
+  const clearRetryTimer = () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setRetryAt(null);
+  };
+
+  // Always safe to call: removes the foreground watch and stops the background task
+  // (if it was started). Used on stop, on a failed start, and on unmount.
+  const cleanupTracking = async () => {
+    if (locationSubscription.current) {
+      try {
+        locationSubscription.current.remove();
+      } catch {
+        // already removed
+      }
+      locationSubscription.current = null;
+    }
+    if (backgroundStarted.current) {
+      backgroundStarted.current = false;
+      try {
+        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+      } catch {
+        // task already stopped
+      }
+    }
+    if (mountedRef.current) setBackgroundActive(false);
+  };
+
+  // A failed start leaves nothing running (no leaked foreground watch), counts the
+  // failure, and either schedules one backed-off retry or gives up and says so.
+  const handleStartFailure = async () => {
+    await cleanupTracking();
+    if (!mountedRef.current) return;
+    setIsTracking(false);
+    failuresRef.current += 1;
+    setStartFailures(failuresRef.current);
+    if (!autoRef.current) {
+      // Manual start (Settings): no automatic retry, just say it failed.
+      setTrackingState("failed");
+      setError("Failed to start location tracking");
+      return;
+    }
+    if (hasGivenUp(failuresRef.current)) {
+      setTrackingState("failed");
+      setError(
+        "Location tracking could not start. Open Settings to retry or check location permissions.",
+      );
+      return;
+    }
+    const delay = startBackoffMs(failuresRef.current);
+    setTrackingState("retrying");
+    setError("Failed to start location tracking. Retrying shortly.");
+    setRetryAt(Date.now() + delay);
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      setRetryAt(null);
+      if (mountedRef.current) setRetryTick((t) => t + 1);
+    }, delay);
+  };
+
   // Start continuous location tracking
   const startTracking = async (currentJobId = jobId) => {
-    if (isTracking || privacyMode) return;
+    if (isTracking || privacyMode || startingRef.current) return;
 
     if (!hasPermission) {
       const granted = await requestPermissions();
-      if (!granted) return;
+      if (!granted) {
+        setTrackingState("idle");
+        return;
+      }
     }
 
+    startingRef.current = true;
+    setTrackingState("starting");
     try {
-      setIsTracking(true);
       setError(null);
 
       const config = getLocationConfig();
@@ -272,69 +357,110 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         },
       );
 
-      // Start background location task
-      backgroundLocationTask.current = await Location.startLocationUpdatesAsync(
-        BACKGROUND_LOCATION_TASK,
-        {
+      // Background collection needs the "Always" grant and a task defined at module
+      // scope (src/tasks/backgroundLocationTask.js). Without the grant, track in the
+      // foreground only; any other failure to start the task is a failed start.
+      let bgGranted = false;
+      try {
+        const bg = await Location.getBackgroundPermissionsAsync();
+        bgGranted = bg?.status === "granted";
+      } catch {
+        bgGranted = false;
+      }
+      if (bgGranted) {
+        if (!TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
+          throw new Error("Background location task is not defined");
+        }
+        await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
           accuracy: config.background.accuracy,
           timeInterval: config.background.timeInterval,
           distanceInterval: config.background.distanceInterval,
           showsBackgroundLocationIndicator: true,
-        },
-      );
+          pausesUpdatesAutomatically: false,
+          // Android: a foreground service keeps collection alive in the background.
+          foregroundService: {
+            notificationTitle: "PRISM+ Technician",
+            notificationBody: "Sharing your location while you are clocked in.",
+            notificationColor: "#1F2937",
+          },
+        });
+        backgroundStarted.current = true;
+      }
+
+      if (!mountedRef.current) {
+        await cleanupTracking();
+        return;
+      }
+      failuresRef.current = 0;
+      setStartFailures(0);
+      clearRetryTimer();
+      setBackgroundActive(backgroundStarted.current);
+      setIsTracking(true);
+      setTrackingState("tracking");
     } catch (error) {
-      console.error("Error starting location tracking:", error);
-      setError("Failed to start location tracking");
-      setIsTracking(false);
+      console.error("Error starting location tracking:", error?.message || error);
+      await handleStartFailure();
+    } finally {
+      startingRef.current = false;
     }
   };
 
+  // User-initiated retry after the app gave up.
+  const retryTracking = useCallback(async () => {
+    failuresRef.current = 0;
+    setStartFailures(0);
+    clearRetryTimer();
+    setError(null);
+    setTrackingState("idle");
+    setRetryTick((t) => t + 1);
+  }, []);
+
   // Stop location tracking
   const stopTracking = async () => {
-    if (!isTracking) return;
+    if (!isTracking && !locationSubscription.current && !backgroundStarted.current) return;
 
     try {
-      if (locationSubscription.current) {
-        locationSubscription.current.remove();
-        locationSubscription.current = null;
-      }
-
-      if (backgroundLocationTask.current) {
-        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
-        backgroundLocationTask.current = null;
-      }
-
+      await cleanupTracking();
       setIsTracking(false);
+      setTrackingState("idle");
     } catch (error) {
       console.error("Error stopping location tracking:", error);
     }
   };
 
-  // Enhanced auto-start/stop logic with manual override and privacy mode
+  // Auto-start/stop with manual override and privacy mode. Starts are bounded:
+  // MAX_START_ATTEMPTS with backoff, then "failed" until retryTracking() or until
+  // tracking is turned off and on again (clock out, clock in).
   useEffect(() => {
     // Don't auto-control if manual override is enabled or privacy mode is on
     if (manualOverride || privacyMode) {
       return;
     }
 
-    if (trackingEnabled && !isTracking) {
-      startTracking();
-    } else if (!trackingEnabled && isTracking) {
-      stopTracking();
+    if (!trackingEnabled) {
+      failuresRef.current = 0;
+      setStartFailures(0);
+      clearRetryTimer();
+      if (isTracking) stopTracking();
+      else setTrackingState("idle");
+      return;
     }
-  }, [trackingEnabled, isTracking, manualOverride, privacyMode]);
+    if (isTracking || startingRef.current) return;
+    if (hasGivenUp(failuresRef.current)) return;
+    if (retryTimerRef.current) return; // waiting out the backoff
+    startTracking();
+  }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick]);
 
   // Cleanup on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (locationSubscription.current) {
-        locationSubscription.current.remove();
+      mountedRef.current = false;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
       }
-      if (backgroundLocationTask.current) {
-        Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(
-          console.error,
-        );
-      }
+      cleanupTracking().catch(() => {});
     };
   }, []);
 
@@ -343,6 +469,13 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     isTracking,
     hasPermission,
     error,
+    // F3: start state, surfaced so the UI can show it
+    trackingState,
+    startFailures,
+    maxStartAttempts: MAX_START_ATTEMPTS,
+    retryAt,
+    backgroundActive,
+    retryTracking,
     // New control states
     manualOverride,
     privacyMode,
