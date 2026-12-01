@@ -76,3 +76,10 @@ describe("legacy external storage is blocked (Security 8)", () => {
     expect(importsOf("expo-media-library")).toEqual([]);
   });
 });
+
+describe("SYSTEM_ALERT_WINDOW is blocked in release (Security 8)", () => {
+  test("blocked via blockedPermissions and never declared", () => {
+    expect(app.android.blockedPermissions).toContain("android.permission.SYSTEM_ALERT_WINDOW");
+    expect(app.android.permissions).not.toContain("android.permission.SYSTEM_ALERT_WINDOW");
+  });
+});
