@@ -73,7 +73,9 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
     expect({ ...app.ios, infoPlist: undefined }).toEqual({ ...union.ios, infoPlist: undefined });
     // secfix: blockedPermissions may only grow beyond the union (storage, SYSTEM_ALERT_WINDOW); everything else is equal.
     expect(app.android.blockedPermissions).toEqual(expect.arrayContaining(union.android.blockedPermissions));
-    expect({ ...app.android, blockedPermissions: undefined }).toEqual({ ...union.android, blockedPermissions: undefined });
+    // secfix N1: allowBackup is pinned to false in app.json (the union file leaves it unset).
+    expect(app.android.allowBackup).toBe(false);
+    expect({ ...app.android, allowBackup: undefined, blockedPermissions: undefined }).toEqual({ ...union.android, allowBackup: undefined, blockedPermissions: undefined });
     expect(plugin("expo-location")).toEqual(union.plugins.find((x) => Array.isArray(x) && x[0] === "expo-location")[1]);
     expect([app.slug, app.scheme, app.name]).toEqual([union.slug, union.scheme, union.name]);
   });

@@ -133,3 +133,61 @@ describe("all-files and media permissions are pre-blocked (Security N3)", () => 
     }
   });
 });
+
+describe("backup and device-transfer rules exclude everything (Security N1)", () => {
+  const os = require("os");
+  const hardening = require("../plugins/withAndroidHardening");
+  const secureStore = require("expo-secure-store/plugin/build/withSecureStore").default;
+  const ALL = ["root", "file", "database", "sharedpref", "external", "device_root", "device_file", "device_database", "device_sharedpref"];
+  const domainsIn = (xml) => [...xml.matchAll(/<exclude domain="([a-z_]+)" path="\." \/>/g)].map((m) => m[1]);
+
+  test("app.json sets android.allowBackup=false itself (Expo's default is true when unset)", () => {
+    expect(app.android.allowBackup).toBe(false);
+  });
+
+  test("full-backup-content excludes every domain and includes nothing", () => {
+    const xml = hardening.backupRulesXml();
+    expect(xml).toMatch(/<full-backup-content>[\s\S]*<\/full-backup-content>/);
+    expect(xml).not.toMatch(/<include/);
+    expect(domainsIn(xml).sort()).toEqual([...ALL].sort());
+    expect(xml.match(/<\/?[a-z-]+/g).filter((t) => t.startsWith("</")).length).toBe(1); // well-formed: one close tag
+  });
+
+  test("data-extraction-rules excludes every domain in BOTH cloud-backup and device-transfer, includes nothing", () => {
+    const xml = hardening.dataExtractionRulesXml();
+    expect(xml).not.toMatch(/<include/);
+    const cloud = xml.match(/<cloud-backup>([\s\S]*?)<\/cloud-backup>/)[1];
+    const device = xml.match(/<device-transfer>([\s\S]*?)<\/device-transfer>/)[1];
+    expect(domainsIn(cloud).sort()).toEqual([...ALL].sort());
+    expect(domainsIn(device).sort()).toEqual([...ALL].sort());
+    expect(domainsIn(xml)).toHaveLength(ALL.length * 2);
+    expect(xml).toMatch(/<data-extraction-rules>[\s\S]*<\/data-extraction-rules>/);
+  });
+
+  const stub = (cfg, mod, extra = {}) => ({ ...cfg, modRequest: { projectRoot: ROOT, platformProjectRoot: ROOT, platform: "android", introspect: true, ...extra }, modRawConfig: cfg, ...mod });
+
+  test("manifest: allowBackup=false, tools:replace, xmlns:tools, rule attributes point at the overlay", async () => {
+    const cfg = hardening(secureStore({ name: "t", slug: "t" }, {}));
+    const manifest = { manifest: { $: {}, application: [{ $: { "android:name": ".MainApplication", "android:allowBackup": "true" } }] } };
+    const out = await cfg.mods.android.manifest(stub(cfg, { modResults: manifest, modName: "manifest" }));
+    const a = out.modResults.manifest.application[0].$;
+    expect(a["android:allowBackup"]).toBe("false");
+    expect(a["tools:replace"].split(",")).toEqual(expect.arrayContaining(["android:allowBackup"]));
+    expect(out.modResults.manifest.$["xmlns:tools"]).toBe("http://schemas.android.com/tools");
+    expect(a["android:fullBackupContent"]).toBe("@xml/secure_store_backup_rules");
+    expect(a["android:dataExtractionRules"]).toBe("@xml/secure_store_data_extraction_rules");
+  });
+
+  test("overlay files are written under app/src/main/res/xml with the SecureStore resource names (overrides the library's)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "prism-rules-"));
+    try {
+      const cfg = hardening({ name: "t", slug: "t" });
+      await cfg.mods.android.dangerous(stub(cfg, { modResults: {}, modName: "dangerous" }, { platformProjectRoot: tmp }));
+      const dir = path.join(tmp, "app", "src", "main", "res", "xml");
+      expect(fs.readFileSync(path.join(dir, "secure_store_backup_rules.xml"), "utf8")).toBe(hardening.backupRulesXml());
+      expect(fs.readFileSync(path.join(dir, "secure_store_data_extraction_rules.xml"), "utf8")).toBe(hardening.dataExtractionRulesXml());
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
