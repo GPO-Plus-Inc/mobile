@@ -67,7 +67,9 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
     const { NSCameraUsageDescription: _b, ...unionPlist } = union.ios.infoPlist;
     expect(iosPlist).toEqual(unionPlist);
     expect({ ...app.ios, infoPlist: undefined }).toEqual({ ...union.ios, infoPlist: undefined });
-    expect(app.android).toEqual(union.android);
+    // secfix: blockedPermissions may only grow beyond the union (storage, SYSTEM_ALERT_WINDOW); everything else is equal.
+    expect(app.android.blockedPermissions).toEqual(expect.arrayContaining(union.android.blockedPermissions));
+    expect({ ...app.android, blockedPermissions: undefined }).toEqual({ ...union.android, blockedPermissions: undefined });
     expect(plugin("expo-location")).toEqual(union.plugins.find((x) => Array.isArray(x) && x[0] === "expo-location")[1]);
     expect([app.slug, app.scheme, app.name]).toEqual([union.slug, union.scheme, union.name]);
   });
