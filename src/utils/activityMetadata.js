@@ -1,0 +1,60 @@
+// Activity timeline metadata allowlist (v1).
+//
+// The timeline only renders metadata keys the app itself writes through the
+// useActivityLog helpers (logPhoto, logInventoryAction, logSignature,
+// logStatusChange, logDocumentAction, logDocumentShare, logNotification).
+// The v1 API contract (Activity schema) returns no metadata at all, so any
+// other key is unknown and is never shown.
+//
+// Zoho and billing fields are out of v1: they are always hidden, even if a
+// future edit adds them to the allowlist.
+
+export const ACTIVITY_METADATA_KEYS = Object.freeze([
+  // logPhoto
+  "photoType",
+  "photoUrl",
+  // logInventoryAction
+  "action",
+  "itemName",
+  "quantity",
+  // logSignature
+  "signerName",
+  // logStatusChange
+  "fromStatus",
+  "toStatus",
+  // logDocumentAction / logDocumentShare
+  "documentType",
+  "documentNumber",
+  "method",
+  "recipient",
+  // logNotification
+  "notificationType",
+]);
+
+const ALLOWED = new Set(ACTIVITY_METADATA_KEYS);
+
+// Compared after lowercasing and dropping "_" / "-", so snake_case and
+// camelCase forms both match (grand_total, grandTotal, GRAND_TOTAL).
+const HIDDEN_KEYS = new Set(["importbatchid", "grandtotal", "billingstatus"]);
+
+const normalizeKey = (key) => String(key).toLowerCase().replace(/[_-]/g, "");
+
+export function isHiddenActivityMetadataKey(key) {
+  const k = normalizeKey(key);
+  return k.startsWith("zoho") || HIDDEN_KEYS.has(k);
+}
+
+// Returns a new object with only allowlisted, non-hidden keys (null/undefined
+// values dropped). Returns {} for null, non-object or array input.
+export function filterActivityMetadata(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return {};
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(metadata)) {
+    if (!ALLOWED.has(key) || isHiddenActivityMetadataKey(key)) continue;
+    if (value === null || value === undefined) continue;
+    out[key] = value;
+  }
+  return out;
+}
