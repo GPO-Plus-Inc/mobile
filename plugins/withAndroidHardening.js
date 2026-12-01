@@ -1,9 +1,9 @@
 // Config plugin: Android hardening (Security N5).
-// expo-secure-store's plugin flips android:allowBackup to "true" so it can attach its backup rules.
 // Auto Backup is not wanted for the technician app (job data and tokens stay on the device), so force
-// allowBackup="false". The secure-store fullBackupContent / dataExtractionRules attributes are left in
-// place: with allowBackup=false they are inert, and they keep the SecureStore exclusion if backup is ever
-// re-enabled on purpose.
+// android:allowBackup="false" on the application element. Note on where "true" comes from: Expo's own
+// withAllowBackup defaults android.allowBackup to true when app.json leaves it unset (verified with a
+// plain prebuild); expo-secure-store's plugin does NOT set allowBackup, it only adds the
+// fullBackupContent / dataExtractionRules attributes. This plugin runs last so it wins either way.
 const { withAndroidManifest, AndroidConfig } = require("expo/config-plugins");
 
 const withAndroidHardening = (config) =>
