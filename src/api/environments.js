@@ -113,8 +113,11 @@ export function isStageApiHost(url) {
 export function isSameApiOrigin(url, baseUrl) {
   if (typeof url !== "string" || !url) return false;
   if (!/^https?:\/\//i.test(url)) {
-    // Relative /v1 or /api paths are resolved against the active origin.
-    return true;
+    // Only API-relative paths are same-origin with the API and may be
+    // resolved against the active origin. Other same-document paths
+    // (for example /tech-app/canvaskit.wasm) must not be re-targeted at
+    // the API host or receive a Bearer token.
+    return /^(?:\/v1|\/api)(?:\/|$)/.test(url);
   }
   if (hasUnsafeAuthority(url) && !hasUnsafeAuthority(baseUrl)) {
     return false;

@@ -60,3 +60,17 @@ describe("stage server unavailable (fail closed)", () => {
     expect(calls[0].startsWith("https://api.prismplus.ai/")).toBe(true);
   });
 });
+
+const { isSameApiOrigin, STAGE_API_ORIGIN } = require("../src/api/environments");
+
+describe("isSameApiOrigin: relative paths (web preview assets)", () => {
+  it("treats only /v1 and /api as API-relative, not /tech-app assets", () => {
+    expect(isSameApiOrigin("/v1/auth/token", STAGE_API_ORIGIN)).toBe(true);
+    expect(isSameApiOrigin("/v1", STAGE_API_ORIGIN)).toBe(true);
+    expect(isSameApiOrigin("/api/foo", STAGE_API_ORIGIN)).toBe(true);
+    expect(isSameApiOrigin("/api", STAGE_API_ORIGIN)).toBe(true);
+    expect(isSameApiOrigin("/tech-app/canvaskit.wasm", STAGE_API_ORIGIN)).toBe(false);
+    expect(isSameApiOrigin("/tech-app/index.html", STAGE_API_ORIGIN)).toBe(false);
+    expect(isSameApiOrigin("canvaskit.wasm", STAGE_API_ORIGIN)).toBe(false);
+  });
+});
