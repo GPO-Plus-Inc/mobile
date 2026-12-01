@@ -10,6 +10,7 @@ import { OfflineSyncStatus } from "@/components/OfflineSyncStatus";
 import { LogOut, User, Bluetooth, Wifi, Package } from "lucide-react-native";
 import { useState } from "react";
 import useBranding from "@/utils/useBranding";
+import { CrashTestPanel } from "@/components/CrashTestPanel";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -322,6 +323,7 @@ export default function SettingsScreen() {
             </Text>
           )}
         </View>
+        <CrashTestPanel />
       </ScrollView>
     </View>
   );
