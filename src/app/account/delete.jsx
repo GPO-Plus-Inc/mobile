@@ -22,9 +22,13 @@ import { StatusBar } from "expo-status-bar";
 import { BRAND } from "@/constants/brand";
 import {
   ACCOUNT_DELETION_DELETED,
-  ACCOUNT_DELETION_KEPT_ANONYMIZED,
+  ACCOUNT_DELETION_KEPT,
+  enrichOpenJobsWithCache,
+  jobDetailHref,
   keptForSetTime,
+  labelOpenJob,
 } from "@/constants/accountDeletion";
+import { loadCachedJobs, openJobsFromCache } from "@/utils/cachedJobs";
 import {
   ACCOUNT_DELETION_CONFIRM_WORD,
   ACCOUNT_DELETION_MESSAGES,
@@ -59,6 +63,8 @@ export default function DeleteAccountScreen() {
   const [confirmText, setConfirmText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  // Heads-up only, from the local job cache. The server is the source of truth.
+  const [cachedJobs, setCachedJobs] = useState([]);
 
   const submittingRef = useRef(false);
   // Set once the server confirmed the deletion: the wipe signs the user out, and the
@@ -78,6 +84,21 @@ export default function DeleteAccountScreen() {
       router.replace("/sign-in");
     }
   }, [isReady, isAuthenticated]);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const jobs = await loadCachedJobs();
+        if (mounted) setCachedJobs(jobs);
+      } catch {
+        if (mounted) setCachedJobs([]);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Hardware back is blocked while the request and the wipe run.
   useEffect(() => {
@@ -142,6 +163,9 @@ export default function DeleteAccountScreen() {
           setError({
             kind: failure.kind,
             message: failure.message + retryHint(failure.retryAfter),
+            jobs: failure.kind === "open_jobs"
+              ? enrichOpenJobsWithCache(failure.jobs || [], cachedJobs)
+              : undefined,
           });
           if (failure.kind === "wrong_password") setPassword("");
           return;
@@ -168,7 +192,7 @@ export default function DeleteAccountScreen() {
         setSubmitting(false);
       }
     }
-  }, [password, confirmText]);
+  }, [password, confirmText, cachedJobs]);
 
   const confirmDiscard = () => {
     Alert.alert(
@@ -182,6 +206,9 @@ export default function DeleteAccountScreen() {
   };
 
   const kept = keptForSetTime();
+  const cachedOpenJobs = openJobsFromCache(cachedJobs);
+  const blockedJobs = error?.kind === "open_jobs" ? error.jobs || [] : [];
+
 
   return (
     <KeyboardAvoidingView
@@ -220,12 +247,13 @@ export default function DeleteAccountScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Kept, with your name removed</Text>
-          {ACCOUNT_DELETION_KEPT_ANONYMIZED.map((t) => (
+          <Text style={styles.cardTitle}>Kept with the company</Text>
+          {ACCOUNT_DELETION_KEPT.map((t) => (
             <Text key={t} style={styles.bullet}>• {t}</Text>
           ))}
           <Text style={styles.note}>
-            These belong to your company's records, so they stay without your name.
+            Job records stay linked to an internal ID, not your name. Notes you wrote
+            are kept as they are.
           </Text>
         </View>
 
@@ -242,6 +270,29 @@ export default function DeleteAccountScreen() {
         {!isOnline && (
           <View style={styles.warn} testID="delete-account-offline">
             <Text style={styles.warnText}>{ACCOUNT_DELETION_MESSAGES.offline}</Text>
+          </View>
+        )}
+
+        {cachedOpenJobs.length > 0 && (
+          <View style={styles.warn} testID="delete-account-open-jobs-hint">
+            <Text style={styles.warnTitle}>
+              You appear to have {cachedOpenJobs.length}{" "}
+              {cachedOpenJobs.length === 1 ? "open job" : "open jobs"} assigned
+            </Text>
+            <Text style={styles.warnText}>
+              Reassign them first. The server will block the deletion if any are still assigned.
+            </Text>
+            {cachedOpenJobs.map((job) => (
+              <Pressable
+                key={job.id}
+                onPress={() => router.push(jobDetailHref(job.id))}
+                accessibilityRole="link"
+                testID={`delete-account-hint-job-${job.id}`}
+                style={styles.jobRow}
+              >
+                <Text style={styles.jobRowText}>{labelOpenJob(job)}</Text>
+              </Pressable>
+            ))}
           </View>
         )}
 
@@ -302,9 +353,26 @@ export default function DeleteAccountScreen() {
         />
 
         {!!error && (
-          <Text style={styles.error} accessibilityRole="alert" testID="delete-account-error">
-            {error.message}
-          </Text>
+          <View testID="delete-account-error-block">
+            <Text style={styles.error} accessibilityRole="alert" testID="delete-account-error">
+              {error.message}
+            </Text>
+            {blockedJobs.length > 0 && (
+              <View testID="delete-account-open-jobs">
+                {blockedJobs.map((job) => (
+                  <Pressable
+                    key={job.id}
+                    onPress={() => router.push(jobDetailHref(job.id))}
+                    accessibilityRole="link"
+                    testID={`delete-account-open-job-${job.id}`}
+                    style={styles.jobRow}
+                  >
+                    <Text style={styles.jobRowText}>{labelOpenJob(job)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
         )}
 
         <Pressable
@@ -375,6 +443,16 @@ const styles = StyleSheet.create({
     color: "#111827",
   },
   error: { color: BRAND.accent, fontSize: 14, marginTop: 12, lineHeight: 20 },
+  jobRow: {
+    backgroundColor: "#fff",
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: "#F3F4F6",
+  },
+  jobRowText: { fontSize: 15, color: "#111827", fontWeight: "600" },
   deleteButton: {
     backgroundColor: BRAND.accent,
     borderRadius: 10,

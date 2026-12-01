@@ -9,6 +9,7 @@ import {
   describeAccountDeletionFailure,
   describeAccountDeletionSuccess,
   accountDeletionCompletedAt,
+  parseAssignedOpenJobs,
   ACCOUNT_DELETION_MESSAGES,
   ACCOUNT_DELETION_PATH,
 } from "../src/api/v1";
@@ -136,6 +137,24 @@ describe("deleteMyAccount: error mapping", () => {
     const { failure } = await run({ status: 409, json: contract.responses["409-last-admin"] });
     expect(failure).toMatchObject({ kind: "last_admin", message: ACCOUNT_DELETION_MESSAGES.lastAdmin, retryable: false });
     expect(failure.message).toMatch(/Make someone else an admin first/);
+  });
+  it("409 OPEN_JOBS_ASSIGNED lists jobs from error.job_ids / error.jobs and does not retry", async () => {
+    const { result, failure } = await run({ status: 409, json: contract.responses["409-open-jobs"] });
+    expect(result.status).toBe(409);
+    expect(result.data.errorCode).toBe("OPEN_JOBS_ASSIGNED");
+    expect(result.data.job_ids).toEqual(["job-1", "job-2"]);
+    expect(failure).toMatchObject({ kind: "open_jobs", message: ACCOUNT_DELETION_MESSAGES.openJobs, retryable: false });
+    expect(failure.jobs).toEqual([
+      { id: "job-1", title: "Service at Store A", scheduled_at: "2026-12-02T16:00:00.000Z" },
+      { id: "job-2" },
+    ]);
+  });
+  it("409 OPEN_JOBS_ASSIGNED also reads top-level job_ids and a jobs-only body", () => {
+    expect(parseAssignedOpenJobs({ data: { errorCode: "OPEN_JOBS_ASSIGNED", job_ids: ["a", "b"] } }).map((j) => j.id)).toEqual(["a", "b"]);
+    expect(parseAssignedOpenJobs({ data: { jobs: [{ id: "x", title: "X" }] } })).toEqual([{ id: "x", title: "X" }]);
+    expect(parseAssignedOpenJobs({ data: { error: { job_ids: ["z"] } } }).map((j) => j.id)).toEqual(["z"]);
+    expect(parseAssignedOpenJobs({ data: { job_ids: "solo" } })).toEqual([{ id: "solo" }]);
+    expect(parseAssignedOpenJobs({ data: { job_ids: [""], jobs: [null, true, { title: "no id" }] } })).toEqual([]);
   });
   it("409 REAUTH_UNAVAILABLE: SSO message, company admin, no email", async () => {
     const { failure } = await run({ status: 409, json: contract.responses["409-sso"] });
@@ -266,5 +285,33 @@ describe("the password never reaches crash reporting", () => {
     expect(JSON.stringify(calls[0].init.headers)).not.toContain(PASSWORD);
     expect(JSON.stringify(r)).not.toContain(PASSWORD);
     expect(JSON.stringify(logs)).not.toContain(PASSWORD);
+  });
+});
+
+describe("open-job labels and cache enrichment", () => {
+  const { enrichOpenJobsWithCache, labelOpenJob, isOpenAssignedJob, jobDetailHref } = require("../src/constants/accountDeletion");
+  it("labels a job with title, optional date, or the id", () => {
+    expect(labelOpenJob({ id: "j1", title: "Store A" })).toBe("Store A");
+    expect(labelOpenJob({ id: "j1" })).toBe("j1");
+    expect(labelOpenJob({ id: "j1", scheduled_at: "2026-12-02T16:00:00.000Z" })).toBe(new Date("2026-12-02T16:00:00.000Z").toLocaleString());
+    expect(labelOpenJob({ id: "j1", title: "Store A", scheduled_at: "2026-12-02T16:00:00.000Z" })).toBe(`Store A · ${new Date("2026-12-02T16:00:00.000Z").toLocaleString()}`);
+  });
+  it("fills missing title and date from the cached list, and leaves a complete job alone", () => {
+    const cached = [{ id: "j1", title: "From cache", scheduled_start: "2026-12-02T16:00:00.000Z" }];
+    expect(enrichOpenJobsWithCache([{ id: "j1" }], cached)).toEqual([
+      { id: "j1", title: "From cache", scheduled_at: "2026-12-02T16:00:00.000Z" },
+    ]);
+    expect(enrichOpenJobsWithCache([{ id: "j1", title: "Server title" }], cached)[0].title).toBe("Server title");
+    expect(enrichOpenJobsWithCache([{ id: "missing" }], cached)).toEqual([{ id: "missing" }]);
+  });
+  it("treats pending/scheduled/in_progress as open, and completed/cancelled as not", () => {
+    expect(isOpenAssignedJob({ status: "scheduled" })).toBe(true);
+    expect(isOpenAssignedJob({ status: "in_progress" })).toBe(true);
+    expect(isOpenAssignedJob({ status: "completed" })).toBe(false);
+    expect(isOpenAssignedJob({ status: "cancelled" })).toBe(false);
+    expect(isOpenAssignedJob({})).toBe(true);
+  });
+  it("builds the existing job-detail route", () => {
+    expect(jobDetailHref("job-1")).toBe("/(tabs)/job/job-1");
   });
 });

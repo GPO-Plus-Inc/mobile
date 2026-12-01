@@ -7,7 +7,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BRAND } from "@/constants/brand";
 import {
-  ACCOUNT_DELETION_KEPT_ANONYMIZED,
+  ACCOUNT_DELETION_KEPT,
   keptForSetTime,
 } from "@/constants/accountDeletion";
 
@@ -65,8 +65,8 @@ export default function AccountDeletedScreen() {
         {completedAt && <Text style={styles.body}>Deleted on {completedAt}.</Text>}
         <Text style={styles.body}>{copy.body}</Text>
         <Text style={styles.heading}>Still kept</Text>
-        {ACCOUNT_DELETION_KEPT_ANONYMIZED.map((t) => (
-          <Text key={t} style={styles.bullet}>• {t}, with your name removed</Text>
+        {ACCOUNT_DELETION_KEPT.map((t) => (
+          <Text key={t} style={styles.bullet}>• {t}</Text>
         ))}
         {keptForSetTime().map((k) => (
           <Text key={k.label} style={styles.bullet}>• {k.label}: {k.period}</Text>

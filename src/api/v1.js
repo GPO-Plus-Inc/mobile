@@ -70,7 +70,7 @@ export function normalizeDetail(d) {
 export function normalizeError(data) {
   if (!data || typeof data !== "object") return data;
   if (data.error && typeof data.error === "object") {
-    return {
+    const out = {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
@@ -78,6 +78,11 @@ export function normalizeError(data) {
         ? data.error.details.map(normalizeDetail)
         : [],
     };
+    // OPEN_JOBS_ASSIGNED (and similar) attach lists on the error object.
+    // Hoist them so callers can still read them after `error` is flattened to a string.
+    if (out.job_ids == null && data.error.job_ids != null) out.job_ids = data.error.job_ids;
+    if (out.jobs == null && data.error.jobs != null) out.jobs = data.error.jobs;
+    return out;
   }
   if (typeof data.error === "string") return data;
   if (data.success === false && typeof data.message === "string") {
@@ -280,6 +285,17 @@ export function parseRetryAfter(value, now = Date.now()) {
 //     409 REAUTH_UNAVAILABLE the account has no usable password (SSO). Not
 //                            available in the app yet; the user is pointed to
 //                            their company admin.
+//     409 OPEN_JOBS_ASSIGNED the caller still has open jobs assigned. Nothing is
+//                            deleted. Body:
+//                              { error: { code: "OPEN_JOBS_ASSIGNED", message,
+//                                job_ids: string[],
+//                                jobs?: [{ id, title?, scheduled_at? }] } }
+//                            The app also accepts job_ids / jobs at the top level,
+//                            and reads them defensively from error.job_ids,
+//                            error.jobs or job_ids. It shows "Reassign your open
+//                            jobs first" and lists them (title or date when given,
+//                            otherwise the id; titles/dates may be filled from
+//                            the locally cached job list).
 //     429                    too many attempts (real rate-limit headers, Retry-After
 //                            in seconds).
 //     401                    bad/expired bearer (normal session-expired path) OR,
@@ -305,6 +321,7 @@ export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
     "You're the only admin for your company. Make someone else an admin first, then delete your account.",
   ssoUnavailable:
     "Deleting an account that signs in with single sign-on isn't available in the app yet. Ask your company admin to delete it for you.",
+  openJobs: "Reassign your open jobs first",
   systemUser: "This account can't be deleted in the app.",
   tooManyAttempts: "Too many attempts. Wait a few minutes and try again.",
   offline: "You're offline. Connect to the internet to delete your account.",
@@ -338,11 +355,61 @@ export function accountDeletionCompletedAt(result) {
 
 // Maps a deleteMyAccount() result to { kind, message, retryable, retryAfter }.
 // kind: "ok" | "wrong_password" | "last_admin" | "sso_unavailable" |
-//       "system_user" | "rate_limited" | "offline" | "session_ended" | "probably_done" | "server" |
-//       "unknown". `retryable` means "outcome unknown: retry with the same
+//       "open_jobs" | "system_user" | "rate_limited" | "offline" | "session_ended" |
+//       "probably_done" | "server" | "unknown".
+// `retryable` means "outcome unknown: retry with the same
 // Idempotency-Key"; after any other failure the caller must use a new key.
 // `isRetry` is true when this request reused the key of an earlier attempt whose
 // outcome was unknown; a 401 then means "probably done".
+
+// Pull open-job ids (and optional title / scheduled_at) out of a 409
+// OPEN_JOBS_ASSIGNED body. Looks at error.job_ids, error.jobs, and the same
+// fields at the top level, because normalizeError hoists them and a server
+// might send either shape. Dedupes by id and ignores junk.
+function asJobList(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object" && !Array.isArray(value)) return [value];
+  if (typeof value === "string" || typeof value === "number") return [value];
+  return [];
+}
+
+function addOpenJob(map, item) {
+  if (item == null) return;
+  if (typeof item === "string" || typeof item === "number") {
+    const id = String(item).trim();
+    if (!id) return;
+    if (!map.has(id)) map.set(id, { id });
+    return;
+  }
+  if (typeof item !== "object") return;
+  const rawId = item.id ?? item.job_id ?? item.jobId;
+  if (rawId == null || rawId === "") return;
+  const id = String(rawId).trim();
+  if (!id) return;
+  const existing = map.get(id) || { id };
+  const title = item.title ?? item.name ?? item.job_title;
+  const scheduled =
+    item.scheduled_at ?? item.scheduled_start ?? item.scheduledStart ?? item.scheduled_for;
+  map.set(id, {
+    ...existing,
+    ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
+    ...(typeof scheduled === "string" && scheduled.trim()
+      ? { scheduled_at: scheduled.trim() }
+      : {}),
+  });
+}
+
+export function parseAssignedOpenJobs(result) {
+  const data = result?.data && typeof result.data === "object" ? result.data : {};
+  const rawError = data.error && typeof data.error === "object" ? data.error : {};
+  const map = new Map();
+  for (const item of asJobList(data.jobs ?? rawError.jobs)) addOpenJob(map, item);
+  for (const item of asJobList(data.job_ids ?? rawError.job_ids ?? data.jobIds ?? rawError.jobIds)) {
+    addOpenJob(map, item);
+  }
+  return [...map.values()];
+}
+
 export function describeAccountDeletionFailure(result, { isRetry = false } = {}) {
   const m = ACCOUNT_DELETION_MESSAGES;
   if (result?.ok) return { kind: "ok", message: "", retryable: false };
@@ -363,6 +430,14 @@ export function describeAccountDeletionFailure(result, { isRetry = false } = {})
   }
   if (status === 409 && code === "REAUTH_UNAVAILABLE") {
     return { kind: "sso_unavailable", message: m.ssoUnavailable, retryable: false };
+  }
+  if (status === 409 && code === "OPEN_JOBS_ASSIGNED") {
+    return {
+      kind: "open_jobs",
+      message: m.openJobs,
+      retryable: false,
+      jobs: parseAssignedOpenJobs(result),
+    };
   }
   if (status === 403 && code === "SYSTEM_USER") {
     return { kind: "system_user", message: m.systemUser, retryable: false };

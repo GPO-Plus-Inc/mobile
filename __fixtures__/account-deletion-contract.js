@@ -38,6 +38,19 @@ module.exports = {
     // System accounts (e.g. the Zoho import user) can never be deleted.
     403: { error: { code: "SYSTEM_USER", message: "This account cannot be deleted" } },
     "409-last-admin": { error: { code: "LAST_ADMIN", message: "You are the only admin. Make someone else an admin first." } },
+    // Open jobs still assigned: nothing is deleted. job_ids is the documented list;
+    // jobs is optional and may carry a title and scheduled_at.
+    "409-open-jobs": {
+      error: {
+        code: "OPEN_JOBS_ASSIGNED",
+        message: "Reassign your open jobs first",
+        job_ids: ["job-1", "job-2"],
+        jobs: [
+          { id: "job-1", title: "Service at Store A", scheduled_at: "2026-12-02T16:00:00.000Z" },
+          { id: "job-2" },
+        ],
+      },
+    },
     // SSO / no usable password hash.
     "409-sso": { error: { code: "REAUTH_UNAVAILABLE", message: "Re-authentication is not available for this account" } },
     429: { error: { code: "RATE_LIMITED", message: "Too many attempts" }, retryAfterHeaderSeconds: 300 },

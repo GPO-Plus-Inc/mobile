@@ -1,3 +1,4 @@
+jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
   getItemAsync: jest.fn(async () => null),
@@ -25,7 +26,8 @@ import { router, useLocalSearchParams } from "expo-router";
 import { v1, ACCOUNT_DELETION_MESSAGES } from "../src/api/v1";
 import { wipeLocalData } from "../src/utils/wipeLocalData";
 import { useAuthStore } from "../src/utils/auth/store";
-import { ACCOUNT_DELETION_RETENTION } from "../src/constants/accountDeletion";
+import { ACCOUNT_DELETION_RETENTION, labelOpenJob } from "../src/constants/accountDeletion";
+import { queryClient } from "../src/utils/queryClient";
 import { BRAND } from "../src/constants/brand";
 import DeleteAccountScreen, { isDeletionFormValid } from "../src/app/account/delete";
 import AccountDeletedScreen, { VARIANT_COPY, pickVariant, formatCompletedAt } from "../src/app/account-deleted";
@@ -80,19 +82,22 @@ beforeEach(() => {
 afterEach(() => {
   if (tree) act(() => tree.unmount());
   tree = null;
+  queryClient.clear();
   jest.restoreAllMocks();
 });
 
 describe("delete account screen: content and gating", () => {
-  it("explains what is deleted, kept anonymized, and kept for a set time (from the constant)", () => {
+  it("explains what is deleted, kept (internal ID, notes stay), and kept for a set time", () => {
     mount();
     const t = allText(tree);
     expect(t).toMatch(/immediately/);
     expect(t).toMatch(/can't be undone/);
     expect(t).toMatch(/location and GPS history/i);
-    expect(t).toMatch(/Completed job records/);
-    expect(t).toMatch(/Customer signatures and job photos/);
-    expect(t).toMatch(/with your name removed/);
+    expect(t).toMatch(/Completed job records, linked to an internal ID, not your name/);
+    expect(t).toMatch(/Customer signatures and job photos, linked to an internal ID, not your name/);
+    expect(t).toMatch(/Notes you wrote on jobs stay with the company's job records/);
+    expect(t).not.toMatch(/with your name removed/);
+    expect(t).not.toMatch(/scrub/i);
     for (const k of ["payrollTimeRecords", "inventoryLedger", "deletionRecord"]) {
       expect(t).toContain(`${ACCOUNT_DELETION_RETENTION[k].label}: ${ACCOUNT_DELETION_RETENTION[k].period}`);
     }
@@ -375,6 +380,84 @@ describe("delete account screen: unsynced offline work", () => {
   });
 });
 
+describe("delete account screen: open jobs assigned", () => {
+  const openJobsBody = (jobs, job_ids) =>
+    res(409, {
+      error: "Reassign your open jobs first",
+      errorCode: "OPEN_JOBS_ASSIGNED",
+      errorDetails: [],
+      job_ids,
+      jobs,
+    });
+
+  it("409 OPEN_JOBS_ASSIGNED: shows the message, lists jobs, wipes nothing", async () => {
+    v1.deleteMyAccount.mockResolvedValue(openJobsBody(
+      [
+        { id: "job-1", title: "Service at Store A", scheduled_at: "2026-12-02T16:00:00.000Z" },
+        { id: "job-2" },
+      ],
+      ["job-1", "job-2"],
+    ));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.openJobs);
+    expect(shownError()).toMatch(/Reassign your open jobs first/);
+    expect(exists(tree, "delete-account-open-jobs")).toBe(true);
+    expect(allText(tree)).toContain("Service at Store A");
+    expect(allText(tree)).toContain("job-2");
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalledWith(expect.objectContaining({ pathname: "/account-deleted" }));
+  });
+
+  it("a listed job taps through to the job detail route", async () => {
+    v1.deleteMyAccount.mockResolvedValue(openJobsBody([{ id: "job-1", title: "Store A" }], ["job-1"]));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    await press("delete-account-open-job-job-1");
+    expect(router.push).toHaveBeenCalledWith("/(tabs)/job/job-1");
+  });
+
+  it("fills a missing title from the locally cached job list", async () => {
+    queryClient.setQueryData(["jobs", "u1", "technician", "today"], {
+      jobs: [{ id: "job-9", title: "Cached title", scheduled_start: "2026-12-03T09:00:00.000Z", status: "scheduled" }],
+    });
+    // remount so the screen loads the cache
+    if (tree) act(() => tree.unmount());
+    v1.deleteMyAccount.mockResolvedValue(openJobsBody(undefined, ["job-9"]));
+    mount();
+    await flush();
+    fill();
+    await press("delete-account-submit");
+    expect(allText(tree)).toContain("Cached title");
+    queryClient.clear();
+  });
+
+  it("a heads-up lists cached open jobs but does not block submit", async () => {
+    queryClient.setQueryData(["jobs", "u1"], {
+      jobs: [
+        { id: "open-1", title: "Morning stop", status: "scheduled" },
+        { id: "done-1", title: "Finished", status: "completed" },
+      ],
+    });
+    mount();
+    await flush();
+    expect(exists(tree, "delete-account-open-jobs-hint")).toBe(true);
+    expect(allText(tree)).toMatch(/You appear to have 1 open job assigned/);
+    expect(allText(tree)).toContain("Morning stop");
+    expect(allText(tree)).not.toContain("Finished");
+    fill();
+    expect(submitDisabled()).toBe(false);
+    await press("delete-account-hint-job-open-1");
+    expect(router.push).toHaveBeenCalledWith("/(tabs)/job/open-1");
+    await press("delete-account-submit");
+    expect(v1.deleteMyAccount).toHaveBeenCalled();
+    expect(wipeLocalData).toHaveBeenCalled();
+    queryClient.clear();
+  });
+});
+
 describe("the password never leaks", () => {
   it("is only in the request body argument: not in logs, the key, or any error text", async () => {
     v1.deleteMyAccount.mockResolvedValueOnce(res(0, { error: "Network error" }));
@@ -426,6 +509,9 @@ describe("account-deleted screen", () => {
     mount(AccountDeletedScreen);
     const t = allText(tree);
     expect(t).toContain(`${ACCOUNT_DELETION_RETENTION.deletionRecord.label}: ${ACCOUNT_DELETION_RETENTION.deletionRecord.period}`);
+    expect(t).toMatch(/linked to an internal ID, not your name/);
+    expect(t).toMatch(/Notes you wrote on jobs stay with the company's job records/);
+    expect(t).not.toMatch(/with your name removed/);
     expect(t).toMatch(/Deleted on /);
     expect(formatCompletedAt("nope")).toBeNull();
   });
