@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
+import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
 
 // enabled=false for roles without attendance.clock: no clock/break calls are offered or made.
 export function useWorkStatus({ enabled = true } = {}) {
@@ -83,7 +84,8 @@ export function useWorkStatus({ enabled = true } = {}) {
   const rM = Math.floor((restSecs % 3600) / 60);
   const restToday = rH > 0 ? `${rH}h ${rM}m` : `${rM}m`;
 
-  const isClockedIn = !!workStatusQuery.data?.isClockedIn;
+  const clockStatus = clockInStatus(workStatusQuery.data);
+  const isClockedIn = clockStatus === CLOCK_IN;
   const lunchActive = !!workStatusQuery.data?.lunchActive;
   const breakActive = !!workStatusQuery.data?.breakActive;
   const breaksToday = workStatusQuery.data?.breaksToday || [];
@@ -97,6 +99,7 @@ export function useWorkStatus({ enabled = true } = {}) {
     lunchToday,
     restToday,
     isClockedIn,
+    clockStatus,
     lunchActive,
     breakActive,
     breaksToday,

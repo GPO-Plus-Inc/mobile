@@ -10,6 +10,7 @@ import {
   errorCodeOf,
 } from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
+import { CLOCK_OUT, CLOCK_UNKNOWN, CLOCK_IN } from "@/utils/workSession";
 
 // Start refusals that must not be retried or replayed (Prism API #44 planned contract).
 export function isFinalStartRefusal(response) {
@@ -33,6 +34,8 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     startTimer,
     stopTimer,
     isClockedIn,
+    clockStatus,
+    refetchWorkStatus,
     isOnline,
     queueChecklistUpdate,
     onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
@@ -42,13 +45,27 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     async (newStatus) => {
       if (!job) return;
 
-      // Require clock-in before starting a job
-      if (newStatus === "in_progress" && isClockedIn === false) {
-        Alert.alert(
-          "Clock In Required",
-          "Please clock in from the Home screen before starting a job.",
-        );
-        return;
+      // Require clock-in before starting a job. The state comes from GET /v1/work-sessions
+      // (isClockedIn). Only an explicit isClockedIn === false is "Clock In Required"; a missing or
+      // malformed answer (route not served, offline, error) is unknown, not clocked out.
+      if (newStatus === "in_progress") {
+        const clock =
+          clockStatus ?? (isClockedIn === false ? CLOCK_OUT : CLOCK_IN);
+        if (clock === CLOCK_OUT) {
+          Alert.alert(
+            "Clock In Required",
+            "Please clock in from the Home screen before starting a job.",
+          );
+          return;
+        }
+        if (clock === CLOCK_UNKNOWN) {
+          Alert.alert(
+            "Can't check your clock-in status",
+            "Make sure you're clocked in on the Home screen, then try again.",
+          );
+          if (refetchWorkStatus) refetchWorkStatus();
+          return;
+        }
       }
 
       console.log("Updating job status from", job.status, "to", newStatus);
@@ -152,7 +169,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus],
   );
 
   const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
