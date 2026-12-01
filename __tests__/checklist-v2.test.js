@@ -4,7 +4,13 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(async () => {}),
   deleteItemAsync: jest.fn(async () => {}),
 }));
+jest.mock("lucide-react-native", () =>
+  new Proxy({}, { get: (_, n) => (n === "__esModule" ? false : () => null) }),
+);
 
+import React from "react";
+import renderer, { act } from "react-test-renderer";
+import { Text, TouchableOpacity } from "react-native";
 import {
   createV1Api,
   checklistBody,
@@ -13,6 +19,8 @@ import {
   isChecklistWriteConflict,
   checklistConflictMessage,
   putChecklistAndRecover,
+  checklistItemServerId,
+  toggleChecklistItemsById,
 } from "../src/api/v1";
 import { checkChecklistComplete } from "../src/utils/jobStatusActions";
 import {
@@ -20,6 +28,7 @@ import {
   processQueue,
   coalesceChecklistOps,
 } from "../src/api/offlineQueue";
+import { ChecklistSection } from "../src/components/JobDetail/ChecklistSection";
 
 function fakeRequest(responder) {
   const calls = [];
@@ -41,6 +50,17 @@ function fakeRequest(responder) {
   return { request, calls, api: createV1Api(request) };
 }
 
+function pressByTitle(tree, title) {
+  const row = tree.root.findAllByType(TouchableOpacity).find((r) =>
+    r.findAllByType(Text).some((t) => t.props.children === title),
+  );
+  expect(row).toBeTruthy();
+  act(() => {
+    row.props.onPress();
+  });
+  return row;
+}
+
 const ITEM_TRUE = {
   id: "64f0c0a1b2c3d4e5f6a7b830",
   type: "item",
@@ -51,7 +71,7 @@ const ITEM_TRUE = {
 const PUT = "/v1/jobs/j1/checklist";
 const isChecklistPut = (path) => /\/v1\/jobs\/[^/]+\/checklist$/.test(path);
 
-describe("wf-6 v2 checklist: id and required round-trip", () => {
+describe("wf-6 v2 checklist: slim wire body (id + is_completed only)", () => {
   it("echoes each item id exactly as received (_id alias becomes id)", () => {
     const body = checklistBody([
       { _id: "64f0c0a1b2c3d4e5f6a7b830", type: "item", title: "A", required: true, completed: false },
@@ -61,7 +81,6 @@ describe("wf-6 v2 checklist: id and required round-trip", () => {
       "64f0c0a1b2c3d4e5f6a7b830",
       "64f0c0a1b2c3d4e5f6a7b831",
     ]);
-    expect(body.items.every((i) => i._id === undefined)).toBe(true);
   });
 
   it("echoes a positional D6 id verbatim without assuming ObjectId format", () => {
@@ -72,42 +91,58 @@ describe("wf-6 v2 checklist: id and required round-trip", () => {
     expect(body.items[0].id).toBe(positional);
   });
 
-  it("echoes required exactly for true, false, and missing (no coercion)", () => {
+  it("sends ids byte-exact: no trim, no case-fold, _id preferred over id", () => {
+    const weird = "  AbC_id-Çİ  ";
     const body = checklistBody([
-      { id: "a", type: "item", title: "req", required: true, completed: false },
-      { id: "b", type: "item", title: "opt", required: false, completed: false },
-      { id: "c", type: "item", title: "legacy", completed: true },
+      { id: weird, completed: false },
+      { _id: "keep-me", id: "ignored-alias", completed: true },
     ]);
-    expect(body.items[0].required).toBe(true);
-    expect(body.items[1].required).toBe(false);
-    expect(Object.prototype.hasOwnProperty.call(body.items[2], "required")).toBe(false);
+    expect(body.items[0].id).toBe(weird);
+    expect(body.items[0].id).not.toBe(weird.trim());
+    expect(body.items[0].id).not.toBe(weird.toLowerCase());
+    expect(body.items[1].id).toBe("keep-me");
   });
 
-  it("does not coerce a missing or truthy-looking required flag", () => {
-    const missing = checklistBody([{ id: "a", type: "item", title: "T", completed: false }]);
-    expect(missing.items[0].required).toBeUndefined();
-
-    const coercedWouldBeTrue = checklistBody([
-      { id: "a", type: "item", title: "T", required: "yes", completed: false },
+  it("sends only id and is_completed; required, type and title are absent", () => {
+    const body = checklistBody([
+      { id: "a", type: "item", title: "Take photo", required: true, completed: true, extra: 1 },
+      { _id: "b", type: "section", title: "Prep", required: false, isCompleted: false },
     ]);
-    expect(Object.prototype.hasOwnProperty.call(coercedWouldBeTrue.items[0], "required")).toBe(false);
-
-    const zero = checklistBody([{ id: "a", type: "item", title: "T", required: 0, completed: false }]);
-    expect(Object.prototype.hasOwnProperty.call(zero.items[0], "required")).toBe(false);
+    expect(body).toEqual({
+      items: [
+        { id: "a", is_completed: true },
+        { id: "b", is_completed: false },
+      ],
+    });
+    for (const item of body.items) {
+      expect(Object.keys(item).sort()).toEqual(["id", "is_completed"]);
+      expect(item.required).toBeUndefined();
+      expect(item.type).toBeUndefined();
+      expect(item.title).toBeUndefined();
+      expect(item._id).toBeUndefined();
+      expect(item.completed).toBeUndefined();
+    }
   });
 
-  it("never sends required:false on a new item (no id)", () => {
+  it("drops items that have no server id and does not invent one", () => {
     const body = checklistBody([
       { type: "item", title: "Brand new", required: false, completed: false },
+      { type: "item", title: "New required", required: true, completed: false },
+      { id: "", title: "empty", completed: true },
+      { id: "kept", title: "Has id", required: true, completed: true },
     ]);
-    expect(body.items[0].id).toBeUndefined();
-    expect(Object.prototype.hasOwnProperty.call(body.items[0], "required")).toBe(false);
+    expect(body).toEqual({ items: [{ id: "kept", is_completed: true }] });
   });
 
-  it("does send required:true on a new item if that is what was given", () => {
-    const body = checklistBody([{ type: "item", title: "New required", required: true, completed: false }]);
-    expect(body.items[0].required).toBe(true);
-    expect(body.items[0].id).toBeUndefined();
+  it("does not coerce a missing or truthy-looking required flag into the body", () => {
+    const body = checklistBody([
+      { id: "a", type: "item", title: "T", completed: false },
+      { id: "b", required: "yes", completed: false },
+      { id: "c", required: 0, completed: false },
+    ]);
+    expect(body.items.every((i) => !Object.prototype.hasOwnProperty.call(i, "required"))).toBe(
+      true,
+    );
   });
 
   it("adaptChecklist preserves id/_id, does not invent required, and maps both completion fields", () => {
@@ -130,31 +165,18 @@ describe("wf-6 v2 checklist: id and required round-trip", () => {
     expect(adaptChecklistItem({ required: undefined, isCompleted: false }).required).toBeUndefined();
   });
 
-  it("PUT /v1/jobs/:id/checklist sends items with id/is_completed and an Idempotency-Key", async () => {
+  it("PUT /v1/jobs/:id/checklist sends only id/is_completed and an Idempotency-Key", async () => {
     const { api, calls } = fakeRequest((path) => {
       expect(path).toBe(PUT);
-      return {
-        json: {
-          items: [{ ...ITEM_TRUE, is_completed: true }],
-        },
-      };
+      return { json: { items: [{ ...ITEM_TRUE, is_completed: true }] } };
     });
     const r = await api.putChecklist("j1", [
       { id: ITEM_TRUE.id, type: "item", title: ITEM_TRUE.title, required: true, completed: true },
     ]);
     expect(calls[0].method).toBe("PUT");
     expect(calls[0].body).toEqual({
-      items: [
-        {
-          id: ITEM_TRUE.id,
-          type: "item",
-          title: ITEM_TRUE.title,
-          required: true,
-          is_completed: true,
-        },
-      ],
+      items: [{ id: ITEM_TRUE.id, is_completed: true }],
     });
-    expect(calls[0].body.items[0].isCompleted).toBeUndefined();
     expect(calls[0].headers["Idempotency-Key"]).toBeTruthy();
     expect(r.ok).toBe(true);
     expect(r.data.items[0]).toMatchObject({
@@ -231,6 +253,70 @@ describe("wf-6 v2 checklist: optional and section items do not block completion"
     expect(calls[0].headers["Idempotency-Key"]).toBeTruthy();
     expect(r.ok).toBe(true);
     expect(r.status).toBe(200);
+  });
+});
+
+describe("wf-6 v2 checklist: toggle by server id (F2) and Optional label (C1)", () => {
+  it("toggleChecklistItemsById flips the matching id, not a neighbour or an id-less row", () => {
+    const items = [
+      { id: "a", type: "item", completed: false },
+      { id: "b", type: "item", completed: false },
+      { title: "no id", type: "item", completed: false },
+      { id: "s", type: "section", completed: false },
+    ];
+    const out = toggleChecklistItemsById(items, "b");
+    expect(out[0].completed).toBe(false);
+    expect(out[1].completed).toBe(true);
+    expect(out[2].completed).toBe(false);
+    expect(out[3].completed).toBe(false);
+    expect(toggleChecklistItemsById(items, "B")[1].completed).toBe(false);
+    expect(toggleChecklistItemsById(items, 1)[1].completed).toBe(false);
+    expect(checklistItemServerId(items[2])).toBeUndefined();
+  });
+
+  it("ChecklistSection toggles by server id, labels optional items, and skips id-less rows", () => {
+    const onToggle = jest.fn();
+    let tree;
+    act(() => {
+      tree = renderer.create(
+        <ChecklistSection
+          checklist={{
+            items: [
+              { id: "s1", type: "section", title: "Prep" },
+              { id: "opt1", type: "item", title: "Photo", required: false, completed: false },
+              { id: "req1", type: "item", title: "Sign", required: true, completed: false },
+              { type: "item", title: "Orphan", required: true, completed: false },
+            ],
+          }}
+          onToggleItem={onToggle}
+        />,
+      );
+    });
+
+    const labels = tree.root
+      .findAllByType(Text)
+      .map((t) => t.props.children)
+      .filter((c) => typeof c === "string");
+    expect(labels).toContain("Photo");
+    expect(labels).toContain("Sign");
+    expect(labels).toContain("Optional");
+    expect(labels.filter((c) => c === "Optional")).toHaveLength(1);
+
+    const optionalLabel = tree.root
+      .findAllByType(Text)
+      .find((t) => t.props.accessibilityLabel === "Optional checklist item");
+    expect(optionalLabel).toBeTruthy();
+    expect(optionalLabel.props.children).toBe("Optional");
+
+    pressByTitle(tree, "Photo");
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledWith("opt1");
+    expect(onToggle).not.toHaveBeenCalledWith(0);
+    expect(onToggle).not.toHaveBeenCalledWith(1);
+
+    pressByTitle(tree, "Prep");
+    pressByTitle(tree, "Orphan");
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -411,6 +497,7 @@ describe("wf-6 v2 checklist: offline replay drop", () => {
     expect(out.remaining).toHaveLength(0);
     expect(calls.filter((c) => c.path === PUT)).toHaveLength(1);
     expect(calls.filter((c) => c.path === "/v1/jobs/j1" && c.method === "GET")).toHaveLength(1);
+    expect(calls[0].body).toEqual({ items: [{ id: "secret-item", is_completed: false }] });
     const logged = info.mock.calls.map((c) => JSON.stringify(c)).join(" ");
     expect(logged).toMatch(/checklist_update dropped/);
     expect(logged).toMatch(/CHECKLIST_CHANGED/);
@@ -436,6 +523,7 @@ describe("wf-6 v2 checklist: offline replay drop", () => {
     expect(out.done).toHaveLength(1);
     expect(calls.filter((c) => c.path === PUT)).toHaveLength(1);
     expect(calls[0].headers["Idempotency-Key"]).toBe(key);
+    expect(calls[0].body.items[0]).toEqual({ id: ITEM_TRUE.id, is_completed: true });
   });
 
   it("drops a 400 CHECKLIST_REQUIRED_IMMUTABLE replay, refetches, and does not retry", async () => {

@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { CheckSquare, Square } from "lucide-react-native";
+import { checklistItemServerId } from "@/api/v1";
 
 export function ChecklistSection({ checklist, onToggleItem }) {
   if (!checklist || !checklist.items || checklist.items.length === 0) {
@@ -28,11 +29,14 @@ export function ChecklistSection({ checklist, onToggleItem }) {
 
       {checklist.items.map((item, index) => {
         const isSection = item.type === "section";
+        const itemId = checklistItemServerId(item);
+        const canToggle = !isSection && itemId !== undefined;
+        const isOptional = !isSection && item.required === false;
         return (
         <TouchableOpacity
-          key={item._id || item.id || index}
-          onPress={() => !isSection && onToggleItem(index)}
-          disabled={isSection}
+          key={itemId !== undefined ? itemId : `no-id-${index}`}
+          onPress={() => canToggle && onToggleItem(itemId)}
+          disabled={!canToggle}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -46,23 +50,31 @@ export function ChecklistSection({ checklist, onToggleItem }) {
           ) : (
             <Square size={20} color="#9CA3AF" />
           )}
-          <Text
-            style={{
-              fontSize: isSection ? 14 : 14,
-              fontWeight: isSection ? "600" : "400",
-              color: isSection
-                ? "#374151"
-                : item.completed
-                  ? "#10B981"
-                  : "#374151",
-              marginLeft: isSection ? 0 : 12,
-              flex: 1,
-              textDecorationLine:
-                !isSection && item.completed ? "line-through" : "none",
-            }}
-          >
-            {item.title}
-          </Text>
+          <View style={{ flex: 1, marginLeft: isSection ? 0 : 12 }}>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: isSection ? "600" : "400",
+                color: isSection
+                  ? "#374151"
+                  : item.completed
+                    ? "#10B981"
+                    : "#374151",
+                textDecorationLine:
+                  !isSection && item.completed ? "line-through" : "none",
+              }}
+            >
+              {item.title}
+            </Text>
+            {isOptional ? (
+              <Text
+                accessibilityLabel="Optional checklist item"
+                style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}
+              >
+                Optional
+              </Text>
+            ) : null}
+          </View>
         </TouchableOpacity>
         );
       })}

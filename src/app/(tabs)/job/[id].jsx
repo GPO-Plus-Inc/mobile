@@ -608,8 +608,8 @@ export default function JobDetailScreen() {
 
         <ChecklistSection
           checklist={checklist}
-          onToggleItem={(index) =>
-            toggleChecklistItem(index, checklist, setChecklist)
+          onToggleItem={(itemId) =>
+            toggleChecklistItem(itemId, checklist, setChecklist)
           }
         />
 

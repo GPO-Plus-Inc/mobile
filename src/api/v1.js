@@ -27,7 +27,7 @@ export const BODY_FIELDS = {
   location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
   activity: ["activityType", "description", "metadata", "durationSeconds", "locationData"],
   lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
-  checklistItem: ["id", "type", "title", "required", "is_completed"],
+  checklistItem: ["id", "is_completed"],
   accountDeletion: ["password", "confirm"],
 };
 export const CELL_ID_RE = /^r\d+c\d+$/;
@@ -241,32 +241,47 @@ export function adaptChecklist(checklist) {
   return { items };
 }
 
-// Technician write body for PUT /v1/jobs/:jobId/checklist (API mobile-v1-routes).
-// Echo `id` (or `_id`) exactly as received — ObjectId or positional D6 id.
-// Echo `required` exactly when it is a boolean. Omit it when the server did
-// not send it. Never coerce undefined to false, and never send required:false
-// on a new item (no id): that is 400 on PUT /v1/jobUpdate after W&D #20 v2.
+// Server id from a GET item: `id`, or `_id` if that is what GET returned.
+// Returned unchanged (no trim, no case-fold). A non-string value (for example
+// an ObjectId) is stringified so the JSON body can carry it.
+export function checklistItemServerId(item) {
+  if (!item || typeof item !== "object") return undefined;
+  const id = item._id ?? item.id;
+  if (id === undefined || id === null || id === "") return undefined;
+  return typeof id === "string" ? id : String(id);
+}
+
+// Technician write body for PUT /v1/jobs/:jobId/checklist.
+// Ruling (Security / API): { items: [{ id, is_completed }] } and nothing else.
+// Items with no server id are dropped. Ids are byte-exact as GET returned them.
 export function checklistBody(items) {
   return {
-    items: (items || []).map((item) => {
-      const out = {};
-      const id = item && (item._id ?? item.id);
-      if (id !== undefined && id !== null && id !== "") out.id = typeof id === "string" ? id : String(id);
-      if (item && item.type != null) out.type = item.type;
-      if (item && item.title != null) out.title = item.title;
-      if (item && (item.required === true || item.required === false)) {
-        if (out.id !== undefined || item.required === true) out.required = item.required;
-      }
+    items: (items || []).flatMap((item) => {
+      const id = checklistItemServerId(item);
+      if (id === undefined) return [];
       const flag =
         item && item.completed !== undefined
           ? item.completed
           : item && item.isCompleted !== undefined
             ? item.isCompleted
             : item && item.is_completed;
-      out.is_completed = flag === true;
-      return out;
+      return [{ id, is_completed: flag === true }];
     }),
   };
+}
+
+// Flip the item whose server id equals itemId. Sections and id-less rows are
+// left unchanged. Matching is exact (no case-fold).
+export function toggleChecklistItemsById(items, itemId) {
+  if (!Array.isArray(items) || itemId === undefined || itemId === null || itemId === "") {
+    return items;
+  }
+  return items.map((entry) => {
+    const id = checklistItemServerId(entry);
+    if (id === undefined || id !== itemId) return entry;
+    if (entry && entry.type === "section") return entry;
+    return { ...entry, completed: !entry.completed };
+  });
 }
 
 const CHECKLIST_STALE_409 = new Set([
@@ -740,10 +755,9 @@ export function createV1Api(
       return r;
     },
     async putChecklist(jobId, items, opts = {}) {
-      // Technician route (API d52eba7 / mobile-v1-routes): PUT /v1/jobs/:jobId/checklist
-      // with { items: [{ id, type, title, required, is_completed }] }.
-      // Idempotency-Key comes from call() (or opts.idempotencyKey on queue replay).
-      // W&D PUT /v1/jobUpdate/:id is the admin/dispatch write (job.update only).
+      // Technician route: PUT /v1/jobs/:jobId/checklist with
+      // { items: [{ id, is_completed }] }. Idempotency-Key comes from call()
+      // (or opts.idempotencyKey on queue replay).
       const r = await call(`/v1/jobs/${jid(jobId)}/checklist`, {
         method: "PUT",
         body: checklistBody(items),

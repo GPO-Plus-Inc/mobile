@@ -153,9 +153,9 @@ describe("v1 hooks wire format", () => {
     expect(r.data).toMatchObject({ success: false, error: "Stop the timer that is already running." });
   });
 
-  it("checklist PUT sends spec fields only (is_completed, no completed)", () => {
+  it("checklist PUT sends only id and is_completed", () => {
     const body = checklistBody([{ id: "c1", type: "item", title: "T", required: true, completed: true, extra: 1 }]);
-    expect(body).toEqual({ items: [{ id: "c1", type: "item", title: "T", required: true, is_completed: true }] });
+    expect(body).toEqual({ items: [{ id: "c1", is_completed: true }] });
   });
 
   it("photo upload: presign, PUT without bearer, confirm attachment", async () => {
