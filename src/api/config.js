@@ -1,6 +1,7 @@
 import {
   assertUrlAllowedForEnvironment,
   getApiEnvironment,
+  isAbsoluteHttpUrl,
   originForEnvironment,
 } from "./environments";
 
@@ -46,9 +47,17 @@ export function getApiBaseUrl() {
 }
 
 export function resolveApiUrl(path, baseUrl) {
-  if (typeof path === "string" && /^https?:\/\//i.test(path)) {
-    assertUrlAllowedForEnvironment(path);
-    return path;
+  if (typeof path === "string") {
+    const trimmed = path.trim();
+    // Protocol-relative (`//host/...`) is absolute, never joined to the
+    // API origin. Trim first so a leading space or tab cannot disguise
+    // an absolute URL as a relative path (Security #22 N3).
+    if (isAbsoluteHttpUrl(trimmed)) {
+      const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+      assertUrlAllowedForEnvironment(absolute);
+      return absolute;
+    }
+    path = trimmed;
   }
   const base = (baseUrl || getApiBaseUrl()).replace(/\/+$/, "");
   // When the caller did not pass a base, the origin is the current

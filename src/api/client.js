@@ -43,10 +43,19 @@ function mergeHeaders(initHeaders, accessToken) {
 
 // Attach a Bearer only when the resolved URL is same-origin with the
 // active API origin (scheme+host exact; no userinfo, backslash, or
-// unexpected port). Relative paths are resolved before this is called.
-function bearerForUrl(accessToken, url, baseUrl) {
+// unexpected port). If the caller also passed the pre-resolution path,
+// that path must itself be an API-relative or same-origin absolute URL
+// so a /tech-app asset cannot pick up a token after being rewritten.
+function bearerForUrl(accessToken, url, baseUrl, originalPath) {
   if (!accessToken) return null;
   if (!isSameApiOrigin(url, baseUrl)) return null;
+  if (
+    originalPath != null &&
+    originalPath !== url &&
+    !isSameApiOrigin(originalPath, baseUrl)
+  ) {
+    return null;
+  }
   return accessToken;
 }
 
@@ -368,7 +377,7 @@ export function createApiClient({
     const send = async (accessToken) => {
       const token = skipAuth
         ? null
-        : bearerForUrl(accessToken, url, getBaseUrl());
+        : bearerForUrl(accessToken, url, getBaseUrl(), path);
       const headers = mergeHeaders(fetchInit.headers, token);
       return fetchFn(url, { ...fetchInit, headers });
     };

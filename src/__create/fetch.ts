@@ -40,18 +40,21 @@ const currentApiBase = () => {
 };
 
 const isAppApiURL = (url: string) => {
+  const trimmed = url.trim();
   if (
-    url.startsWith('/api/') ||
-    url.startsWith('/v1/') ||
-    url === '/api' ||
-    url === '/v1'
+    trimmed.startsWith('/api/') ||
+    trimmed.startsWith('/v1/') ||
+    trimmed === '/api' ||
+    trimmed === '/v1'
   ) {
     return true;
   }
   const normalized = currentApiBase();
   // Same-origin only. A prefix match would treat
   // https://stage-api.prismplus.ai@api.prismplus.ai/... as first-party.
-  if (normalized && isSameApiOrigin(url, normalized)) {
+  // Protocol-relative and leading-whitespace absolute URLs are classified
+  // by isSameApiOrigin (never treated as /v1 or /api relative paths).
+  if (normalized && isSameApiOrigin(trimmed, normalized)) {
     return true;
   }
   return false;
@@ -72,8 +75,8 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
   }
   // Stage mode must never reach production, even via a raw fetch that
   // skipped the API client (absolute photo / upload / leftover URLs).
-  if (getApiEnvironment() === 'stage' && isProductionApiHost(url)) {
-    assertUrlAllowedForEnvironment(url);
+  if (getApiEnvironment() === 'stage' && isProductionApiHost(url.trim())) {
+    assertUrlAllowedForEnvironment(url.trim());
   }
   if (isAppApiURL(url)) {
     return apiClient.request(url, init);
