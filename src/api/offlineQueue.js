@@ -1,0 +1,283 @@
+// Offline replay for queued technician writes (contract v1).
+// Pure logic, no React or storage, so the drop and retry rules are testable.
+//
+// Every queued item carries a stable Idempotency-Key, created when it is
+// queued and stored with the item. Every replay reuses it, so a replay after a
+// timeout, a 5xx or an app restart cannot double-apply.
+import { newIdempotencyKey } from "./client";
+import {
+  validatePhoto,
+  validateSignature,
+  normalizePhotoType,
+  isHeicType,
+  peekBytes,
+} from "@/utils/uploadRules";
+
+export const MAX_ATTEMPTS = 12;
+const GRANT_REUSE_MS = 240_000; // presign URLs live 300 s
+
+export function backoffMs(retryCount) {
+  return Math.min(1000 * 2 ** Math.max(0, retryCount), 300_000);
+}
+
+export function createOperation(operation, now = Date.now()) {
+  return {
+    id: `${now}-${Math.random().toString(36).slice(2, 10)}`,
+    timestamp: new Date(now).toISOString(),
+    retryCount: 0,
+    nextAttemptAt: 0,
+    progress: {},
+    ...operation,
+    idempotencyKey: operation.idempotencyKey || newIdempotencyKey(),
+  };
+}
+
+// Items persisted before the /v1 move have no key; give them one once.
+export function ensureKeys(ops) {
+  return (ops || []).map((op) =>
+    op.idempotencyKey
+      ? op
+      : {
+          ...op,
+          idempotencyKey: newIdempotencyKey(),
+          progress: op.progress || {},
+        },
+  );
+}
+
+// -> "ok" | "signout" | "retry" | "drop"
+export function classify(result) {
+  const s = result.status;
+  if (result.ok) return "ok";
+  if (s === 401) return "signout";
+  if (s === 429 || s === 408 || s >= 500) return "retry";
+  // 404, 409 (incl. NOT_CLOCKED_IN on location, IDEMPOTENCY_CONFLICT),
+  // 422 and any other 4xx can never succeed on replay.
+  return "drop";
+}
+
+function jobIdFromEndpoint(endpoint = "") {
+  const m = endpoint.match(/\/jobs\/([^/?]+)\/(service-report|invoice)$/);
+  return m ? { jobId: decodeURIComponent(m[1]), kind: m[2] } : null;
+}
+
+const bad = (message) => ({ ok: false, status: 422, data: { error: message } });
+
+async function runPhotoLike(
+  op,
+  api,
+  deps,
+  { purpose, contentType, confirm, validate },
+) {
+  const { jobId } = op.data;
+  const key = op.idempotencyKey;
+  const progress = (op.progress = op.progress || {});
+
+  if (!progress.file_url) {
+    const now = deps.now();
+    const fresh = progress.grant && now - progress.grantAt < GRANT_REUSE_MS;
+    if (!fresh) {
+      progress.presignN = (progress.presignN || 0) + (progress.grant ? 1 : 0);
+      const blob = await deps.readBlob(op.data);
+      const invalid = await validate?.(blob);
+      if (invalid) return bad(invalid); // 422: never retried, dropped
+      progress.byteSize = blob.size;
+      const grant = await api.presignUpload(
+        jobId,
+        { contentType, byteSize: blob.size, purpose },
+        { idempotencyKey: `${key}:u${progress.presignN}` },
+      );
+      if (!grant.ok) return grant;
+      progress.grant = grant.data;
+      progress.grantAt = now;
+    }
+    const blob = await deps.readBlob(op.data);
+    const { upload_url, method = "PUT", headers = {} } = progress.grant;
+    const put = await deps.put(upload_url, { method, headers, body: blob });
+    if (!put.ok) {
+      // An expired or rejected grant needs a new presign next time.
+      if (put.status >= 400 && put.status < 500) progress.grantAt = 0;
+      // 401/403 on a PUT means an expired or used grant: presign again and retry.
+      // 413/415 (and other 4xx) can never succeed, so they are dropped.
+      const status =
+        put.status === 401 || put.status === 403
+          ? 503
+          : put.status >= 400
+            ? put.status
+            : 503;
+      return { ok: false, status, data: { error: put.message } };
+    }
+    progress.file_url = progress.grant.file_url;
+    progress.storage_key = progress.grant.storage_key;
+  }
+  return confirm(
+    { file_url: progress.file_url, storage_key: progress.storage_key },
+    { idempotencyKey: key },
+  );
+}
+
+export async function executeOperation(op, api, deps) {
+  const key = { idempotencyKey: op.idempotencyKey };
+  const d = op.data || {};
+  switch (op.type) {
+    case "location_update":
+      return api.postLocation(d, key);
+    case "time_tracking":
+      if (!d.jobId || !d.action) return bad("Missing jobId or action");
+      return api.timerAction(d.jobId, d.action, d.notes || "", key);
+    case "activity_log": {
+      if (!d.jobId) return bad("Missing jobId");
+      const { jobId, ...body } = d;
+      return api.createActivity(jobId, body, key);
+    }
+    case "photo_upload": {
+      if (!d.jobId) return bad("Missing jobId");
+      // HEIC/HEIF are no longer accepted: convert to JPEG before replay, else drop.
+      if (isHeicType(d.contentType) || /\.(heic|heif)$/i.test(d.uri || "")) {
+        if (!deps.convertToJpeg) return bad("HEIC photos cannot be uploaded");
+        try {
+          const jpg = await deps.convertToJpeg(d.uri);
+          d.uri = jpg.uri;
+          d.contentType = "image/jpeg";
+        } catch {
+          return bad("HEIC photo could not be converted to JPEG");
+        }
+      }
+      const purpose = d.purpose === "after" ? "after" : "before";
+      return runPhotoLike(op, api, deps, {
+        purpose,
+        contentType: normalizePhotoType(d.contentType),
+        validate: (blob) =>
+          validatePhoto({
+            size: blob.size,
+            contentType: normalizePhotoType(d.contentType),
+          }),
+        confirm: (ref, opts) =>
+          api.createAttachment(
+            d.jobId,
+            { ...ref, caption: d.caption, purpose },
+            opts,
+          ),
+      });
+    }
+    case "signature_upload": {
+      if (!d.jobId) return bad("Missing jobId");
+      return runPhotoLike(op, api, deps, {
+        purpose: "signature",
+        contentType: "image/png",
+        validate: async (blob) =>
+          validateSignature({
+            size: blob.size,
+            bytes: await peekBytes(blob),
+          }),
+        confirm: (ref, opts) =>
+          api.createSignature(
+            d.jobId,
+            {
+              storage_key: ref.storage_key,
+              ...(ref.storage_key ? {} : { signature_url: ref.file_url }),
+              signer_name: d.signer_name || d.signerName,
+            },
+            opts,
+          ),
+      });
+    }
+    case "planogram_cell":
+      // 404/409 (JOB_COMPLETED, IDEMPOTENCY_CONFLICT)/403/422 drop; 5xx and network retry.
+      return api.updatePlanogramCell(
+        d.jobId,
+        d.cellId,
+        { status: d.status, note: d.note },
+        key,
+      );
+    case "api_call": {
+      const doc = jobIdFromEndpoint(op.endpoint);
+      if (!doc) return bad(`No /v1 route for ${op.endpoint}`);
+      return api.createDocument(doc.jobId, doc.kind, d.note || "", key);
+    }
+    default:
+      return bad(`Unknown operation type: ${op.type}`);
+  }
+}
+
+/**
+ * Replay what is due. Returns { remaining, dropped, done, signedOut }.
+ *  - 2xx: done. 401: forced sign-out, the whole queue is discarded.
+ *  - 404/409/422/other 4xx: dropped. 429/408/5xx/network error: kept with
+ *    backoff (429 honors Retry-After) and the SAME Idempotency-Key.
+ *  - After a retryable failure, later items for the same job wait (ordering).
+ */
+export async function processQueue({
+  ops,
+  api,
+  deps,
+  maxAttempts = MAX_ATTEMPTS,
+}) {
+  const now = () => deps.now();
+  const remaining = [];
+  const dropped = [];
+  const done = [];
+  const blockedJobs = new Set();
+  const list = ensureKeys(ops);
+
+  for (let i = 0; i < list.length; i++) {
+    const op = list[i];
+    const jobKey =
+      op.data?.jobId || (jobIdFromEndpoint(op.endpoint)?.jobId ?? null);
+
+    if (
+      (op.nextAttemptAt || 0) > now() ||
+      (jobKey && blockedJobs.has(jobKey))
+    ) {
+      remaining.push(op);
+      continue;
+    }
+
+    let result;
+    try {
+      result = await executeOperation(op, api, deps);
+    } catch (error) {
+      result = {
+        ok: false,
+        status: 0,
+        data: { error: String(error?.message || error) },
+      };
+    }
+
+    const verdict = result.status === 0 ? "retry" : classify(result);
+    if (verdict === "ok") {
+      done.push({ op, result });
+    } else if (verdict === "signout") {
+      return {
+        remaining: [],
+        dropped: [
+          ...dropped,
+          ...list.slice(i).map((o) => ({ op: o, reason: "signed_out" })),
+        ],
+        done,
+        signedOut: true,
+      };
+    } else if (verdict === "drop") {
+      dropped.push({
+        op,
+        reason: result.data?.errorCode || `http_${result.status}`,
+        status: result.status,
+      });
+    } else {
+      const retryCount = (op.retryCount || 0) + 1;
+      if (retryCount >= maxAttempts) {
+        dropped.push({ op, reason: "max_attempts", status: result.status });
+      } else {
+        const wait = Math.max(
+          backoffMs(retryCount),
+          result.status === 429 && result.retryAfter != null
+            ? result.retryAfter * 1000
+            : 0,
+        );
+        remaining.push({ ...op, retryCount, nextAttemptAt: now() + wait });
+        if (jobKey) blockedJobs.add(jobKey);
+      }
+    }
+  }
+  return { remaining, dropped, done, signedOut: false };
+}

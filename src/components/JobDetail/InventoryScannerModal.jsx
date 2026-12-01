@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import {
   Modal,
   View,
@@ -27,7 +28,6 @@ import {
   Check,
 } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
-import { useAuthStore } from "@/utils/auth/store";
 
 export function InventoryScannerModal({
   visible,
@@ -37,7 +37,6 @@ export function InventoryScannerModal({
   onMultipleItemsAdded, // New callback for adding multiple items
   scanning = false,
 }) {
-  const { auth } = useAuthStore();
   const [barcodeInput, setBarcodeInput] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("ready");
   const [manualEntry, setManualEntry] = useState(false);
@@ -115,15 +114,7 @@ export function InventoryScannerModal({
     setSearchError(null);
 
     try {
-      const headers = {};
-      if (auth?.token) {
-        headers.Authorization = `Bearer ${auth.token}`;
-      }
-
-      const response = await fetch(
-        `/api/inventory?search=${encodeURIComponent(query)}&limit=20`,
-        { headers },
-      );
+      const response = await v1.searchInventory(query, 20);
 
       if (!response.ok) {
         if (response.status === 401) {
@@ -132,8 +123,7 @@ export function InventoryScannerModal({
         throw new Error(`Search failed: ${response.status}`);
       }
 
-      const data = await response.json();
-      setSearchResults(data.items || []);
+      setSearchResults(response.data.items || []);
     } catch (error) {
       console.error("Search error:", error);
       setSearchError(error.message || "Failed to search inventory");
@@ -149,30 +139,20 @@ export function InventoryScannerModal({
     try {
       // For barcode scanning, we'll add directly to cart instead of the job
       // First, lookup the item by barcode
-      const headers = {};
-      if (auth?.token) {
-        headers.Authorization = `Bearer ${auth.token}`;
-      }
+      // GET /v1/inventory/barcode-lookup: 200 is the item, 404 is not found.
+      const response = await v1.lookupBarcode(barcodeInput.trim());
 
-      const response = await fetch(
-        `/api/inventory/barcode-lookup?barcode=${encodeURIComponent(barcodeInput.trim())}`,
-        { headers },
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data.item) {
-          addToCart(data.item);
-          setBarcodeInput("");
-          if (!manualEntry) {
-            inputRef.current?.focus();
-          }
-        } else {
-          Alert.alert(
-            "Item Not Found",
-            "No inventory item found with this barcode.",
-          );
+      if (response.ok && response.data.item) {
+        addToCart(response.data.item);
+        setBarcodeInput("");
+        if (!manualEntry) {
+          inputRef.current?.focus();
         }
+      } else if (response.status === 404) {
+        Alert.alert(
+          "Item Not Found",
+          "No inventory item found with this barcode.",
+        );
       } else {
         Alert.alert("Error", "Failed to lookup barcode. Please try again.");
       }
@@ -382,7 +362,7 @@ export function InventoryScannerModal({
               }}
             >
               <Text style={{ fontSize: 14, color: "#6B7280" }}>
-                Stock: {item.quantity_on_hand || 0}
+                Stock: {Number.isInteger(item.quantity_on_hand) ? item.quantity_on_hand : "n/a"}
               </Text>
               {item.unit_price && (
                 <Text

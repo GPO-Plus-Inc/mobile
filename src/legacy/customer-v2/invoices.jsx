@@ -166,10 +166,6 @@ export default function CustomerInvoices() {
       ]
     : data?.invoices || [];
 
-  const authHeader =
-    auth?.token || auth?.jwt
-      ? { Authorization: `Bearer ${auth.token || auth.jwt}` }
-      : undefined;
 
   return (
     <View style={{ flex: 1 }}>
@@ -374,7 +370,7 @@ export default function CustomerInvoices() {
           {pdfUrl ? (
             <WebView
               sharedCookiesEnabled
-              source={{ uri: pdfUrl, headers: authHeader }}
+              source={{ uri: pdfUrl }}
               style={{ flex: 1 }}
             />
           ) : null}

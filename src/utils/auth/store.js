@@ -1,30 +1,59 @@
-import { create } from 'zustand';
-import * as SecureStore from 'expo-secure-store';
-
-export const authKey = `${process.env.EXPO_PUBLIC_PROJECT_GROUP_ID}-jwt`;
+import { create } from "zustand";
 
 /**
- * This store manages the authentication state of the application.
+ * Session UI state only. Access and refresh tokens never live here;
+ * they are stored only in expo-secure-store via src/api/tokenStorage.
+ * `auth` is a token-free stand-in ({ user }) so existing `!!auth` checks keep working.
+ * Feature flags come from GET /v1/bootstrap and are also token-free.
  */
+const emptyFlags = {};
+
 export const useAuthStore = create((set) => ({
   isReady: false,
+  isAuthenticated: false,
+  user: null,
   auth: null,
-  setAuth: (auth) => {
-    if (auth) {
-      SecureStore.setItemAsync(authKey, JSON.stringify(auth));
-    } else {
-      SecureStore.deleteItemAsync(authKey);
+  featureFlags: emptyFlags,
+  setReady: (isReady) => set({ isReady }),
+  clearAuth: () =>
+    set({
+      isAuthenticated: false,
+      user: null,
+      auth: null,
+      featureFlags: emptyFlags,
+    }),
+  setFeatureFlags: (featureFlags) =>
+    set({ featureFlags: featureFlags && typeof featureFlags === "object" ? featureFlags : emptyFlags }),
+  setAuth: (next) => {
+    if (!next) {
+      set({
+        isAuthenticated: false,
+        user: null,
+        auth: null,
+        featureFlags: emptyFlags,
+      });
+      return;
     }
-    set({ auth });
+    const user = next.user ?? null;
+    const isAuthenticated = next.isAuthenticated ?? true;
+    const hasFlags = Object.prototype.hasOwnProperty.call(next, "featureFlags")
+      || Object.prototype.hasOwnProperty.call(next, "flags");
+    const featureFlags = hasFlags
+      ? (next.featureFlags ?? next.flags ?? emptyFlags)
+      : undefined;
+    set({
+      isAuthenticated,
+      user,
+      auth: isAuthenticated ? { user } : null,
+      ...(featureFlags !== undefined ? { featureFlags: featureFlags || emptyFlags } : {}),
+      ...(!isAuthenticated ? { featureFlags: emptyFlags } : {}),
+    });
   },
 }));
 
-/**
- * This store manages the state of the authentication modal.
- */
 export const useAuthModal = create((set) => ({
   isOpen: false,
-  mode: 'signup',
-  open: (options) => set({ isOpen: true, mode: options?.mode || 'signup' }),
+  mode: "signin",
+  open: (options) => set({ isOpen: true, mode: options?.mode || "signin" }),
   close: () => set({ isOpen: false }),
 }));

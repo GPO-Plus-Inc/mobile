@@ -7,9 +7,12 @@ import { useLocationTracking } from "@/hooks/useLocationTracking";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { LocationControl } from "@/components/LocationControl";
 import { OfflineSyncStatus } from "@/components/OfflineSyncStatus";
-import { LogOut, User, Bluetooth, Wifi, Package } from "lucide-react-native";
+import { LogOut, User, Bluetooth, Wifi, Package, Trash2 } from "lucide-react-native";
+import { router } from "expo-router";
+import { BRAND } from "@/constants/brand";
 import { useState } from "react";
 import useBranding from "@/utils/useBranding";
+import { CrashTestPanel } from "@/components/CrashTestPanel";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -308,6 +311,30 @@ export default function SettingsScreen() {
               Sign Out
             </Text>
           </TouchableOpacity>
+          {/* Account deletion (Apple 5.1.1(v) / Google Play). Shown to every role. */}
+          <TouchableOpacity
+            onPress={() => router.push("/account/delete")}
+            accessibilityRole="button"
+            accessibilityLabel="Delete account"
+            testID="settings-delete-account"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: 16,
+            }}
+          >
+            <Trash2 size={20} color={BRAND.accent} />
+            <Text
+              style={{
+                fontSize: 16,
+                color: BRAND.accent,
+                marginLeft: 12,
+                fontWeight: "500",
+              }}
+            >
+              Delete account
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* App Info */}
@@ -322,6 +349,7 @@ export default function SettingsScreen() {
             </Text>
           )}
         </View>
+        <CrashTestPanel />
       </ScrollView>
     </View>
   );

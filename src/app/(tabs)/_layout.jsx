@@ -1,5 +1,6 @@
 import { Tabs, router } from "expo-router";
-import { useEffect, useState } from "react";
+import { v1 } from "@/api/v1";
+import { useEffect } from "react";
 import { View, Text } from "react-native";
 import {
   Briefcase,
@@ -7,58 +8,49 @@ import {
   Camera,
   Settings,
   Home as HomeIcon,
+  ScanLine,
+  Handshake,
 } from "lucide-react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useLocationTracking } from "@/hooks/useLocationTracking";
 import SwitchViewControl from "@/components/SwitchViewControl";
 import useBranding from "@/utils/useBranding";
+import { useAuthStore } from "@/utils/auth/store";
+import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
+import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 
 export default function TabLayout() {
-  const [checked, setChecked] = useState(false);
   const { accent } = useBranding();
+  const isReady = useAuthStore((s) => s.isReady);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
+  const visible = useVisibleStaffTabs();
 
   useEffect(() => {
-    let isMounted = true;
-    const checkRole = async () => {
-      try {
-        const res = await fetch("/api/user");
-        const j = await res.json();
-        if (res.ok && j.role === "customer") {
-          router.replace("/customer");
-          return;
-        }
-      } catch (e) {
-        console.error("Failed to check role for tabs", e);
-      } finally {
-        if (isMounted) setChecked(true);
-      }
-    };
-    checkRole();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+    if (!isReady) return;
+    if (!isAuthenticated || !isStaffRole(user?.role)) {
+      router.replace("/sign-in-required");
+    }
+  }, [isReady, isAuthenticated, user]);
 
-  // Track work-day status to drive GPS
   const workStatusQuery = useQuery({
     queryKey: ["work-status"],
     queryFn: async () => {
-      const res = await fetch("/api/work-sessions");
+      const res = await v1.getWorkStatus();
       if (!res.ok) throw new Error("Failed to load work status");
-      return res.json();
+      return res.data;
     },
+    enabled: isAuthenticated && isStaffRole(user?.role),
     refetchInterval: 15_000,
   });
 
   const isClockedIn = !!workStatusQuery.data?.isClockedIn;
-
-  // Mount global location tracking for the work day (starts on Clock In, stops on Clock Out)
   useLocationTracking(null, isClockedIn);
 
-  // Render nothing while deciding (prevents a brief flash of tabs for customers)
-  if (!checked) return null;
+  if (!isReady || !isAuthenticated || !isStaffRole(user?.role)) {
+    return null;
+  }
 
-  // Tiny GPS badge for header
   const GPSBadge = () => (
     <View
       style={{
@@ -107,49 +99,66 @@ export default function TabLayout() {
         },
       }}
     >
-      {/* Home tab */}
       <Tabs.Screen
         name="home"
         options={{
           title: "Home",
+          href: getTabHrefOption(visible, "home"),
           tabBarIcon: ({ color, size }) => <HomeIcon color={color} size={24} />,
         }}
       />
-      {/* Jobs tab */}
       <Tabs.Screen
         name="index"
         options={{
           title: "Jobs",
+          href: getTabHrefOption(visible, "jobs"),
           tabBarIcon: ({ color, size }) => (
             <Briefcase color={color} size={24} />
           ),
         }}
       />
-      {/* Schedule tab */}
       <Tabs.Screen
         name="schedule"
         options={{
           title: "Schedule",
+          href: null,
           tabBarIcon: ({ color, size }) => <Calendar color={color} size={24} />,
         }}
       />
-      {/* Photos tab */}
       <Tabs.Screen
         name="photos"
         options={{
           title: "Photos",
+          href: getTabHrefOption(visible, "photos"),
           tabBarIcon: ({ color, size }) => <Camera color={color} size={24} />,
         }}
       />
-      {/* Settings tab */}
+      <Tabs.Screen
+        name="sales"
+        options={{
+          title: "Sales",
+          href: getTabHrefOption(visible, "sales"),
+          tabBarIcon: ({ color, size }) => (
+            <Handshake color={color} size={24} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="scanner"
+        options={{
+          title: "Scanner",
+          href: getTabHrefOption(visible, "scanner"),
+          tabBarIcon: ({ color, size }) => <ScanLine color={color} size={24} />,
+        }}
+      />
       <Tabs.Screen
         name="settings"
         options={{
           title: "Settings",
+          href: getTabHrefOption(visible, "settings"),
           tabBarIcon: ({ color, size }) => <Settings color={color} size={24} />,
         }}
       />
-      {/* Hidden job details route */}
       <Tabs.Screen
         name="job/[id]"
         options={{

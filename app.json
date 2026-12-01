@@ -1,6 +1,8 @@
 {
   "expo": {
-    "name": "Anything mobile app",
+    "name": "PRISM+ Technician",
+    "slug": "prismplus-technician",
+    "scheme": "prismplus",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -9,19 +11,38 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
-      }
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "PRISM+ Technician uses your location while you are clocked in so dispatch can see your position and navigate to jobs. Location is only collected between clock-in and clock-out.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
+        "NSLocationAlwaysUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
+        "NSCameraUsageDescription": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+        "NSPhotoLibraryUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
+        "NSPhotoLibraryAddUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
+        "UIBackgroundModes": [
+          "location"
+        ]
+      },
+      "bundleIdentifier": "ai.prismplus.technician",
+      "buildNumber": "1"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#1F2937"
       },
       "permissions": [
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.CAMERA"
       ],
-      "package": "xyz.create.CreateExpoEnvironment"
+      "package": "ai.prismplus.technician",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
+      "versionCode": 1
     },
     "plugins": [
       [
@@ -35,10 +56,10 @@
         {
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
-          "resizeMode": "contain"
+          "resizeMode": "contain",
+          "backgroundColor": "#1F2937"
         }
       ],
-      "expo-audio",
       [
         "expo-build-properties",
         {
@@ -47,13 +68,44 @@
           }
         }
       ],
-      [
-        "expo-video",
-        { "supportsBackgroundPlayback": true, "supportsPictureInPicture": true }
-      ],
       "expo-font",
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "@sentry/react-native/expo",
+        {
+          "url": "https://sentry.io/",
+          "organization": "TODO-platform-sentry-org",
+          "project": "TODO-platform-sentry-project"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "isIosBackgroundLocationEnabled": true,
+          "locationWhenInUsePermission": "PRISM+ Technician uses your location while you are clocked in so dispatch can see your position and navigate to jobs. Location is only collected between clock-in and clock-out.",
+          "locationAlwaysAndWhenInUsePermission": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
+          "locationAlwaysPermission": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
+          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "web": {
       "bundler": "metro",
@@ -65,6 +117,11 @@
     "extra": {
       "router": {
         "origin": false
+      },
+      "prismIdentityTodos": {
+        "identityStatus": "APPROVED AND FINAL. Bryan approved on Nov 17, 2026 (2:05 PM PT): ios.bundleIdentifier and android.package are ai.prismplus.technician, slug is prismplus-technician, and scheme is prismplus. These are not provisional.",
+        "owner": "TODO: Platform & DevOps must set the Expo owner / org after Bryan creates the Expo account or org. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created.",
+        "easProjectId": "TODO: Platform & DevOps must set extra.eas.projectId after the EAS project exists. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created."
       }
     },
     "runtimeVersion": {

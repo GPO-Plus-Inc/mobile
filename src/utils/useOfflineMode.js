@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 const STORAGE_KEY = "OFFLINE_MODE";
 
@@ -28,6 +29,7 @@ export default function useOfflineMode() {
   const setOfflineMode = useCallback(async (value) => {
     try {
       setOfflineModeState(value);
+      if (isLocalWipeInProgress()) return;
       await AsyncStorage.setItem(STORAGE_KEY, value ? "true" : "false");
     } catch (e) {
       // ignore

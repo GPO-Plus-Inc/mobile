@@ -1,3 +1,4 @@
+import { v1 } from "@/api/v1";
 import { useEffect, useState } from "react";
 import {
   Modal,
@@ -23,10 +24,11 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
     const load = async () => {
       try {
         setLoading(true);
-        const res = await fetch("/api/services");
-        const data = await res.json();
+        const res = await v1.listServices();
         if (mounted)
-          setServices(Array.isArray(data.services) ? data.services : []);
+          setServices(
+            res.ok && Array.isArray(res.data.services) ? res.data.services : [],
+          );
       } catch (e) {
         console.error("Failed to load services", e);
       } finally {

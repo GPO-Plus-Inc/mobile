@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 export function useBreakHistory() {
   const [showBreakHistory, setShowBreakHistory] = useState(false);
@@ -21,16 +23,18 @@ export function useBreakHistory() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/user/settings");
+        const res = await v1.getUserSettings();
         if (!res.ok) return;
-        const j = await res.json();
+        const j = res.data;
         const server = j?.settings || {};
         if (typeof server.showBreakHistory === "boolean") {
           setShowBreakHistory(server.showBreakHistory);
-          await AsyncStorage.setItem(
-            "showBreakHistory",
-            server.showBreakHistory ? "1" : "0",
-          );
+          if (!isLocalWipeInProgress()) {
+            await AsyncStorage.setItem(
+              "showBreakHistory",
+              server.showBreakHistory ? "1" : "0",
+            );
+          }
         }
       } catch (e) {
         console.error("Failed to load user settings", e);
@@ -40,15 +44,12 @@ export function useBreakHistory() {
 
   const persistBreakPref = async (next) => {
     try {
-      fetch("/api/user/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ settings: { showBreakHistory: next } }),
-      }).catch(() => {});
+      v1.patchUserSettings({ showBreakHistory: next }).catch(() => {});
     } catch (e) {
       // ignore
     }
     try {
+      if (isLocalWipeInProgress()) return;
       await AsyncStorage.setItem("showBreakHistory", next ? "1" : "0");
     } catch (e) {
       // ignore

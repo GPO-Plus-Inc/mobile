@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef } from "react";
+import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -46,6 +49,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     try {
       const updatedSettings = { ...locationSettings, ...newSettings };
       setLocationSettings(updatedSettings);
+      if (isLocalWipeInProgress()) return;
       await AsyncStorage.setItem(
         "locationSettings",
         JSON.stringify(updatedSettings),
@@ -152,7 +156,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (foregroundStatus !== "granted") {
         Alert.alert(
           "Location Permission Required",
-          "This app needs location access to track your position during jobs for better service.",
+          "This app needs location access to track your position during jobs. While your account is active, your location history has no expiry. It is deleted when your account is deleted.",
           [{ text: "OK" }],
         );
         return false;
@@ -164,7 +168,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (backgroundStatus !== "granted") {
         Alert.alert(
           "Background Location",
-          'For the best experience, allow location access "Always" so we can track your progress even when the app is in the background.',
+          'For the best experience, allow location access "Always" so we can track your progress even when the app is in the background. While your account is active, your location history has no expiry. It is deleted when your account is deleted.',
           [{ text: "OK" }],
         );
       }
@@ -223,11 +227,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         timestamp: new Date().toISOString(),
       };
 
-      const response = await fetch("/api/location/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(locationData),
-      });
+      const response = await v1.postLocation(locationData);
 
       if (!response.ok) {
         throw new Error("Failed to update location");
@@ -274,7 +274,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
       // Start background location task
       backgroundLocationTask.current = await Location.startLocationUpdatesAsync(
-        "background-location-task",
+        BACKGROUND_LOCATION_TASK,
         {
           accuracy: config.background.accuracy,
           timeInterval: config.background.timeInterval,
@@ -300,7 +300,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
 
       if (backgroundLocationTask.current) {
-        await Location.stopLocationUpdatesAsync("background-location-task");
+        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
         backgroundLocationTask.current = null;
       }
 
@@ -331,7 +331,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         locationSubscription.current.remove();
       }
       if (backgroundLocationTask.current) {
-        Location.stopLocationUpdatesAsync("background-location-task").catch(
+        Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(
           console.error,
         );
       }
