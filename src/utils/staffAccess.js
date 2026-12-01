@@ -35,12 +35,25 @@ const ROLE_ALIASES = {
   administrator: "admin",
 };
 
+// Roles allowed by EXACT name only (Bryan, Dec 1: Dispatch Manager and Billing Manager may use the
+// app). Matched on the raw role string after trimming ASCII space/tab/CR/LF only: no case folding,
+// no inner-whitespace collapsing, no Unicode normalisation, no substring/prefix. 'dispatch manager',
+// 'Dispatch  Manager', 'Dispatch Manager2', NBSP/zero-width/homoglyph look-alikes all fail closed.
+// Canonical ids are camelCase so no lower-cased input can ever equal one.
+const EXACT_ROLES = Object.freeze({
+  "Dispatch Manager": "dispatchManager",
+  "Billing Manager": "billingManager",
+});
+
 const DEFAULT_TABS_BY_ROLE = {
   technician: ["home", "jobs", "photos", "settings"],
   "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
   "sales manager": ["home", "jobs", "sales", "settings"],
   "office dispatcher": ["home", "jobs", "photos", "sales", "settings"],
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
+  // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
+  dispatchManager: ["home", "jobs", "settings"],
+  billingManager: ["home", "jobs", "settings"],
 };
 
 // Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
@@ -54,6 +67,10 @@ export function normalizeRole(role) {
   }
   if (role == null || role === "") {
     return null;
+  }
+  if (typeof role === "string") {
+    const exact = role.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    if (Object.prototype.hasOwnProperty.call(EXACT_ROLES, exact)) return EXACT_ROLES[exact];
   }
   const raw = String(role).trim().toLowerCase();
   const spaced = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ");

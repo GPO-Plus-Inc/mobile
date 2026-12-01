@@ -63,6 +63,7 @@ function PhotoCategory({
   uploadingPhoto,
   buttonColor,
   buttonLabel,
+  canCapture = true,
 }) {
   return (
     <View style={{ marginBottom: 20 }}>
@@ -83,7 +84,9 @@ function PhotoCategory({
         >
           {title} ({count})
         </Text>
+        {canCapture && (
         <TouchableOpacity
+          testID="photo-capture"
           onPress={onTakePhoto}
           disabled={uploadingPhoto}
           style={{
@@ -113,6 +116,7 @@ function PhotoCategory({
             </>
           )}
         </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -127,6 +131,7 @@ export function PhotoSection({
   afterPhotos,
   takePicture,
   uploadingPhoto,
+  canCapture = true,
 }) {
   return (
     <View
@@ -156,6 +161,7 @@ export function PhotoSection({
         uploadingPhoto={uploadingPhoto}
         buttonColor="#EF4444"
         buttonLabel="Take Before"
+        canCapture={canCapture}
       />
 
       <PhotoCategory
@@ -166,6 +172,7 @@ export function PhotoSection({
         uploadingPhoto={uploadingPhoto}
         buttonColor="#10B981"
         buttonLabel="Take After"
+        canCapture={canCapture}
       />
     </View>
   );

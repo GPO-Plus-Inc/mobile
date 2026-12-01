@@ -44,10 +44,12 @@ import {
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
+import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
   const { role } = useViewMode();
+  const caps = useRoleCapabilities();
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
@@ -83,6 +85,7 @@ export default function JobDetailScreen() {
       if (!res.ok) throw new Error("Failed to load work status");
       return res.data;
     },
+    enabled: caps.clockInOut,
     refetchInterval: 15_000,
   });
   const isClockedIn = !!workStatusQuery.data?.isClockedIn;
@@ -212,8 +215,11 @@ export default function JobDetailScreen() {
   // Memoize statusActions to ensure proper updates when job status changes
   const statusActions = useMemo(() => {
     if (!job) return [];
-    return getStatusActions(job, checklist, updateJobStatus);
-  }, [job, checklist, updateJobStatus]);
+    // Only offer the status actions this role's API permissions allow (view-only roles get none).
+    return getStatusActions(job, checklist, updateJobStatus).filter((a) =>
+      a.label === "Complete Job" ? caps.completeJob : caps.startPauseJob,
+    );
+  }, [job, checklist, updateJobStatus, caps.completeJob, caps.startPauseJob]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);
@@ -578,8 +584,10 @@ export default function JobDetailScreen() {
           afterPhotos={afterPhotos}
           takePicture={takePicture}
           uploadingPhoto={uploadingPhoto}
+          canCapture={caps.uploadPhotos}
         />
 
+        {caps.editLineItems && (
         <InventorySection
           lineItems={lineItems}
           onAddInventory={handleAddInventory}
@@ -599,14 +607,17 @@ export default function JobDetailScreen() {
           onShareServiceReport={handleShareServiceReport}
           onShareInvoice={handleShareInvoice}
         />
+        )}
 
         <SignatureSection
           signatures={signatures}
           onGetSignature={() => openSignatureModal(job.client_name)}
+          canCapture={caps.captureSignature}
         />
 
         <ChecklistSection
           checklist={checklist}
+          readOnly={!caps.editChecklist}
           onToggleItem={(index) =>
             toggleChecklistItem(index, checklist, setChecklist)
           }
@@ -630,7 +641,9 @@ export default function JobDetailScreen() {
         statusActions={statusActions}
         updating={updating}
         onNotifyOnTheWay={
-          mockOnlyRoutesEnabled() ? handleOpenOnTheWayModal : undefined
+          caps.notifyOnWay && mockOnlyRoutesEnabled()
+            ? handleOpenOnTheWayModal
+            : undefined
         }
         job={job}
       />

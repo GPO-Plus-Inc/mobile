@@ -18,6 +18,7 @@ import useBranding from "@/utils/useBranding";
 import { useAuthStore } from "@/utils/auth/store";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
+import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 
 export default function TabLayout() {
   const { accent } = useBranding();
@@ -25,6 +26,7 @@ export default function TabLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const visible = useVisibleStaffTabs();
+  const caps = useRoleCapabilities();
 
   useEffect(() => {
     if (!isReady) return;
@@ -40,12 +42,13 @@ export default function TabLayout() {
       if (!res.ok) throw new Error("Failed to load work status");
       return res.data;
     },
-    enabled: isAuthenticated && isStaffRole(user?.role),
+    enabled: isAuthenticated && isStaffRole(user?.role) && caps.clockInOut,
     refetchInterval: 15_000,
   });
 
   const isClockedIn = !!workStatusQuery.data?.isClockedIn;
-  useLocationTracking(null, isClockedIn);
+  // GPS only for roles the API lets report location (tracking.report); never for view-only roles.
+  useLocationTracking(null, isClockedIn && caps.gpsTracking);
 
   if (!isReady || !isAuthenticated || !isStaffRole(user?.role)) {
     return null;
@@ -78,7 +81,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         headerShown: true,
-        headerRight: () => <GPSBadge />,
+        headerRight: caps.gpsTracking ? () => <GPSBadge /> : undefined,
         headerLeft: () => <SwitchViewControl />,
         headerStyle: {
           backgroundColor: "#fff",

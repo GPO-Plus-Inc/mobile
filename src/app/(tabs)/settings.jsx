@@ -6,6 +6,7 @@ import useUser from "@/utils/useUser";
 import { useLocationTracking } from "@/hooks/useLocationTracking";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { LocationControl } from "@/components/LocationControl";
+import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { OfflineSyncStatus } from "@/components/OfflineSyncStatus";
 import { LogOut, User, Bluetooth, Wifi, Package, Trash2 } from "lucide-react-native";
 import { router } from "expo-router";
@@ -17,6 +18,7 @@ import { CrashTestPanel } from "@/components/CrashTestPanel";
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
+  const caps = useRoleCapabilities();
   const { data: user } = useUser();
   const { accent } = useBranding();
 
@@ -143,7 +145,8 @@ export default function SettingsScreen() {
           onClearOfflineData={clearOfflineData}
         />
 
-        {/* Location Control */}
+        {/* Location Control (roles without tracking.report never get GPS controls) */}
+        {caps.gpsTracking && (
         <LocationControl
           isTracking={isTracking}
           hasPermission={hasPermission}
@@ -159,6 +162,7 @@ export default function SettingsScreen() {
           onRequestPermissions={requestPermissions}
           locationConfig={getLocationConfig}
         />
+        )}
 
         {/* Scanner Connection & Controls (moved from bottom tab) */}
         <View

@@ -1,7 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
 
-export function useWorkStatus() {
+// enabled=false for roles without attendance.clock: no clock/break calls are offered or made.
+export function useWorkStatus({ enabled = true } = {}) {
   const queryClient = useQueryClient();
 
   const workStatusQuery = useQuery({
@@ -13,6 +14,7 @@ export function useWorkStatus() {
       }
       return data;
     },
+    enabled,
     refetchInterval: 15_000,
     staleTime: 10_000,
     retry: 1,

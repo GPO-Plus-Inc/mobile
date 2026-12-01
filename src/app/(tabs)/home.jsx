@@ -10,11 +10,13 @@ import { DashboardCard } from "@/components/JobsScreen/DashboardCard";
 import { NextJobCard } from "@/components/JobsScreen/NextJobCard";
 import { BreakHistoryCard } from "@/components/JobsScreen/BreakHistoryCard";
 import useBranding from "@/utils/useBranding";
+import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 
 export default function MobileHome() {
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
   const { accent } = useBranding();
+  const caps = useRoleCapabilities();
 
   const {
     workStatusQuery,
@@ -28,7 +30,7 @@ export default function MobileHome() {
     lunchActive,
     breakActive,
     breaksToday,
-  } = useWorkStatus();
+  } = useWorkStatus({ enabled: caps.clockInOut });
 
   const { jobs, loading, refreshing, onRefresh, nextJob } = useJobs(user);
 
@@ -82,6 +84,7 @@ export default function MobileHome() {
 
       <Header userName={user?.name} insets={insets} />
 
+      {caps.clockInOut ? (
       <DashboardCard
         isClockedIn={isClockedIn}
         timeToday={timeToday}
@@ -95,6 +98,27 @@ export default function MobileHome() {
         breakMutation={breakMutation}
         loading={workStatusQuery.isLoading}
       />
+      ) : (
+        <View
+          testID="view-only-summary"
+          style={{
+            marginHorizontal: 16,
+            marginTop: 8,
+            backgroundColor: "#fff",
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: "#E5E7EB",
+            padding: 12,
+          }}
+        >
+          <Text style={{ fontSize: 14, fontWeight: "700", color: "#111827" }}>
+            View only
+          </Text>
+          <Text style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}>
+            Your role can view jobs in this app. Clock-in, GPS and job updates are not available.
+          </Text>
+        </View>
+      )}
 
       {/* Daily overview with simple progress bar graph */}
       <View
@@ -137,11 +161,13 @@ export default function MobileHome() {
 
       <NextJobCard nextJob={nextJob} />
 
-      <BreakHistoryCard
-        showBreakHistory={showBreakHistory}
-        toggleBreakHistory={toggleBreakHistory}
-        breaksToday={breaksToday}
-      />
+      {caps.clockInOut && (
+        <BreakHistoryCard
+          showBreakHistory={showBreakHistory}
+          toggleBreakHistory={toggleBreakHistory}
+          breaksToday={breaksToday}
+        />
+      )}
     </ScrollView>
   );
 }

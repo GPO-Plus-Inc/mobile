@@ -1,7 +1,8 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { CheckSquare, Square } from "lucide-react-native";
 
-export function ChecklistSection({ checklist, onToggleItem }) {
+// readOnly: the role cannot edit (API would 403), so rows are plain, non-pressable.
+export function ChecklistSection({ checklist, onToggleItem, readOnly = false }) {
   if (!checklist || !checklist.items || checklist.items.length === 0) {
     return null;
   }
@@ -29,7 +30,9 @@ export function ChecklistSection({ checklist, onToggleItem }) {
       {checklist.items.map((item, index) => (
         <TouchableOpacity
           key={index}
-          onPress={() => onToggleItem(index)}
+          disabled={readOnly}
+          activeOpacity={readOnly ? 1 : 0.2}
+          onPress={() => { if (!readOnly) onToggleItem(index); }}
           style={{
             flexDirection: "row",
             alignItems: "center",
