@@ -8,6 +8,7 @@ import {
   createOperation,
   ensureKeys,
   processQueue,
+  coalesceChecklistOps,
   ownerFromProfile,
   apiOrigin,
   OWNER_MISMATCH,
@@ -414,6 +415,22 @@ export function useOfflineSync() {
     });
   };
 
+  // One pending checklist write per job: a later toggle replaces an earlier
+  // snapshot so a pinned replay cannot apply a stale list after a newer one.
+  const queueChecklistUpdate = async (data) => {
+    try {
+      const newOperation = createOperation({ type: "checklist_update", data });
+      await persistOps(coalesceChecklistOps(opsRef.current, newOperation));
+      if (onlineRef.current) {
+        syncWhenOnline();
+      }
+      return newOperation.id;
+    } catch (error) {
+      console.error("Error queueing operation");
+      throw error;
+    }
+  };
+
   return {
     // Status
     isOnline,
@@ -445,5 +462,7 @@ export function useOfflineSync() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
   };
 }
+

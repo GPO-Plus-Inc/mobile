@@ -198,25 +198,114 @@ export function adaptActivity(a) {
   };
 }
 
-export function adaptChecklist(checklist) {
-  const items = (checklist?.items || []).map((item) => ({
-    ...item,
-    completed: !!item.is_completed,
-  }));
-  return { ...(checklist || {}), items };
+// Reads accept both shapes: W&D job documents (`_id`, `isCompleted`) and the
+// technician contract (`id`, `is_completed`). Until W&D #20 v2, API D6 may
+// return a positional id such as ci0_deadbeef; echo it exactly, no format check.
+export function checklistItemsOf(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.items)) return payload.items;
+  if (Array.isArray(payload.checklist)) return payload.checklist;
+  if (payload.data && payload.data !== payload) return checklistItemsOf(payload.data);
+  return [];
 }
 
+export function adaptChecklistItem(item) {
+  if (!item || typeof item !== "object") return item;
+  const id = item._id ?? item.id;
+  const completed =
+    item.completed === true ||
+    item.isCompleted === true ||
+    item.is_completed === true;
+  const out = { ...item, completed };
+  if (id !== undefined && id !== null && id !== "") {
+    out._id = id;
+    out.id = id;
+  }
+  if (item.required === true || item.required === false) out.required = item.required;
+  else if (Object.prototype.hasOwnProperty.call(out, "required")) delete out.required;
+  return out;
+}
+
+export function adaptChecklist(checklist) {
+  const items = checklistItemsOf(checklist).map(adaptChecklistItem);
+  // Keep extra fields on a { items } envelope; a job document (checklist: [])
+  // must not be spread into the screen's checklist state.
+  if (
+    checklist &&
+    typeof checklist === "object" &&
+    !Array.isArray(checklist) &&
+    Array.isArray(checklist.items) &&
+    !Array.isArray(checklist.checklist)
+  ) {
+    return { ...checklist, items };
+  }
+  return { items };
+}
+
+// Technician write body for PUT /v1/jobs/:jobId/checklist (API mobile-v1-routes).
+// Echo `id` (or `_id`) exactly as received — ObjectId or positional D6 id.
+// Echo `required` exactly when it is a boolean. Omit it when the server did
+// not send it. Never coerce undefined to false, and never send required:false
+// on a new item (no id): that is 400 on PUT /v1/jobUpdate after W&D #20 v2.
 export function checklistBody(items) {
   return {
-    items: (items || []).map((item) => ({
-      id: item.id,
-      type: item.type,
-      title: item.title,
-      required: !!item.required,
-      is_completed:
-        item.completed !== undefined ? !!item.completed : !!item.is_completed,
-    })),
+    items: (items || []).map((item) => {
+      const out = {};
+      const id = item && (item._id ?? item.id);
+      if (id !== undefined && id !== null && id !== "") out.id = typeof id === "string" ? id : String(id);
+      if (item && item.type != null) out.type = item.type;
+      if (item && item.title != null) out.title = item.title;
+      if (item && (item.required === true || item.required === false)) {
+        if (out.id !== undefined || item.required === true) out.required = item.required;
+      }
+      const flag =
+        item && item.completed !== undefined
+          ? item.completed
+          : item && item.isCompleted !== undefined
+            ? item.isCompleted
+            : item && item.is_completed;
+      out.is_completed = flag === true;
+      return out;
+    }),
   };
+}
+
+const CHECKLIST_STALE_409 = new Set([
+  "CHECKLIST_CHANGED",
+  "JOB_CONFLICT",
+  "COMPLETION_CONFLICT",
+]);
+
+export function isChecklistWriteConflict(result) {
+  if (!result || result.ok) return false;
+  const code = result.data?.errorCode;
+  if (result.status === 400 && code === "CHECKLIST_REQUIRED_IMMUTABLE") return true;
+  if (result.status === 409 && CHECKLIST_STALE_409.has(code)) return true;
+  return false;
+}
+
+export function checklistConflictMessage(result) {
+  const code = result?.data?.errorCode;
+  if (code === "CHECKLIST_REQUIRED_IMMUTABLE") {
+    return "The checklist couldn't be saved because it didn't match the server. We've refreshed it. Please try again.";
+  }
+  return "This job changed since it was last loaded. We've refreshed the checklist. Please try again.";
+}
+
+// One PUT, and on a 400/409 conflict one refetch. Never retries the write.
+export async function putChecklistAndRecover(api, jobId, items) {
+  const result = await api.putChecklist(jobId, items);
+  if (!isChecklistWriteConflict(result)) {
+    return { result, conflict: false, refreshed: null };
+  }
+  let refreshed = null;
+  try {
+    refreshed = await api.getJob(jobId);
+  } catch {
+    refreshed = null;
+  }
+  return { result, conflict: true, refreshed };
 }
 
 export function entrySeconds(entry, now = Date.now()) {
@@ -623,7 +712,7 @@ export function createV1Api(
         ...r,
         data: {
           job: adaptJob(d),
-          checklist: adaptChecklist({ items: d.checklist || [] }),
+          checklist: adaptChecklist(d.checklist),
           attachments: d.attachments || [],
           signatures: d.signature ? [d.signature] : [],
           timeEntry: d.time_entry || null,
@@ -680,12 +769,20 @@ export function createV1Api(
       if (r.ok) r.data = adaptChecklist(r.data);
       return r;
     },
-    async putChecklist(jobId, items) {
+    async putChecklist(jobId, items, opts = {}) {
+      // Technician route (API d52eba7 / mobile-v1-routes): PUT /v1/jobs/:jobId/checklist
+      // with { items: [{ id, type, title, required, is_completed }] }.
+      // Idempotency-Key comes from call() (or opts.idempotencyKey on queue replay).
+      // W&D PUT /v1/jobUpdate/:id is the admin/dispatch write (job.update only).
       const r = await call(`/v1/jobs/${jid(jobId)}/checklist`, {
         method: "PUT",
         body: checklistBody(items),
+        ...opts,
       });
-      if (r.ok) r.data = adaptChecklist(r.data);
+      if (r.ok) {
+        const payload = r.data && r.data.data !== undefined ? r.data.data : r.data;
+        r.data = adaptChecklist(payload);
+      }
       return r;
     },
     listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),

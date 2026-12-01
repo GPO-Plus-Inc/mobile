@@ -103,6 +103,7 @@ export default function JobDetailScreen() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
   } = useOfflineSync();
 
   const {
@@ -137,8 +138,8 @@ export default function JobDetailScreen() {
     job,
     fetchJobDetail,
     officeStart
-      ? {} // no clock-in gate, no timer
-      : { startTimer, stopTimer, isClockedIn }, // pass clock-in state
+      ? { isOnline, queueChecklistUpdate } // office start: no clock-in gate, no timer
+      : { startTimer, stopTimer, isClockedIn, isOnline, queueChecklistUpdate },
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
