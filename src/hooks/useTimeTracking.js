@@ -118,6 +118,11 @@ export function useTimeTracking(jobId) {
         stopLiveTimer();
         await fetchTimeData(); // Refresh data
 
+        // v1.1: nothing was open ({ stopped: false }). Success, no alert.
+        if (result.nothingToStop) {
+          return;
+        }
+
         const hours = Math.floor(result.totalDuration / 3600);
         const minutes = Math.floor((result.totalDuration % 3600) / 60);
         const timeStr = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;

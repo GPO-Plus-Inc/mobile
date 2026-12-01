@@ -20,12 +20,10 @@ export function useUser() {
       setLoading(true);
       const result = await v1.call("/v1/me");
       if (result.ok) {
-        // /v1/me is flat: { id, name, role, organizationId, permissions }.
-        const userData = result.data || {};
-        const merged = {
-          ...(userData.user || userData),
-          allowed_job_types: userData.allowed_job_types || null,
-        };
+        // v1.1: GET /v1/me is the flat Me { id, name, email, role,
+        // organization_id, permissions[] }. Jobs are scoped server-side, so there
+        // is no allowed_job_types.
+        const merged = { ...(result.data || {}) };
         setData(merged);
       } else {
         setData(null);

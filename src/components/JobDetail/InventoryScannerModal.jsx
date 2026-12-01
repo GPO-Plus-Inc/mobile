@@ -362,7 +362,7 @@ export function InventoryScannerModal({
               }}
             >
               <Text style={{ fontSize: 14, color: "#6B7280" }}>
-                Stock: {item.quantity_on_hand || 0}
+                Stock: {Number.isInteger(item.quantity_on_hand) ? item.quantity_on_hand : "n/a"}
               </Text>
               {item.unit_price && (
                 <Text
