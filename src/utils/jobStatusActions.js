@@ -19,18 +19,55 @@ export function checkChecklistComplete(checklist) {
   return gating.every((item) => item.completed === true);
 }
 
-export function getStatusActions(job, checklist, updateJobStatus) {
+// The status the server sends is lower_snake ("assigned", "in_progress"), but a stored
+// "Assigned" or a padded value must still match. Trim and lowercase before switching.
+export function normalizeJobStatus(status) {
+  return typeof status === "string" ? status.trim().toLowerCase() : "";
+}
+
+// Ids of the people the job is assigned to. GET /v1/jobs/{jobId} returns
+// assigned_technician: { id, name } (contract openapi.yaml, JobDetail); a list field is accepted
+// too. Nothing else counts: no role, no name match.
+export function jobAssigneeIds(job) {
+  const ids = [];
+  const one = job?.assigned_technician?.id;
+  if (one !== undefined && one !== null && one !== "") ids.push(String(one));
+  for (const key of ["assigned_technicians", "assignees"]) {
+    if (Array.isArray(job?.[key])) {
+      for (const a of job[key]) {
+        const id = a && typeof a === "object" ? a.id : a;
+        if (id !== undefined && id !== null && id !== "") ids.push(String(id));
+      }
+    }
+  }
+  return ids;
+}
+
+// Start is offered only to a signed-in user who is one of the job's assignees, whatever their
+// role. Fails closed: a missing user id or missing assignees is "not an assignee". Whether other
+// roles may start a job for someone else is a product and server question (not a client fallback).
+export function isJobAssignee(job, userId) {
+  if (userId === undefined || userId === null || userId === "") return false;
+  const ids = jobAssigneeIds(job);
+  if (ids.length === 0) return false;
+  return ids.includes(String(userId));
+}
+
+export function getStatusActions(job, checklist, updateJobStatus, { userId } = {}) {
   if (!job) return [];
+  const status = normalizeJobStatus(job.status);
+  const assignee = isJobAssignee(job, userId);
 
   // Add debugging to see what's happening
   console.log("Getting status actions for job status:", job.status);
 
-  switch (job.status) {
+  switch (status) {
     // "assigned" is the contract status (JobSummary.status enum) for a job given to a
     // technician, the normal state. "scheduled" is the legacy alias the app still sends on pause.
     case "pending":
     case "assigned":
     case "scheduled":
+      if (!assignee) return [];
       return [
         {
           label: "Start Job",
@@ -73,7 +110,8 @@ export function getStatusActions(job, checklist, updateJobStatus) {
         },
       ];
     case "completed":
-      console.log("Job is completed, showing restart button");
+      // Restart is a start (PUT in_progress): same assignee rule.
+      if (!assignee) return [];
       return [
         {
           label: "Restart Job",

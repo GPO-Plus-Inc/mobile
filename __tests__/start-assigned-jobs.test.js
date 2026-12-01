@@ -34,9 +34,12 @@ const SESSION = {
   breaksToday: [],
 };
 
+const ME = { userId: "u1" };
+const job = (status) => ({ id: "j1", status, assigned_technician: { id: "u1", name: "Terry" } });
+
 describe("getStatusActions: Start for assigned jobs (QA H2)", () => {
   const labels = (status) =>
-    getStatusActions({ id: "j1", status }, null, () => {}).map((a) => a.label);
+    getStatusActions(job(status), null, () => {}, ME).map((a) => a.label);
 
   it.each(["pending", "assigned", "scheduled"])("%s shows Start Job", (status) => {
     expect(labels(status)).toEqual(["Start Job"]);
@@ -44,7 +47,7 @@ describe("getStatusActions: Start for assigned jobs (QA H2)", () => {
 
   it("assigned Start calls updateJobStatus('in_progress')", () => {
     const update = jest.fn();
-    const [start] = getStatusActions({ id: "j1", status: "assigned" }, null, update);
+    const [start] = getStatusActions(job("assigned"), null, update, ME);
     start.action();
     expect(update).toHaveBeenCalledWith("in_progress");
   });
@@ -58,7 +61,7 @@ describe("getStatusActions: Start for assigned jobs (QA H2)", () => {
 
   it("Pause still sends status 'scheduled' (API: alias for Assigned) and the job comes back as assigned", () => {
     const update = jest.fn();
-    const pause = getStatusActions({ id: "j1", status: "in_progress" }, null, update).find(
+    const pause = getStatusActions(job("in_progress"), null, update, ME).find(
       (a) => a.label === "Pause Job",
     );
     pause.action();

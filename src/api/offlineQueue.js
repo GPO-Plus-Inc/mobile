@@ -174,6 +174,14 @@ export async function executeOperation(op, api, deps) {
     case "time_tracking":
       if (!d.jobId || !d.action) return bad("Missing jobId or action");
       return api.timerAction(d.jobId, d.action, d.notes || "", key);
+    case "job_status": {
+      // A queued Start/Pause replay (never "completed": that is POST /complete, online only).
+      // 409 NOT_CLOCKED_IN is dropped like any 409 and surfaced by notClockedInDrops().
+      if (!d.jobId || !["in_progress", "scheduled"].includes(d.status)) {
+        return bad("Missing jobId or status");
+      }
+      return api.updateJobStatus(d.jobId, { status: d.status, actual_start: d.actual_start }, key);
+    }
     case "activity_log": {
       if (!d.jobId) return bad("Missing jobId");
       const { jobId, ...body } = d;
@@ -251,6 +259,14 @@ export async function executeOperation(op, api, deps) {
     default:
       return bad(`Unknown operation type: ${op.type}`);
   }
+}
+
+// Dropped ops that are a Start answered 409 NOT_CLOCKED_IN on replay: the app shows the clock-in
+// prompt (utils/clockInPrompt). The op is gone; it is never retried.
+export function notClockedInDrops(dropped) {
+  return (dropped || []).filter(
+    (d) => d?.op?.type === "job_status" && d.status === 409 && d.reason === "NOT_CLOCKED_IN",
+  );
 }
 
 // Keep a single pending checklist write per job: later toggles replace earlier

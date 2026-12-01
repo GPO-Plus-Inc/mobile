@@ -19,7 +19,17 @@ export const PDF_DOWNLOAD_ENABLED = false;
 // SMS delivery of documents: send-document supports channel "email" only.
 export const SMS_DOCUMENT_SHARE_ENABLED = false;
 
-// send-document, notify-on-way and the service-report / invoice lists exist only
+// "On my way" (POST /v1/jobs/{jobId}/notify-on-way, contract 1.2.7, openapi.yaml:3201) is served
+// by the API (technician only, Idempotency-Key, strict { estimated_arrival, template_key }), so its
+// button and dialog are on. With no messaging sender set up for the org it answers
+// 409 INTEGRATION_NOT_CONFIGURED, which the dialog explains (OnTheWayModal.describeNotifyFailure).
+export const NOTIFY_ON_WAY_ENABLED = true;
+
+export function notifyOnWayEnabled() {
+  return NOTIFY_ON_WAY_ENABLED || mockOnlyRoutesEnabled();
+}
+
+// send-document and the service-report / invoice lists exist only
 // in the contract mock today, not in the real API. Off by default. Smoke tests
 // turn it on with EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES=1, honored in dev builds
 // (__DEV__) and jest only, never in a release build.

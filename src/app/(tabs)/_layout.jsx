@@ -19,7 +19,7 @@ import { useAuthStore } from "@/utils/auth/store";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
-import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
+import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
 
 export default function TabLayout() {
   const { accent } = useBranding();
@@ -47,7 +47,7 @@ export default function TabLayout() {
     refetchInterval: 15_000,
   });
 
-  const isClockedIn = clockInStatus(workStatusQuery.data) === CLOCK_IN;
+  const isClockedIn = queryClockStatus(workStatusQuery) === CLOCK_IN;
   // GPS only for roles the API lets report location (tracking.report); never for view-only roles.
   useLocationTracking(null, isClockedIn && caps.gpsTracking);
 

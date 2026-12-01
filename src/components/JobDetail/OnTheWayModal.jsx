@@ -13,9 +13,9 @@ import {
 import { X, Navigation, MessageSquare, Clock } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useState } from "react";
-import { v1, describeFailure } from "@/api/v1";
+import { v1 } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
-import { mockOnlyRoutesEnabled } from "@/utils/featureLocks";
+import { notifyOnWayEnabled } from "@/utils/featureLocks";
 import { useQuery } from "@tanstack/react-query";
 
 export const TEMPLATES = [
@@ -46,6 +46,118 @@ export function buildNotifyBody(templateKey, minutesText, now = Date.now()) {
   return body;
 }
 
+// One Idempotency-Key per logical notification: the same template and minutes keep the same
+// body (same estimated_arrival) and key, so a retry after a 502 or a timeout replays the
+// first answer instead of sending twice. A different choice, or an ETA that is about to be in
+// the past, gets a new body and a new key (a key is never reused for a different body).
+const ETA_MIN_LEAD_MS = 30_000;
+export function nextNotifyAttempt(prev, templateKey, minutesText, now = Date.now(), makeKey = newIdempotencyKey) {
+  const sig = `${templateKey}|${String(minutesText || "").trim()}`;
+  const eta = prev?.body?.estimated_arrival ? Date.parse(prev.body.estimated_arrival) : null;
+  const reusable =
+    prev && prev.sig === sig && (eta === null || eta - now > ETA_MIN_LEAD_MS);
+  if (reusable) return prev;
+  return { sig, body: buildNotifyBody(templateKey, minutesText, now), key: makeKey() };
+}
+
+// Failure of POST /v1/jobs/{jobId}/notify-on-way (openapi.yaml:3201). Nothing here retries or
+// queues: the customer is told only by an answer of 202. -> { title, message, retryable,
+// closeDialog, newKey }.
+export function describeNotifyFailure(result) {
+  const status = result?.status;
+  const code = String(result?.data?.errorCode || "");
+  if (status === 409 && code === "INTEGRATION_NOT_CONFIGURED") {
+    return {
+      title: "Customer not notified",
+      message:
+        "Customer messaging isn't set up for your company, so the customer wasn't notified. You can keep working on the job.",
+      retryable: false,
+      closeDialog: true,
+      newKey: false,
+    };
+  }
+  if (status === 409 && code === "INTEGRATION_NOT_CONNECTED") {
+    return {
+      title: "Customer not notified",
+      message:
+        "Customer messaging isn't connected for your company, so the customer wasn't notified. Ask an administrator to reconnect it. You can keep working on the job.",
+      retryable: false,
+      closeDialog: true,
+      newKey: false,
+    };
+  }
+  if (status === 409 && code === "IDEMPOTENCY_CONFLICT") {
+    return {
+      title: "Customer not notified",
+      message: "That request changed. Tap Send again.",
+      retryable: true,
+      closeDialog: false,
+      newKey: true,
+    };
+  }
+  if (status === 409 && code === "IDEMPOTENCY_IN_PROGRESS") {
+    return {
+      title: "Still sending",
+      message: "The notification is still being sent. Wait a moment before trying again.",
+      retryable: true,
+      closeDialog: false,
+      newKey: false,
+    };
+  }
+  if (status === 502 || code === "INTEGRATION_UPSTREAM_ERROR") {
+    return {
+      title: "Customer not notified",
+      message: "We couldn't reach the messaging service right now. Please try again in a moment.",
+      retryable: true,
+      closeDialog: false,
+      newKey: false,
+    };
+  }
+  if (status === 429 || status >= 500) {
+    return {
+      title: "Customer not notified",
+      message: "Something went wrong on our side. Please try again in a moment.",
+      retryable: true,
+      closeDialog: false,
+      newKey: false,
+    };
+  }
+  if (status === 403) {
+    return {
+      title: "Customer not notified",
+      message: "You don't have permission to notify the customer about this job.",
+      retryable: false,
+      closeDialog: false,
+      newKey: false,
+    };
+  }
+  if (status === 404) {
+    return {
+      title: "Customer not notified",
+      message: "This job wasn't found. Go back and refresh your jobs.",
+      retryable: false,
+      closeDialog: true,
+      newKey: false,
+    };
+  }
+  if (status === 400 || status === 422) {
+    return {
+      title: "Customer not notified",
+      message: "The estimated arrival isn't valid. Enter minutes from now (1 to 1439) and try again.",
+      retryable: false,
+      closeDialog: false,
+      newKey: true,
+    };
+  }
+  return {
+    title: "Customer not notified",
+    message: "We couldn't send the notification. Please try again.",
+    retryable: status === 0 || status == null,
+    closeDialog: false,
+    newKey: false,
+  };
+}
+
 export function OnTheWayModal({
   visible,
   onClose,
@@ -57,7 +169,7 @@ export function OnTheWayModal({
   const insets = useSafeAreaInsets();
   const [estimatedArrival, setEstimatedArrival] = useState("");
   const [sending, setSending] = useState(false);
-  const idemKey = useRef(newIdempotencyKey());
+  const attempt = useRef(null);
   const [selectedKey, setSelectedKey] = useState("on_my_way");
 
   // Load notification templates (optional). Falls back to defaults
@@ -107,19 +219,19 @@ export function OnTheWayModal({
 
     setSending(true);
     try {
-      // One key per open dialog: a retry after a 502 or timeout reuses it.
       const minutes = parseInt(estimatedArrival, 10);
       if (estimatedArrival.trim() && !(minutes >= 1 && minutes <= 1439)) {
         Alert.alert("Estimated arrival", "Enter minutes from 1 to 1439.");
         setSending(false);
         return;
       }
-      const result = await v1.notifyOnWay(job?.id, buildNotifyBody(selectedKey, estimatedArrival), {
-        idempotencyKey: idemKey.current,
+      attempt.current = nextNotifyAttempt(attempt.current, selectedKey, estimatedArrival);
+      const result = await v1.notifyOnWay(job?.id, attempt.current.body, {
+        idempotencyKey: attempt.current.key,
       });
 
       if (result.ok && result.data?.success !== false) {
-        idemKey.current = newIdempotencyKey();
+        attempt.current = null;
         onNotificationSent?.(
           selectedTemplate?.name || "Notification",
           clientPhone,
@@ -131,18 +243,29 @@ export function OnTheWayModal({
           [{ text: "OK", onPress: onClose }],
         );
       } else {
-        const f = describeFailure(result, "notifications");
-        throw new Error(f.message);
+        // Never queued for offline replay and never auto-retried: the technician decides.
+        const f = describeNotifyFailure(result);
+        if (f.newKey) attempt.current = null;
+        Alert.alert(
+          f.title,
+          f.message,
+          f.closeDialog ? [{ text: "OK", onPress: handleClose }] : [{ text: "OK" }],
+        );
       }
     } catch (error) {
-      console.error("Error sending notification:", error);
-      Alert.alert("Error", `Failed to send notification: ${error.message}`);
+      console.error("Error sending notification:", error?.name);
+      // A network error or timeout: the outcome is unknown, so the next tap keeps the same key.
+      Alert.alert(
+        "Customer not notified",
+        "We couldn't reach the server. Check your connection and try again.",
+      );
     } finally {
       setSending(false);
     }
   };
 
   const resetModal = () => {
+    attempt.current = null;
     setEstimatedArrival("");
     setSending(false);
     setSelectedKey("on_my_way");
@@ -153,7 +276,7 @@ export function OnTheWayModal({
     onClose();
   };
 
-  if (!visible || !mockOnlyRoutesEnabled()) return null;
+  if (!visible || !notifyOnWayEnabled()) return null;
 
   return (
     <Modal
