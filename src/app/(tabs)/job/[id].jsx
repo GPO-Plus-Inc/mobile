@@ -635,8 +635,8 @@ export default function JobDetailScreen() {
         <ChecklistSection
           checklist={checklist}
           readOnly={!caps.editChecklist}
-          onToggleItem={(index) =>
-            toggleChecklistItem(index, checklist, setChecklist)
+          onToggleItem={(itemId) =>
+            toggleChecklistItem(itemId, checklist, setChecklist)
           }
         />
 

@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { Alert } from "react-native";
-import { v1, putChecklistAndRecover, checklistConflictMessage } from "@/api/v1";
+import { v1, putChecklistAndRecover, checklistConflictMessage, checklistItemServerId, toggleChecklistItemsById } from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
 
 // Start refusals that must not be retried or replayed (Prism API #44 planned contract).
@@ -141,14 +141,16 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     [job, fetchJobDetail, startTimer, stopTimer, isClockedIn],
   );
 
-  const toggleChecklistItem = async (itemIndex, checklist, setChecklist) => {
+  const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
     if (!checklist) return;
-    const item = checklist.items[itemIndex];
+    const id = itemId === undefined || itemId === null || itemId === "" ? undefined : itemId;
+    if (id === undefined) return;
+    const item = (checklist.items || []).find(
+      (entry) => checklistItemServerId(entry) === id,
+    );
     if (!item || item.type === "section") return;
 
-    const updatedItems = checklist.items.map((entry, i) =>
-      i === itemIndex ? { ...entry, completed: !entry.completed } : entry,
-    );
+    const updatedItems = toggleChecklistItemsById(checklist.items, id);
     const nextChecklist = { ...checklist, items: updatedItems };
     const jobId = job.id || job._id;
 

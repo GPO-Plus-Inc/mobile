@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { CheckSquare, Square } from "lucide-react-native";
+import { checklistItemServerId } from "@/api/v1";
 
 // readOnly: the role cannot edit (API would 403), so rows are plain, non-pressable.
 export function ChecklistSection({ checklist, onToggleItem, readOnly = false }) {
@@ -29,12 +30,15 @@ export function ChecklistSection({ checklist, onToggleItem, readOnly = false }) 
 
       {checklist.items.map((item, index) => {
         const isSection = item.type === "section";
+        const itemId = checklistItemServerId(item);
+        const canToggle = !isSection && itemId !== undefined;
+        const isOptional = !isSection && item.required === false;
         return (
         <TouchableOpacity
-          key={item._id || item.id || index}
-          disabled={isSection || readOnly}
+          key={itemId !== undefined ? itemId : `no-id-${index}`}
+          onPress={() => canToggle && !readOnly && onToggleItem(itemId)}
+          disabled={!canToggle || readOnly}
           activeOpacity={readOnly ? 1 : 0.2}
-          onPress={() => { if (!readOnly && !isSection) onToggleItem(index); }}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -48,23 +52,31 @@ export function ChecklistSection({ checklist, onToggleItem, readOnly = false }) 
           ) : (
             <Square size={20} color="#9CA3AF" />
           )}
-          <Text
-            style={{
-              fontSize: isSection ? 14 : 14,
-              fontWeight: isSection ? "600" : "400",
-              color: isSection
-                ? "#374151"
-                : item.completed
-                  ? "#10B981"
-                  : "#374151",
-              marginLeft: isSection ? 0 : 12,
-              flex: 1,
-              textDecorationLine:
-                !isSection && item.completed ? "line-through" : "none",
-            }}
-          >
-            {item.title}
-          </Text>
+          <View style={{ flex: 1, marginLeft: isSection ? 0 : 12 }}>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: isSection ? "600" : "400",
+                color: isSection
+                  ? "#374151"
+                  : item.completed
+                    ? "#10B981"
+                    : "#374151",
+                textDecorationLine:
+                  !isSection && item.completed ? "line-through" : "none",
+              }}
+            >
+              {item.title}
+            </Text>
+            {isOptional ? (
+              <Text
+                accessibilityLabel="Optional checklist item"
+                style={{ fontSize: 12, color: "#6B7280", marginTop: 2 }}
+              >
+                Optional
+              </Text>
+            ) : null}
+          </View>
         </TouchableOpacity>
         );
       })}
