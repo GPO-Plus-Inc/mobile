@@ -35,7 +35,7 @@ describe("filterActivityMetadata", () => {
 
   it("allowlist covers every key the useActivityLog helpers write", () => {
     expect([...ACTIVITY_METADATA_KEYS].sort()).toEqual(
-      ["action", "documentNumber", "documentType", "fromStatus", "itemName", "method", "notificationType", "photoType", "photoUrl", "quantity", "recipient", "signerName", "toStatus"].sort(),
+      ["action", "documentNumber", "documentType", "fromStatus", "itemName", "method", "notificationType", "photoType", "quantity", "recipient", "signerName", "toStatus"].sort(),
     );
   });
 
@@ -60,6 +60,22 @@ describe("filterActivityMetadata", () => {
     expect(filterActivityMetadata("zoho_id")).toEqual({});
     expect(filterActivityMetadata(["photoType"])).toEqual({});
     expect(filterActivityMetadata({ photoType: null, itemName: undefined })).toEqual({});
+  });
+});
+
+describe("photo links are hidden (Bryan, Nov 30)", () => {
+  const PHOTO_URL_KEYS = ["photoUrl", "photo_url", "PhotoURL", "PHOTO_URL", "photo-url"];
+
+  it("photoUrl is not allowlisted and every spelling is always hidden", () => {
+    expect(ACTIVITY_METADATA_KEYS).not.toContain("photoUrl");
+    expect(ACTIVITY_METADATA_KEYS).toContain("photoType");
+    for (const k of PHOTO_URL_KEYS) expect(isHiddenActivityMetadataKey(k)).toBe(true);
+  });
+
+  it("drops photo URL keys but keeps photoType", () => {
+    const md = Object.fromEntries(PHOTO_URL_KEYS.map((k) => [k, "https://cdn.example.invalid/p.jpg"]));
+    expect(filterActivityMetadata({ ...md, photoType: "before" })).toEqual({ photoType: "before" });
+    expect(filterActivityMetadata(md)).toEqual({});
   });
 });
 
@@ -125,6 +141,17 @@ describe("ActivityTimeline renders filtered metadata only", () => {
     renderer.act(() => tree.unmount());
     return text;
   }
+
+  it("does not render photo URLs (logPhoto metadata shows photoType only)", () => {
+    const text = renderTimeline({ photoType: "before", photoUrl: "https://cdn.example.invalid/p1.jpg", photo_url: "file:///p2.jpg", PhotoURL: "file:///p3.jpg" });
+    expect(text).toContain("photoType");
+    expect(text).toContain("before");
+    expect(text).not.toMatch(/photo_?url|p1\.jpg|p2\.jpg|p3\.jpg|https?:|file:/i);
+  });
+
+  it("renders no metadata box when only a photo URL is present", () => {
+    expect(renderTimeline({ photoUrl: "file:///only.jpg" })).not.toContain("#F9FAFB");
+  });
 
   it("shows allowlisted keys and hides Zoho/billing/unknown keys", () => {
     const text = renderTimeline({ ...HIDDEN, itemName: "Widget", mystery: "secret-value", recipient: { zoho_id: "nested-z", grand_total: 1234.5 } });
