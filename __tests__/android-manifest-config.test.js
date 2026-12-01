@@ -83,3 +83,32 @@ describe("SYSTEM_ALERT_WINDOW is blocked in release (Security 8)", () => {
     expect(app.android.permissions).not.toContain("android.permission.SYSTEM_ALERT_WINDOW");
   });
 });
+
+describe("allowBackup is false after all plugins run (Security N5)", () => {
+  const secureStore = require("expo-secure-store/plugin/build/withSecureStore").default;
+  const hardening = require("../plugins/withAndroidHardening");
+
+  test("plugin order in app.json puts the hardening plugin after expo-secure-store", () => {
+    const i = pluginNames.indexOf("expo-secure-store");
+    const j = pluginNames.indexOf("./plugins/withAndroidHardening");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(j).toBeGreaterThan(i);
+  });
+
+  test("hardening plugin forces allowBackup false even if it was true, and keeps the secure-store rule attributes", () => {
+    const application = () => ({ $: { "android:name": ".MainApplication", "android:allowBackup": "true" } });
+    // Prebuild without this plugin yields allowBackup="true" (verified); simulate that input.
+    const base = { name: "t", slug: "t" };
+    const cfg = hardening(secureStore(base, {}));
+    expect(typeof cfg.mods.android.manifest).toBe("function");
+    // Execute the mod chain with a stub provider-less manifest.
+    const manifest = { manifest: { $: {}, application: [application()] } };
+    manifest.manifest.application[0].$["android:fullBackupContent"] = "@xml/secure_store_backup_rules";
+    return cfg.mods.android.manifest({ ...cfg, modRequest: { projectRoot: ROOT, platformProjectRoot: ROOT, modName: "manifest", platform: "android", introspect: true }, modResults: manifest, modRawConfig: cfg }).then((out) => {
+      const a = out.modResults.manifest.application[0].$;
+      expect(a["android:allowBackup"]).toBe("false");
+      expect(a["android:fullBackupContent"]).toBe("@xml/secure_store_backup_rules");
+      expect(a["android:dataExtractionRules"]).toBe("@xml/secure_store_data_extraction_rules");
+    });
+  });
+});

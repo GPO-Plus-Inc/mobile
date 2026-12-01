@@ -27,7 +27,11 @@ describe("QA 0028 (a): expo-video", () => {
   });
   test("every plugin in app.json is an installed dependency (no dangling plugin)", () => {
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-    for (const n of pluginNames) expect([n, n.replace(/\/expo$/, "")].some((k) => k in deps)).toBe(true);
+    for (const n of pluginNames) {
+      // secfix: local config plugins ("./plugins/x") must exist on disk instead of being a dependency.
+      if (n.startsWith("./")) { expect(fs.existsSync(path.join(ROOT, n + ".js"))).toBe(true); continue; }
+      expect([n, n.replace(/\/expo$/, "")].some((k) => k in deps)).toBe(true);
+    }
   });
 });
 

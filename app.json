@@ -100,7 +100,8 @@
           "cameraPermission": "PRISM+ Technician uses the camera to take photos for job documentation.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/withAndroidHardening"
     ],
     "web": {
       "bundler": "metro",
