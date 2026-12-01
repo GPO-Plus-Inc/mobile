@@ -2,18 +2,30 @@
 # Place this file at the monorepo root: .github/workflows/mobile-android.yml
 # Origin-hosted repos run this through Depot or Buildkite, not natively.
 # Enter secrets on that CI app (they do not sync from GitHub).
+#
+# Security F4: EXPO_TOKEN must never be set at workflow level (or on the
+# verify job). PR-controlled code runs npm ci (postinstall scripts) and
+# jest, and must not see the EAS robot token. The token is referenced
+# only in the eas-production-android job, which does not run on
+# pull_request and does not check out PR head. Do not use
+# pull_request_target.
+#
+# Source of truth for EXPO_TOKEN: AWS Secrets Manager prismplus/ci/EXPO_TOKEN.
+# The job-level GitHub Actions env line can be swapped for the Origin CI
+# equivalent when the workflow runs on Depot or Buildkite. Bind the secret
+# to the mobile-android-production environment so it is not available to
+# other jobs.
 
 name: Mobile Android
 
-# CI uses exactly one secret, EXPO_TOKEN (EAS robot token).
-# Source of truth: AWS Secrets Manager prismplus/ci/EXPO_TOKEN.
-# This GitHub Actions line can be swapped for the Origin CI equivalent
-# when the workflow runs on Depot or Buildkite.
-env:
-  EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-
 on:
   pull_request:
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/mobile-android.yml"
+  push:
+    branches:
+      - main
     paths:
       - "apps/mobile/**"
       - ".github/workflows/mobile-android.yml"
@@ -24,20 +36,25 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: apps/mobile
 
 jobs:
   verify:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # No EXPO_TOKEN (and no other secrets) at workflow, job, or step level.
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
           cache: npm
@@ -56,15 +73,28 @@ jobs:
         run: npx expo export --platform android --output-dir /tmp/prism-mobile-android-export
 
   eas-production-android:
-    if: github.event_name == 'workflow_dispatch'
+    # DISABLED until Bryan sets up the Expo/EAS and Play accounts.
+    # EAS builds are off-limits and the Android build is dropped.
+    # Re-enable by replacing `if: false` with the trusted-ref gate:
+    #   if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # That allows push to main and workflow_dispatch on main only.
+    # Do not use pull_request_target. Do not check out PR head in this job.
+    if: false
+    needs: verify
     runs-on: ubuntu-latest
     environment: mobile-android-production
+    permissions:
+      contents: read
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        # Default ref is the trusted triggering ref (push/dispatch on main
+        # once this job is re-enabled). Never pin this to a pull_request head.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "20"
           cache: npm
@@ -74,7 +104,7 @@ jobs:
         run: npm ci
 
       - name: Install EAS CLI
-        run: npm install -g eas-cli
+        run: npm install -g eas-cli@27.11.0
         working-directory: .
 
       - name: Require Expo token
@@ -86,8 +116,9 @@ jobs:
         working-directory: .
 
       - name: EAS production Android build
-        # Manual dispatch only. Do not trigger until Platform has set the Expo
-        # owner and EAS projectId. The Play service-account key is stored in EAS
+        # Manual dispatch / push to main only, once re-enabled. Do not
+        # trigger until Platform has set the Expo owner and EAS projectId.
+        # The Play service-account key is stored in EAS
         # (eas credentials > Android > Google Service Account key for submissions),
         # not in CI.
         run: eas build --platform android --profile production --non-interactive

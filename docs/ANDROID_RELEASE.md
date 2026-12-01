@@ -28,11 +28,11 @@ Platform should:
 
 1. Copy `ci/monorepo-root/.github/workflows/mobile-android.yml` to the monorepo root `.github/workflows/mobile-android.yml`.
 2. Connect Depot or Buildkite from the Origin repository Apps tab.
-3. Enter the single CI secret on that app: `EXPO_TOKEN`. The workflow reads it through one env line near the top (`EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}`), which can be swapped for the Origin CI equivalent.
-4. On pull requests that touch `apps/mobile/**`, the `verify` job runs `npm run lint --if-present`, `npx jest --ci --passWithNoTests`, and `npx expo export --platform android`.
-5. `eas build` and `eas submit` run **only** on manual `workflow_dispatch`, never on push or tags. Optional `eas submit` runs when the workflow input `submit` is true. It uploads a **draft** to the Play **internal** track and uses the service account key already stored in EAS — it does not roll out to production.
+3. Enter the single CI secret on that app: `EXPO_TOKEN`, bound to the `mobile-android-production` environment (or the Depot/Buildkite equivalent). The workflow references it only in the `eas-production-android` job (`EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}` at job level), never at workflow level and never on the `verify` job, so PR-controlled `npm ci` / jest do not see the token. That line can be swapped for the Origin CI equivalent.
+4. On pull requests and on pushes to `main` that touch `apps/mobile/**` (and on `workflow_dispatch`), the `verify` job runs `npm run lint --if-present`, `npx jest --ci --passWithNoTests`, and `npx expo export --platform android`. It has `permissions: contents: read` and no secrets.
+5. The `eas-production-android` job is currently disabled (`if: false`) until Bryan sets up the Expo/EAS and Play accounts (the Android build is dropped). When re-enabled, it must use `needs: verify` and the trusted-ref gate `if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'` (push to `main` or `workflow_dispatch` on `main` only). Do not use `pull_request_target`, and do not check out PR head in that job. Optional `eas submit` runs when the workflow input `submit` is true. It uploads a **draft** to the Play **internal** track and uses the service account key already stored in EAS — it does not roll out to production.
 
-Do not trigger the EAS job until owner and projectId are set.
+Do not re-enable or trigger the EAS job until owner and projectId are set and Bryan has approved EAS/Play setup.
 
 ## Where secrets live
 
@@ -61,7 +61,7 @@ Source of truth for CI and signing materials is AWS Secrets Manager, plus EAS fo
 
 1. Platform sets Expo `owner` and `extra.eas.projectId` in `apps/mobile/app.json`. Confirm or adjust the proposed preview/stage API URL if needed.
 2. Platform stores `EXPO_TOKEN` at `prismplus/ci/EXPO_TOKEN`, enters that same value as the Origin CI app secret, uploads the Play service-account JSON into EAS, and keeps a backup at `prismplus/ci/GOOGLE_PLAY_SA_JSON`.
-3. Trigger the production EAS build only via manual workflow dispatch (or a logged-in workstation). CI command: `eas build --platform android --profile production --non-interactive`.
+3. When the EAS job is re-enabled, trigger the production EAS build only from a trusted ref (`main` push or `workflow_dispatch` on `main`) or a logged-in workstation. CI command: `eas build --platform android --profile production --non-interactive`.
 4. Platform downloads the encrypted upload-keystore backup to `prismplus/ci/ANDROID_UPLOAD_KEYSTORE`.
 5. Enroll Play App Signing if not already done, then create a draft internal-track release with `eas submit --platform android --profile production --non-interactive`. EAS uses its stored Google service account key. The submit profile is already `track: internal` and `releaseStatus: draft`.
 6. Nothing is shipped to production or promoted out of draft until Bryan approves a public release.
@@ -73,7 +73,7 @@ Source of truth for CI and signing materials is AWS Secrets Manager, plus EAS fo
 npx jest --ci --passWithNoTests
 npx expo export --platform android
 
-# After Platform has filled owner and projectId. Manual dispatch only in CI:
+# After Platform has filled owner and projectId, and the EAS job is re-enabled. Trusted refs (main) only in CI:
 eas build --platform android --profile development --non-interactive
 eas build --platform android --profile preview --non-interactive
 eas build --platform android --profile production --non-interactive
