@@ -27,7 +27,7 @@ import {
   createOperation,
   processQueue,
   coalesceChecklistOps,
-} from "../src/api/offlineQueue";
+} from "../__fixtures__/ownedQueue"; // #24: replay needs a bound session; the fixture binds one
 import { ChecklistSection } from "../src/components/JobDetail/ChecklistSection";
 
 function fakeRequest(responder) {
