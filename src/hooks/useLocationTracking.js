@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -223,11 +224,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         timestamp: new Date().toISOString(),
       };
 
-      const response = await fetch("/api/location/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(locationData),
-      });
+      const response = await v1.postLocation(locationData);
 
       if (!response.ok) {
         throw new Error("Failed to update location");

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Alert } from "react-native";
+import { v1 } from "@/api/v1";
 
 export function useSignatureCapture(job, upload, fetchJobDetail) {
   const [showSignatureModal, setShowSignatureModal] = useState(false);
@@ -15,33 +16,26 @@ export function useSignatureCapture(job, upload, fetchJobDetail) {
     setSavingSignature(true);
 
     try {
-      const uploadResult = await upload({
-        base64: signatureDataUrl,
+      const blob = await (await fetch(signatureDataUrl)).blob();
+      const uploadResult = await v1.uploadJobFile(job.id, {
+        blob,
+        contentType: "image/png",
+        purpose: "signature",
       });
-
-      if (uploadResult && uploadResult.url) {
-        const response = await fetch(`/api/jobs/${job.id}/signatures`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            signature_url: uploadResult.url,
-            signer_name: customerName.trim(),
-          }),
-        });
-
-        if (response.ok) {
-          setShowSignatureModal(false);
-          setCustomerName("");
-          await fetchJobDetail();
-          Alert.alert("Success", "Customer signature saved successfully!");
-        } else {
-          throw new Error("Failed to save signature");
-        }
-      } else if (uploadResult && uploadResult.error) {
+      if (!uploadResult.ok) {
         throw new Error(uploadResult.error);
-      } else {
-        throw new Error("Upload failed - no URL returned");
       }
+      const response = await v1.createSignature(job.id, {
+        signature_url: uploadResult.url,
+        signer_name: customerName.trim(),
+      });
+      if (!response.ok) {
+        throw new Error(response.data?.error || "Failed to save signature");
+      }
+      setShowSignatureModal(false);
+      setCustomerName("");
+      await fetchJobDetail();
+      Alert.alert("Success", "Customer signature saved successfully!");
     } catch (error) {
       console.error("Failed to save signature:", error);
       Alert.alert("Error", `Failed to save signature: ${error.message}`);

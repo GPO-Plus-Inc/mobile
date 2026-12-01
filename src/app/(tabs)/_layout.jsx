@@ -1,4 +1,5 @@
 import { Tabs, router } from "expo-router";
+import { v1 } from "@/api/v1";
 import { useEffect } from "react";
 import { View, Text } from "react-native";
 import {
@@ -35,9 +36,9 @@ export default function TabLayout() {
   const workStatusQuery = useQuery({
     queryKey: ["work-status"],
     queryFn: async () => {
-      const res = await fetch("/api/work-sessions");
+      const res = await v1.getWorkStatus();
       if (!res.ok) throw new Error("Failed to load work status");
-      return res.json();
+      return res.data;
     },
     enabled: isAuthenticated && isStaffRole(user?.role),
     refetchInterval: 15_000,

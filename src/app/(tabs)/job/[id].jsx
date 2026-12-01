@@ -1,4 +1,5 @@
 import { View, ScrollView, RefreshControl, Alert } from "react-native";
+import { v1 } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams } from "expo-router";
@@ -74,9 +75,9 @@ export default function JobDetailScreen() {
   const workStatusQuery = useQuery({
     queryKey: ["work-status"],
     queryFn: async () => {
-      const res = await fetch("/api/work-sessions");
+      const res = await v1.getWorkStatus();
       if (!res.ok) throw new Error("Failed to load work status");
-      return res.json();
+      return res.data;
     },
     refetchInterval: 15_000,
   });
@@ -182,11 +183,7 @@ export default function JobDetailScreen() {
     try {
       if (isOnline) {
         // Send immediately if online
-        const response = await fetch("/api/location/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(locationData),
-        });
+        const response = await v1.postLocation(locationData);
 
         if (!response.ok) {
           throw new Error("Failed to update location");

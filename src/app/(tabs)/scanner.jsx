@@ -9,6 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useState, useRef, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import {
   Scan,
   Package,
@@ -54,10 +55,7 @@ export default function ScannerScreen() {
     if (!scannedBarcode) return;
 
     try {
-      const response = await fetch(
-        `/api/inventory/barcode-lookup?barcode=${encodeURIComponent(scannedBarcode)}`,
-      );
-      const result = await response.json();
+      const { data: result } = await v1.lookupBarcode(scannedBarcode);
 
       if (result.found) {
         setFoundItems((prev) => [
