@@ -7,10 +7,15 @@ import {
   API_ENVIRONMENTS,
   PRODUCTION_API_ORIGIN,
   STAGE_API_ORIGIN,
+  STAGE_TOGGLE_FLAG,
+  STAGE_TOGGLE_FLAG_VALUE,
   assertUrlAllowedForEnvironment,
   environmentForOrigin,
   getApiEnvironment,
+  hasUnsafeAuthority,
   isProductionApiHost,
+  isSameApiOrigin,
+  isStageToggleAllowed,
   originForEnvironment,
   resetApiEnvironmentForTests,
   setApiEnvironment,
@@ -66,12 +71,20 @@ function restoreEnv(name, prev) {
 const prevBase = process.env.EXPO_PUBLIC_API_BASE_URL;
 const prevApiEnv = process.env.EXPO_PUBLIC_API_ENV;
 const prevSentryEnv = process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT;
+const prevToggle = process.env[STAGE_TOGGLE_FLAG];
+
+beforeEach(() => {
+  // Existing tests and QA 0029 select stage at runtime; unlock it here.
+  // F2 tests that cover the flag-off path set the flag themselves.
+  process.env[STAGE_TOGGLE_FLAG] = STAGE_TOGGLE_FLAG_VALUE;
+});
 
 afterEach(() => {
   resetApiEnvironmentForTests();
   restoreEnv("EXPO_PUBLIC_API_BASE_URL", prevBase);
   restoreEnv("EXPO_PUBLIC_API_ENV", prevApiEnv);
   restoreEnv("EXPO_PUBLIC_SENTRY_ENVIRONMENT", prevSentryEnv);
+  restoreEnv(STAGE_TOGGLE_FLAG, prevToggle);
 });
 
 describe("API_ENVIRONMENTS source of truth", () => {
@@ -132,11 +145,11 @@ describe("stage mode origins", () => {
     expect(resolveApiUrl("/v1/me")).toBe(`${STAGE}/v1/me`);
   });
 
-  it("honours EXPO_PUBLIC_API_ENV=stage over a production base URL", () => {
+  it("throws when EXPO_PUBLIC_API_ENV and the base URL name different environments", () => {
     process.env.EXPO_PUBLIC_API_BASE_URL = PROD;
     process.env.EXPO_PUBLIC_API_ENV = "stage";
-    expect(getApiEnvironment()).toBe("stage");
-    expect(getApiBaseUrl()).toBe(STAGE);
+    expect(() => getApiEnvironment()).toThrow(/does not match/);
+    expect(() => getApiBaseUrl()).toThrow(/does not match/);
   });
 
   it("rejects production URLs in stage mode and does not rewrite them to prod", () => {
@@ -414,5 +427,169 @@ describe("Sentry environment follows the API environment", () => {
     process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT = "preview";
     setApiEnvironment("stage");
     expect(getSentryEnvironment()).toBe("preview");
+  });
+});
+
+describe("F1: stage-to-production guard parses the authority", () => {
+  const BYPASS_SHAPES = [
+    "https://api.prismplus.ai:443/v1/me",
+    "https://stage-api.prismplus.ai@api.prismplus.ai/v1/me",
+    "https://user:pw@api.prismplus.ai/v1/me",
+    "https://api.prismplus.ai\\@x/v1/me",
+  ];
+  const PLAIN = "https://api.prismplus.ai/v1/me";
+
+  it("flags an explicit port, userinfo, and backslash as unsafe authorities", () => {
+    for (const url of BYPASS_SHAPES) {
+      expect(hasUnsafeAuthority(url)).toBe(true);
+    }
+    expect(hasUnsafeAuthority(PLAIN)).toBe(false);
+    expect(hasUnsafeAuthority(`${STAGE}/v1/me`)).toBe(false);
+  });
+
+  it("treats all four bypass shapes and the plain prod URL as the production host", () => {
+    setApiEnvironment("stage");
+    for (const url of [...BYPASS_SHAPES, PLAIN]) {
+      expect(isProductionApiHost(url)).toBe(true);
+      expect(() => resolveApiUrl(url)).toThrow(/must not contact production/);
+      expect(() => assertUrlAllowedForEnvironment(url)).toThrow(
+        /must not contact production/,
+      );
+      expect(isSameApiOrigin(url, STAGE)).toBe(false);
+    }
+    // Already-blocked siblings from the review still fail closed.
+    expect(isProductionApiHost("HTTPS://API.PRISMPLUS.AI/v1/me")).toBe(true);
+    expect(isProductionApiHost("https://api.prismplus.ai./v1/me")).toBe(true);
+    expect(isProductionApiHost("https://www.api.prismplus.ai/v1/me")).toBe(true);
+    expect(isProductionApiHost(`${STAGE}/v1/me`)).toBe(false);
+  });
+
+  it("does not attach a token to any of the four shapes or the plain prod URL", async () => {
+    setApiEnvironment("stage");
+    const storage = memoryStorage({
+      accessToken: "stage-access",
+      refreshToken: "stage-refresh",
+    });
+    const fetchImpl = jest.fn(async () => jsonResponse({ ok: true }));
+    const client = createApiClient({
+      fetchImpl,
+      storage,
+      getBaseUrl: getApiBaseUrl,
+    });
+    for (const url of [...BYPASS_SHAPES, PLAIN]) {
+      await expect(client.request(url)).rejects.toThrow(
+        /must not contact production/,
+      );
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects the four bypass shapes on the fetch wrapper in stage mode", async () => {
+    setApiEnvironment("stage");
+    const fetchToWeb = require("../src/__create/fetch.ts").default;
+    for (const url of [...BYPASS_SHAPES, PLAIN]) {
+      await expect(fetchToWeb(url)).rejects.toThrow(/must not contact production/);
+    }
+  });
+
+  it("does not attach a production token to a bypass shape in production mode", async () => {
+    setApiEnvironment("production");
+    const storage = memoryStorage({
+      accessToken: "prod-access",
+      refreshToken: "prod-refresh",
+    });
+    const auths = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      auths.push(new Headers(init?.headers).get("Authorization"));
+      return jsonResponse({ ok: true });
+    });
+    const client = createApiClient({
+      fetchImpl,
+      storage,
+      getBaseUrl: getApiBaseUrl,
+    });
+    // These are not same-origin with the bare production origin, so no Bearer.
+    for (const url of BYPASS_SHAPES) {
+      expect(isSameApiOrigin(url, PROD)).toBe(false);
+      const res = await client.request(url);
+      expect(res.status).toBe(200);
+    }
+    expect(auths.length).toBe(BYPASS_SHAPES.length);
+    for (const auth of auths) {
+      expect(auth).toBeNull();
+    }
+  });
+});
+
+describe("F2: stage toggle is gated by EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1", () => {
+  it("names the flag Platform must set for the stage web preview", () => {
+    expect(STAGE_TOGGLE_FLAG).toBe("EXPO_PUBLIC_ALLOW_STAGE_TOGGLE");
+    expect(STAGE_TOGGLE_FLAG_VALUE).toBe("1");
+    const eas = require("../eas.json");
+    const envKeys = [
+      ...Object.keys(eas.build.preview.env || {}),
+      ...Object.keys(eas.build.production.env || {}),
+    ];
+    expect(envKeys).not.toContain(STAGE_TOGGLE_FLAG);
+  });
+
+  it("throws when selecting stage if the flag is off", () => {
+    delete process.env[STAGE_TOGGLE_FLAG];
+    expect(isStageToggleAllowed()).toBe(false);
+    expect(() => setApiEnvironment("stage")).toThrow(
+      /EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1/,
+    );
+    process.env[STAGE_TOGGLE_FLAG] = "0";
+    expect(isStageToggleAllowed()).toBe(false);
+    expect(() => setApiEnvironment("stage")).toThrow(
+      /EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1/,
+    );
+  });
+
+  it("allows selecting stage when the flag is 1 and the build is not pinned to production", () => {
+    process.env[STAGE_TOGGLE_FLAG] = "1";
+    delete process.env.EXPO_PUBLIC_API_ENV;
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    expect(isStageToggleAllowed()).toBe(true);
+    expect(setApiEnvironment("stage")).toBe("stage");
+    expect(getApiEnvironment()).toBe("stage");
+    expect(getApiBaseUrl()).toBe(STAGE);
+  });
+
+  it("throws when switching to stage if the build is pinned to production, even with the flag on", () => {
+    process.env[STAGE_TOGGLE_FLAG] = "1";
+    process.env.EXPO_PUBLIC_API_ENV = "production";
+    expect(() => setApiEnvironment("stage")).toThrow(/pinned to production/);
+
+    delete process.env.EXPO_PUBLIC_API_ENV;
+    process.env.EXPO_PUBLIC_API_BASE_URL = PROD;
+    resetApiEnvironmentForTests();
+    expect(() => setApiEnvironment("stage")).toThrow(/pinned to production/);
+  });
+
+  it("still allows stage when the stage.prismplus.ai host lock is on", () => {
+    const prevWindow = global.window;
+    try {
+      global.window = { location: { hostname: "stage.prismplus.ai" } };
+      delete process.env[STAGE_TOGGLE_FLAG];
+      process.env.EXPO_PUBLIC_API_BASE_URL = PROD;
+      process.env.EXPO_PUBLIC_API_ENV = "production";
+      expect(getApiEnvironment()).toBe("stage");
+      expect(getApiBaseUrl()).toBe(STAGE);
+      expect(setApiEnvironment("stage")).toBe("stage");
+      expect(() => setApiEnvironment("production")).toThrow(/locked to stage/);
+    } finally {
+      if (prevWindow === undefined) delete global.window;
+      else global.window = prevWindow;
+    }
+  });
+});
+
+describe("F3: an invalid EXPO_PUBLIC_API_ENV throws and never falls through to production", () => {
+  it("throws on a typo such as stagging even when the base URL is production", () => {
+    process.env.EXPO_PUBLIC_API_ENV = "stagging";
+    process.env.EXPO_PUBLIC_API_BASE_URL = PROD;
+    expect(() => getApiEnvironment()).toThrow(/Invalid EXPO_PUBLIC_API_ENV: stagging/);
+    expect(() => getApiBaseUrl()).toThrow(/Invalid EXPO_PUBLIC_API_ENV: stagging/);
   });
 });

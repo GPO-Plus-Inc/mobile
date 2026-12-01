@@ -1,4 +1,5 @@
 import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
+import { isSameApiOrigin } from "./environments";
 import { AuthRequiredError } from "./errors";
 import { parseFeatureFlags, parseProfile } from "./session";
 import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
@@ -38,6 +39,15 @@ function mergeHeaders(initHeaders, accessToken) {
     headers.delete("Authorization");
   }
   return headers;
+}
+
+// Attach a Bearer only when the resolved URL is same-origin with the
+// active API origin (scheme+host exact; no userinfo, backslash, or
+// unexpected port). Relative paths are resolved before this is called.
+function bearerForUrl(accessToken, url, baseUrl) {
+  if (!accessToken) return null;
+  if (!isSameApiOrigin(url, baseUrl)) return null;
+  return accessToken;
 }
 
 // Capture the platform fetch at module load, before src/__create/polyfills
@@ -111,7 +121,7 @@ export function createApiClient({
           "Content-Type": "application/json",
           "Idempotency-Key": newIdempotencyKey(),
         },
-        accessToken,
+        bearerForUrl(accessToken, url, getBaseUrl()),
       );
       await fetchFn(url, {
         method: "POST",
@@ -174,6 +184,9 @@ export function createApiClient({
     if (!refreshToken) return { ok: false, status: 401, noRefreshToken: true };
     try {
       const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
+      if (!isSameApiOrigin(url, getBaseUrl())) {
+        return { ok: false, status: 0 };
+      }
       const headers = new Headers({
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -206,6 +219,9 @@ export function createApiClient({
         await forceSignOut();
       }
       const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
+      if (!isSameApiOrigin(url, getBaseUrl())) {
+        throw new Error("Refusing to refresh against a different origin");
+      }
       const headers = new Headers({
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -239,6 +255,9 @@ export function createApiClient({
     signedOut = false;
     const fetchFn = getRawFetch(fetchImpl);
     const url = resolveApiUrl(AUTH_TOKEN_PATH, getBaseUrl());
+    if (!isSameApiOrigin(url, getBaseUrl())) {
+      throw new Error("Refusing to sign in against a different origin");
+    }
     const response = await fetchFn(url, {
       method: "POST",
       headers: {
@@ -326,7 +345,10 @@ export function createApiClient({
     // server has already revoked every session, so a 401 means "probably done").
     const { noRefreshOn401, ...fetchInit } = init;
     const send = async (accessToken) => {
-      const headers = mergeHeaders(fetchInit.headers, skipAuth ? null : accessToken);
+      const token = skipAuth
+        ? null
+        : bearerForUrl(accessToken, url, getBaseUrl());
+      const headers = mergeHeaders(fetchInit.headers, token);
       return fetchFn(url, { ...fetchInit, headers });
     };
 

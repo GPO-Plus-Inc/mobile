@@ -4,6 +4,7 @@ import {
   assertUrlAllowedForEnvironment,
   getApiEnvironment,
   isProductionApiHost,
+  isSameApiOrigin,
 } from '../api/environments';
 
 // Bind the platform fetch at module load, before polyfills swap globalThis.fetch
@@ -48,7 +49,9 @@ const isAppApiURL = (url: string) => {
     return true;
   }
   const normalized = currentApiBase();
-  if (normalized && (url === normalized || url.startsWith(`${normalized}/`))) {
+  // Same-origin only. A prefix match would treat
+  // https://stage-api.prismplus.ai@api.prismplus.ai/... as first-party.
+  if (normalized && isSameApiOrigin(url, normalized)) {
     return true;
   }
   return false;

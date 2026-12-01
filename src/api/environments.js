@@ -12,6 +12,14 @@ export const API_ENVIRONMENTS = Object.freeze({
 export const PRODUCTION_API_ORIGIN = API_ENVIRONMENTS.production;
 export const STAGE_API_ORIGIN = API_ENVIRONMENTS.stage;
 
+// Build-time flag that unlocks setApiEnvironment("stage") and the web
+// sign-in toggle. Platform must set EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1
+// when exporting the QA preview at https://stage.prismplus.ai/tech-app.
+// Never set this in eas.json (native production and preview builds stay
+// locked to the baked origin).
+export const STAGE_TOGGLE_FLAG = "EXPO_PUBLIC_ALLOW_STAGE_TOGGLE";
+export const STAGE_TOGGLE_FLAG_VALUE = "1";
+
 const PRODUCTION_HOST = "api.prismplus.ai";
 const STAGE_HOST = "stage-api.prismplus.ai";
 const STAGE_WEB_HOST = "stage.prismplus.ai";
@@ -30,21 +38,103 @@ function trimOrigin(url) {
   return trimmed;
 }
 
-function hostOf(url) {
+/**
+ * Raw authority (between :// and the first / ? #). Inspected before
+ * WHATWG parsing so a backslash or userinfo cannot hide the real host.
+ */
+export function rawAuthority(url) {
   const trimmed = String(url || "").trim();
-  const match = trimmed.match(/^https?:\/\/([^/?#]+)/i);
-  if (!match) return "";
-  return match[1].replace(/\.$/, "").toLowerCase();
+  const match = trimmed.match(/^https?:\/\/([^/?#]*)/i);
+  return match ? match[1] : null;
+}
+
+export function hasUnsafeAuthority(url) {
+  const authority = rawAuthority(url);
+  if (authority == null) return false;
+  if (authority.includes("@") || authority.includes("\\")) return true;
+  // Any explicit port, including the default :443. IPv6 is not used for
+  // named origins; a colon in the authority is always a port marker here.
+  if (/:\d+/.test(authority)) return true;
+  return false;
+}
+
+function parseApiUrl(url) {
+  const trimmed = String(url || "").trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  const authority = rawAuthority(trimmed);
+  const unsafe = hasUnsafeAuthority(trimmed);
+  try {
+    // WHATWG treats "\" as "/", so normalize only for effective-host
+    // comparison after we have already flagged the raw authority.
+    const parsed = new URL(trimmed.replace(/\\/g, "/"));
+    return {
+      scheme: parsed.protocol.replace(/:$/, "").toLowerCase(),
+      hostname: parsed.hostname.replace(/\.$/, "").toLowerCase(),
+      port: parsed.port,
+      origin: `${parsed.protocol}//${parsed.hostname.replace(/\.$/, "")}`.toLowerCase(),
+      authority,
+      unsafe,
+    };
+  } catch {
+    return {
+      scheme: null,
+      hostname: null,
+      port: "",
+      origin: null,
+      authority,
+      unsafe: true,
+    };
+  }
+}
+
+function isNamedProductionHost(hostname) {
+  return hostname === PRODUCTION_HOST || hostname === `www.${PRODUCTION_HOST}`;
 }
 
 export function isProductionApiHost(url) {
-  const host = hostOf(url);
-  return host === PRODUCTION_HOST || host === `www.${PRODUCTION_HOST}`;
+  const parsed = parseApiUrl(url);
+  if (!parsed || !parsed.hostname) return false;
+  return isNamedProductionHost(parsed.hostname);
 }
 
 export function isStageApiHost(url) {
-  const host = hostOf(url);
-  return host === STAGE_HOST;
+  const parsed = parseApiUrl(url);
+  if (!parsed || parsed.unsafe || !parsed.hostname) return false;
+  return parsed.hostname === STAGE_HOST;
+}
+
+/**
+ * Same-origin against the active API origin: scheme + host must match
+ * exactly. Authorities containing @, \, or an explicit port (including
+ * :443) never match a bare named origin, so they never receive a token.
+ * A custom loopback origin that itself includes a port may match that
+ * exact port and no other.
+ */
+export function isSameApiOrigin(url, baseUrl) {
+  if (typeof url !== "string" || !url) return false;
+  if (!/^https?:\/\//i.test(url)) {
+    // Relative /v1 or /api paths are resolved against the active origin.
+    return true;
+  }
+  if (hasUnsafeAuthority(url) && !hasUnsafeAuthority(baseUrl)) {
+    return false;
+  }
+  const parsed = parseApiUrl(url);
+  const base = parseApiUrl(baseUrl);
+  if (!parsed || !base || !parsed.hostname || !base.hostname) return false;
+  if (parsed.scheme !== base.scheme) return false;
+  if (parsed.hostname !== base.hostname) return false;
+  const urlPort = rawPort(parsed.authority);
+  const basePort = rawPort(base.authority);
+  return urlPort === basePort;
+}
+
+function rawPort(authority) {
+  if (!authority || authority.includes("@") || authority.includes("\\")) {
+    return null;
+  }
+  const match = authority.match(/:(\d+)$/);
+  return match ? match[1] : "";
 }
 
 export function environmentForOrigin(url) {
@@ -73,6 +163,32 @@ export function isApiEnvironmentLocked() {
   return getLockedApiEnvironment() != null;
 }
 
+export function isStageToggleAllowed() {
+  return (
+    String(process.env[STAGE_TOGGLE_FLAG] || "").trim() === STAGE_TOGGLE_FLAG_VALUE
+  );
+}
+
+function configuredApiEnvFromVar() {
+  const fromEnvVar = String(process.env.EXPO_PUBLIC_API_ENV || "")
+    .trim()
+    .toLowerCase();
+  if (!fromEnvVar) return null;
+  if (fromEnvVar !== "stage" && fromEnvVar !== "production") {
+    throw new Error(
+      `Invalid EXPO_PUBLIC_API_ENV: ${fromEnvVar}. Expected "stage" or "production".`,
+    );
+  }
+  return fromEnvVar;
+}
+
+function isBuildPinnedToProduction() {
+  const fromEnvVar = configuredApiEnvFromVar();
+  if (fromEnvVar === "production") return true;
+  if (fromEnvVar === "stage") return false;
+  return environmentForOrigin(process.env.EXPO_PUBLIC_API_BASE_URL) === "production";
+}
+
 export function getApiEnvironment() {
   const locked = getLockedApiEnvironment();
   if (locked) return locked;
@@ -81,14 +197,14 @@ export function getApiEnvironment() {
     return runtimeOverride;
   }
 
-  const fromEnvVar = String(process.env.EXPO_PUBLIC_API_ENV || "")
-    .trim()
-    .toLowerCase();
-  if (fromEnvVar === "stage" || fromEnvVar === "production") {
-    return fromEnvVar;
-  }
-
+  const fromEnvVar = configuredApiEnvFromVar();
   const inferred = environmentForOrigin(process.env.EXPO_PUBLIC_API_BASE_URL);
+  if (fromEnvVar && inferred && fromEnvVar !== inferred) {
+    throw new Error(
+      `EXPO_PUBLIC_API_ENV (${fromEnvVar}) does not match EXPO_PUBLIC_API_BASE_URL (${inferred})`,
+    );
+  }
+  if (fromEnvVar) return fromEnvVar;
   if (inferred) return inferred;
 
   return "custom";
@@ -97,6 +213,8 @@ export function getApiEnvironment() {
 /**
  * Select production or stage at runtime (web QA preview / tests).
  * Unknown names throw; stage is never remapped to production.
+ * Selecting stage requires EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1 (or a host
+ * lock to stage). A build pinned to production cannot switch to stage.
  * A host lock (stage.prismplus.ai) rejects a switch to production.
  */
 export function setApiEnvironment(env) {
@@ -106,6 +224,18 @@ export function setApiEnvironment(env) {
   const locked = getLockedApiEnvironment();
   if (locked && env !== locked) {
     throw new Error(`API environment is locked to ${locked}`);
+  }
+  if (env === "stage" && locked !== "stage") {
+    if (!isStageToggleAllowed()) {
+      throw new Error(
+        `Stage environment can only be selected when ${STAGE_TOGGLE_FLAG}=${STAGE_TOGGLE_FLAG_VALUE}`,
+      );
+    }
+    if (isBuildPinnedToProduction()) {
+      throw new Error(
+        "Cannot switch to stage: this build is pinned to production",
+      );
+    }
   }
   runtimeOverride = env;
   return env;
@@ -127,15 +257,32 @@ export function originForEnvironment(env) {
 }
 
 /**
- * In stage mode, any URL whose host is the production API is rejected.
- * Host comparison is exact (stage-api.prismplus.ai is not production).
+ * In stage mode, any URL whose effective host is the production API is
+ * rejected, including bypass shapes (explicit port, userinfo, backslash).
+ * Host comparison uses WHATWG parsing; stage-api.prismplus.ai is not
+ * production. Unsafe authorities are also rejected so a port or userinfo
+ * cannot sneak past the guard.
  */
 export function assertUrlAllowedForEnvironment(url, env = getApiEnvironment()) {
   if (env !== "stage") return url;
-  if (isProductionApiHost(url)) {
-    throw new Error(
-      "Stage mode must not contact production (api.prismplus.ai)",
-    );
+  if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+    // Proper URL parsing so :443, userinfo and backslash cannot hide
+    // the production host. Unsafe authorities that do not resolve to
+    // production (e.g. a presigned URL with a port) are not first-party
+    // and must not receive a token (isSameApiOrigin), but they are not
+    // rewritten to prod either.
+    if (isProductionApiHost(url)) {
+      throw new Error(
+        "Stage mode must not contact production (api.prismplus.ai)",
+      );
+    }
+    if (hasUnsafeAuthority(url) && isNamedProductionHost(
+      (parseApiUrl(url) || {}).hostname,
+    )) {
+      throw new Error(
+        "Stage mode must not contact production (api.prismplus.ai)",
+      );
+    }
   }
   return url;
 }
