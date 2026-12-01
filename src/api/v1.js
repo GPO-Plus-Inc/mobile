@@ -28,6 +28,7 @@ export const BODY_FIELDS = {
   activity: ["activityType", "description", "metadata", "durationSeconds", "locationData"],
   lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
   checklistItem: ["id", "type", "title", "required", "is_completed"],
+  accountDeletion: ["password", "confirm"],
 };
 export const CELL_ID_RE = /^r\d+c\d+$/;
 export const CELL_STATUSES = ["pending", "done", "issue"];
@@ -69,7 +70,7 @@ export function normalizeDetail(d) {
 export function normalizeError(data) {
   if (!data || typeof data !== "object") return data;
   if (data.error && typeof data.error === "object") {
-    return {
+    const out = {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
@@ -77,6 +78,19 @@ export function normalizeError(data) {
         ? data.error.details.map(normalizeDetail)
         : [],
     };
+    // OPEN_JOBS_ASSIGNED (and similar) attach lists on the error object.
+    // Hoist them so callers can still read them after `error` is flattened to a string.
+    if (out.job_ids == null && data.error.job_ids != null) out.job_ids = data.error.job_ids;
+    if (out.jobs == null && data.error.jobs != null) out.jobs = data.error.jobs;
+    if (out.open_jobs_count == null && data.error.open_jobs_count != null) {
+      out.open_jobs_count = data.error.open_jobs_count;
+    }
+    if (out.recurring_series_count == null && data.error.recurring_series_count != null) {
+      out.recurring_series_count = data.error.recurring_series_count;
+    }
+    if (out.count == null && data.error.count != null) out.count = data.error.count;
+    if (out.open_jobs == null && data.error.open_jobs != null) out.open_jobs = data.error.open_jobs;
+    return out;
   }
   if (typeof data.error === "string") return data;
   if (data.success === false && typeof data.message === "string") {
@@ -240,6 +254,234 @@ export function parseRetryAfter(value, now = Date.now()) {
   return Number.isFinite(at) ? Math.max(0, Math.ceil((at - now) / 1000)) : null;
 }
 
+// ---------------------------------------------------------------------------
+// Account deletion (in-app, Apple 5.1.1(v) / Google Play). SETTLED CONTRACT
+// (Prism Security's version, agreed by Prism API and Grokbot, Dec 1 2026). The
+// server endpoint is NOT built yet, so the app is only tested against a mock (see
+// __fixtures__/account-deletion-contract.js, which mirrors this block). Keep both
+// in step.
+//
+//   POST /v1/me/account-deletion
+//   Auth:    Authorization: Bearer <access token> (self only; the client never
+//            sends a user id or organization, the server uses the session).
+//   Headers: Content-Type: application/json
+//            Idempotency-Key: 8-128 chars. One key per deletion attempt; the app
+//            reuses it only when the outcome of a request is unknown (network
+//            error, timeout, 5xx) and uses a new key after any real answer.
+//   Body:    { "password": "<current password>", "confirm": "DELETE" }
+//            Nothing else is sent. The password is only ever in this body: never
+//            in the URL, a header, the Idempotency-Key, logs or crash reports.
+//            Server: hash only { confirm } for idempotency, never the password.
+//   200:     { "deleted": true, "completed_at": "<ISO 8601>", "retained": ["..."] }
+//            Deletion is complete. `retained` is category names only. Once the
+//            purge has finished, a replay of the same Idempotency-Key returns this
+//            same 200 (the app also accepts { "status": "deleted", "deleted_at" }).
+//   202:     { "code": "deletion_in_progress" }  (or "status": "pending" /
+//            "deletion_in_progress"). Accepted: the account is locked and all
+//            sessions are revoked, and the server finishes purging. The app
+//            treats it as success, wipes the device, and says deletion is being
+//            completed. It is still irreversible.
+//   Errors (envelope { error: { code, message } } or { success:false, code }; the
+//   app reads body.error.code or body.code):
+//     422 REAUTH_FAILED      wrong password (the primary signal; NEVER 401 or 403,
+//                            because the app signs out on any 401). Shown inline;
+//                            the user can retry.
+//     400 INVALID_REQUEST    bad body, e.g. `confirm` is not "DELETE" (the app never
+//                            sends one; shown as a generic failure).
+//     403 SYSTEM_USER        a system account that can never be deleted.
+//     409 LAST_ADMIN         caller is the only active admin of the organization.
+//     409 REAUTH_UNAVAILABLE the account has no usable password (SSO). Not
+//                            available in the app yet; the user is pointed to
+//                            their company admin.
+//     409 OPEN_JOBS_ASSIGNED the caller still has open jobs or recurring series
+//                            assigned (open = Pending, Assigned or In Progress).
+//                            Nothing is deleted. Final body (Prism API):
+//                              { error: { code: "OPEN_JOBS_ASSIGNED", message,
+//                                open_jobs_count: number,
+//                                recurring_series_count: number } }
+//                            The app reads the counts from error.* or the top
+//                            level and shows a count-only message (no job list).
+//     429                    too many attempts (real rate-limit headers, Retry-After
+//                            in seconds).
+//     401                    bad/expired bearer (normal session-expired path) OR,
+//                            on a RETRY, a revoked session; see below.
+//     5xx                    retry later with the same Idempotency-Key.
+//   Sessions are revoked as soon as the request succeeds, so a lost response means
+//   the retry gets a plain 401 before the idempotency layer runs. Therefore the app
+//   treats a 401 on a RETRY (same Idempotency-Key after a timeout, network error or
+//   5xx) as "probably deleted": it wipes the device and shows a confirmation that
+//   says "if you can still sign in, deletion didn't finish; try again". A 401 on a
+//   fresh first attempt that got a real answer is the normal session-expired path
+//   (sign-in required). Retries are sent with noRefreshOn401, so that 401 never
+//   triggers a token refresh or the global forced sign-out.
+//   Network error / timeout (no response): outcome unknown, retry with the same key.
+// ---------------------------------------------------------------------------
+export const ACCOUNT_DELETION_PATH = "/v1/me/account-deletion";
+export const ACCOUNT_DELETION_CONFIRM_WORD = "DELETE";
+export const ACCOUNT_DELETION_TIMEOUT_MS = 30000;
+
+// S3: CSPRNG UUID for a deletion attempt. The shared newIdempotencyKey() is left
+// unchanged (other endpoints and QA still use its prism-<time>-<random> shape).
+function uuidFromGetRandomValues(cryptoObj) {
+  if (typeof cryptoObj?.getRandomValues !== "function") return null;
+  const bytes = new Uint8Array(16);
+  cryptoObj.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function newDeletionIdempotencyKey() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const fromValues = uuidFromGetRandomValues(globalThis.crypto);
+  if (fromValues) return fromValues;
+  throw new Error(
+    "CSPRNG unavailable: crypto.randomUUID and crypto.getRandomValues are missing",
+  );
+}
+
+export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
+  wrongPassword: "That password is incorrect. Check it and try again.",
+  lastAdmin:
+    "You're the only admin for your company. Make someone else an admin first, then delete your account.",
+  ssoUnavailable:
+    "Deleting an account that signs in with single sign-on isn't available in the app yet. Ask your company admin to delete it for you.",
+  openJobsFallback:
+    "You have open jobs or recurring series. Ask your admin to reassign them first.",
+  openJobsAsk: "Ask your admin to reassign them first.",
+  systemUser: "This account can't be deleted in the app.",
+  tooManyAttempts: "Too many attempts. Wait a few minutes and try again.",
+  offline: "You're offline. Connect to the internet to delete your account.",
+  networkLost:
+    "The connection dropped, so we can't tell if your account was deleted. Check your connection and tap Delete again.",
+  sessionEnded: "Your session ended. Sign in again to delete your account.",
+  server: "We couldn't delete your account right now. Please try again in a moment.",
+  generic: "We couldn't delete your account. Please try again.",
+});
+
+// Success body -> "deleted" | "in_progress". 202, or a body saying the purge is
+// still running, is in_progress; any other 2xx is deleted.
+export function describeAccountDeletionSuccess(result) {
+  const code = String(result?.data?.code ?? "").toLowerCase();
+  const status = String(result?.data?.status ?? "").toLowerCase();
+  if (
+    result?.status === 202 ||
+    code === "deletion_in_progress" ||
+    status === "pending" ||
+    status === "deletion_in_progress"
+  ) {
+    return "in_progress";
+  }
+  return "deleted";
+}
+
+export function accountDeletionCompletedAt(result) {
+  const v = result?.data?.completed_at ?? result?.data?.deleted_at;
+  return typeof v === "string" ? v : "";
+}
+
+// Maps a deleteMyAccount() result to { kind, message, retryable, retryAfter }.
+// kind: "ok" | "wrong_password" | "last_admin" | "sso_unavailable" |
+//       "open_jobs" | "system_user" | "rate_limited" | "offline" | "session_ended" |
+//       "probably_done" | "server" | "unknown".
+// `retryable` means "outcome unknown: retry with the same
+// Idempotency-Key"; after any other failure the caller must use a new key.
+// `isRetry` is true when this request reused the key of an earlier attempt whose
+// outcome was unknown; a 401 then means "probably done".
+
+// Pull open-job ids (and optional title / scheduled_at) out of a 409
+// OPEN_JOBS_ASSIGNED body. Looks at error.job_ids, error.jobs, and the same
+// fields at the top level, because normalizeError hoists them and a server
+// might send either shape. Dedupes by id and ignores junk.
+
+function readCount(source, keys) {
+  if (!source || typeof source !== "object") return null;
+  for (const key of keys) {
+    const n = Number(source[key]);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+// Final contract: counts only. Open means Pending, Assigned or In Progress.
+export function parseOpenJobsCounts(data) {
+  const rawError = data?.error && typeof data.error === "object" ? data.error : {};
+  const sources = [data, rawError];
+  const keysJobs = ["open_jobs_count", "openJobsCount", "open_jobs", "count"];
+  const keysSeries = ["recurring_series_count", "recurringSeriesCount"];
+  let jobs = null;
+  let series = null;
+  for (const src of sources) {
+    if (jobs == null) jobs = readCount(src, keysJobs);
+    if (series == null) series = readCount(src, keysSeries);
+  }
+  return { openJobsCount: jobs, recurringSeriesCount: series };
+}
+
+export function describeOpenJobsAssignedMessage(data) {
+  const { openJobsCount: n, recurringSeriesCount: m } = parseOpenJobsCounts(data);
+  const hasN = typeof n === "number" && n > 0;
+  const hasM = typeof m === "number" && m > 0;
+  if (!hasN && !hasM) {
+    return ACCOUNT_DELETION_MESSAGES.openJobsFallback;
+  }
+  const parts = [];
+  if (hasN) parts.push(n === 1 ? "1 open job" : `${n} open jobs`);
+  if (hasM) parts.push(m === 1 ? "1 recurring series" : `${m} recurring series`);
+  if (parts.length === 2) {
+    return `You have ${parts[0]} and ${parts[1]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
+  }
+  return `You have ${parts[0]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
+}
+
+export function describeAccountDeletionFailure(result, { isRetry = false } = {}) {
+  const m = ACCOUNT_DELETION_MESSAGES;
+  if (result?.ok) return { kind: "ok", message: "", retryable: false };
+  const status = result?.status;
+  const code = String(result?.data?.errorCode || result?.data?.code || "");
+  if (status === 0 || status == null) {
+    return { kind: "offline", message: m.networkLost, retryable: true };
+  }
+  if (status === 401) {
+    if (isRetry) return { kind: "probably_done", message: "", retryable: false };
+    return { kind: "session_ended", message: m.sessionEnded, retryable: false };
+  }
+  if (status === 422 && code === "REAUTH_FAILED") {
+    return { kind: "wrong_password", message: m.wrongPassword, retryable: false };
+  }
+  if (status === 409 && code === "LAST_ADMIN") {
+    return { kind: "last_admin", message: m.lastAdmin, retryable: false };
+  }
+  if (status === 409 && code === "REAUTH_UNAVAILABLE") {
+    return { kind: "sso_unavailable", message: m.ssoUnavailable, retryable: false };
+  }
+  if (status === 409 && code === "OPEN_JOBS_ASSIGNED") {
+    return {
+      kind: "open_jobs",
+      message: describeOpenJobsAssignedMessage(result?.data),
+      retryable: false,
+    };
+  }
+  if (status === 403 && code === "SYSTEM_USER") {
+    return { kind: "system_user", message: m.systemUser, retryable: false };
+  }
+  if (status === 429) {
+    return {
+      kind: "rate_limited",
+      message: m.tooManyAttempts,
+      retryable: false,
+      retryAfter: result?.retryAfter ?? null,
+    };
+  }
+  if (status >= 500) {
+    return { kind: "server", message: m.server, retryable: true };
+  }
+  return { kind: "unknown", message: m.generic, retryable: false };
+}
+
 export function createV1Api(
   request = (path, init) => apiClient.request(path, init),
 ) {
@@ -252,6 +494,7 @@ export function createV1Api(
       idempotencyKey,
       timeout = 8000,
       headers = {},
+      noRefreshOn401,
     } = {},
   ) {
     const controller = new AbortController();
@@ -270,6 +513,7 @@ export function createV1Api(
         headers: finalHeaders,
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
+        ...(noRefreshOn401 ? { noRefreshOn401: true } : {}),
       });
       const text = res.status === 204 ? "" : await res.text();
       let data;
@@ -614,6 +858,36 @@ export function createV1Api(
         ...opts,
       }),
     headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),
+
+    // Best-effort (S6). No body; skipped by the wipe when no local token is stored.
+    deletePushToken: () => call("/v1/devices/push-token", { method: "DELETE", timeout: 5000 }),
+
+    // POST /v1/me/account-deletion (contract above). Resolves to
+    // { ok, status, data }; a network error or timeout resolves to status 0
+    // (never throws). Pass the same idempotencyKey and isRetry: true to retry after
+    // status 0 or 5xx; a retry's 401 is returned as-is (no refresh, no sign-out).
+    async deleteMyAccount(
+      { password, confirm } = {},
+      { idempotencyKey, isRetry = false } = {},
+    ) {
+      const body = pickFields({ password, confirm }, BODY_FIELDS.accountDeletion);
+      const key = idempotencyKey || newDeletionIdempotencyKey();
+      try {
+        return await call(ACCOUNT_DELETION_PATH, {
+          method: "POST",
+          body,
+          idempotencyKey: key,
+          timeout: ACCOUNT_DELETION_TIMEOUT_MS,
+          noRefreshOn401: Boolean(isRetry),
+        });
+      } catch (error) {
+        return {
+          ok: false,
+          status: 0,
+          data: { error: "Network error", errorCode: "NETWORK" },
+        };
+      }
+    },
 
     // --- line items and inventory
     searchInventory: (search, limit = 20) =>
