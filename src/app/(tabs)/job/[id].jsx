@@ -44,6 +44,7 @@ import {
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
+import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
@@ -85,7 +86,8 @@ export default function JobDetailScreen() {
     },
     refetchInterval: 15_000,
   });
-  const isClockedIn = !!workStatusQuery.data?.isClockedIn;
+  const clockStatus = clockInStatus(workStatusQuery.data);
+  const isClockedIn = clockStatus === CLOCK_IN;
 
   // Add offline sync functionality
   const {
@@ -126,7 +128,15 @@ export default function JobDetailScreen() {
   const { updating, updateJobStatus, toggleChecklistItem } = useJobActions(
     job,
     fetchJobDetail,
-    { startTimer, stopTimer, isClockedIn, isOnline, queueChecklistUpdate },
+    {
+      startTimer,
+      stopTimer,
+      isClockedIn,
+      clockStatus,
+      refetchWorkStatus: workStatusQuery.refetch,
+      isOnline,
+      queueChecklistUpdate,
+    },
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {

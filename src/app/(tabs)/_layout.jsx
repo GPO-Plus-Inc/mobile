@@ -18,6 +18,7 @@ import useBranding from "@/utils/useBranding";
 import { useAuthStore } from "@/utils/auth/store";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
+import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
 
 export default function TabLayout() {
   const { accent } = useBranding();
@@ -44,7 +45,7 @@ export default function TabLayout() {
     refetchInterval: 15_000,
   });
 
-  const isClockedIn = !!workStatusQuery.data?.isClockedIn;
+  const isClockedIn = clockInStatus(workStatusQuery.data) === CLOCK_IN;
   useLocationTracking(null, isClockedIn);
 
   if (!isReady || !isAuthenticated || !isStaffRole(user?.role)) {

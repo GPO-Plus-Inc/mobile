@@ -26,7 +26,10 @@ export function getStatusActions(job, checklist, updateJobStatus) {
   console.log("Getting status actions for job status:", job.status);
 
   switch (job.status) {
+    // "assigned" is the contract status (JobSummary.status enum) for a job given to a
+    // technician, the normal state. "scheduled" is the legacy alias the app still sends on pause.
     case "pending":
+    case "assigned":
     case "scheduled":
       return [
         {
