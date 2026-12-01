@@ -27,6 +27,7 @@ import {
   MapPin,
 } from "lucide-react-native";
 import { useState } from "react";
+import { filterActivityMetadata } from "@/utils/activityMetadata";
 
 // Map icon names to components
 const iconMap = {
@@ -65,6 +66,9 @@ export function ActivityTimeline({
     const display = getActivityDisplay(item.activity_type);
     const IconComponent = iconMap[display.icon] || Activity;
     const isLast = index === activities.length - 1;
+    const metadataEntries = Object.entries(
+      filterActivityMetadata(item.metadata),
+    );
 
     return (
       <View style={{ flexDirection: "row", marginBottom: isLast ? 0 : 16 }}>
@@ -155,8 +159,8 @@ export function ActivityTimeline({
               </Text>
             )}
 
-            {/* Show metadata if available */}
-            {item.metadata && Object.keys(item.metadata).length > 0 && (
+            {/* Show allowlisted metadata only (no Zoho/billing fields in v1) */}
+            {metadataEntries.length > 0 && (
               <View
                 style={{
                   marginTop: 8,
@@ -165,20 +169,16 @@ export function ActivityTimeline({
                   borderRadius: 6,
                 }}
               >
-                {Object.entries(item.metadata).map(([key, value], idx) => (
+                {metadataEntries.map(([key, value], idx) => (
                   <Text
-                    key={idx}
+                    key={key}
                     style={{
                       fontSize: 11,
                       color: "#6B7280",
-                      marginBottom:
-                        idx === Object.keys(item.metadata).length - 1 ? 0 : 2,
+                      marginBottom: idx === metadataEntries.length - 1 ? 0 : 2,
                     }}
                   >
-                    {key}:{" "}
-                    {typeof value === "object"
-                      ? JSON.stringify(value)
-                      : String(value)}
+                    {key}: {String(value)}
                   </Text>
                 ))}
               </View>
