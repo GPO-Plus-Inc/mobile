@@ -35,7 +35,8 @@ export function isDeletionAttemptInFlight() {
 }
 
 export async function markDeletionStarted() {
-  const existing = await readDeletionMarker();
+  // An unreadable marker must not stop a deletion from recording its own marker.
+  const existing = (await readDeletionMarkerSafe()).marker;
   const payload = {
     startedAt: existing?.startedAt || new Date().toISOString(),
     failedSteps: existing?.failedSteps || [],
@@ -48,19 +49,37 @@ export async function markDeletionStarted() {
   return payload;
 }
 
+// Tri-state (L1):
+//   - present:    resolves to the marker object. A stored value that is not valid JSON still counts as
+//                 present (a marker exists, its details are unknown), never as absent.
+//   - absent:     resolves to null.
+//   - unreadable: REJECTS (SecureStore threw, e.g. a locked keychain). The caller cannot tell whether a
+//                 deletion is pending and must keep data / not guess; see signOutCleanup and
+//                 resolvePendingDeletion. Use readDeletionMarkerSafe() where "unknown" is fine.
 export async function readDeletionMarker() {
+  const raw = await SecureStore.getItemAsync(PENDING_DELETION_KEY, options);
+  if (!raw) return null;
   try {
-    const raw = await SecureStore.getItemAsync(PENDING_DELETION_KEY, options);
-    if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
+    if (parsed && typeof parsed === "object") return parsed;
   } catch {
-    return null;
+    // fall through: present but malformed
+  }
+  return { startedAt: null, failedSteps: [] };
+}
+
+// Same as readDeletionMarker but never rejects: { state: "present" | "absent" | "unreadable", marker }.
+export async function readDeletionMarkerSafe() {
+  try {
+    const marker = await readDeletionMarker();
+    return marker ? { state: "present", marker } : { state: "absent", marker: null };
+  } catch {
+    return { state: "unreadable", marker: null };
   }
 }
 
 export async function recordWipeFailures(failedSteps) {
-  const existing = (await readDeletionMarker()) || {
+  const existing = (await readDeletionMarkerSafe()).marker || {
     startedAt: new Date().toISOString(),
   };
   await SecureStore.setItemAsync(
@@ -90,7 +109,9 @@ export async function resolvePendingDeletion({
   probeRefresh,
   wipe,
 } = {}) {
-  const marker = await readDeletionMarker();
+  // L1: an unreadable marker is "cannot tell": do nothing destructive, retry on a later start.
+  const { state, marker } = await readDeletionMarkerSafe();
+  if (state === "unreadable") return { action: "unknown" };
   if (!marker) return { action: "none" };
   if (typeof probeRefresh !== "function") return { action: "unknown" };
   let probe;
@@ -125,8 +146,8 @@ export async function resolvePendingDeletion({
       }
     }
     // wipe itself clears the marker when the critical steps succeed (S5).
-    const still = await readDeletionMarker();
-    return { action: still ? "unknown" : "wiped" };
+    const after = await readDeletionMarkerSafe();
+    return { action: after.state === "absent" ? "wiped" : "unknown" };
   }
   return { action: "unknown" };
 }
