@@ -13,6 +13,7 @@ import { initCrashReporting, setCrashUser, wrapRoot } from "@/utils/crashReporti
 import { resolvePendingDeletion } from "@/utils/pendingDeletion";
 import { wipeLocalData } from "@/utils/wipeLocalData";
 import { markWipeComplete } from "@/utils/wipeComplete";
+import { onForcedSignOut } from "@/utils/onForcedSignOut";
 
 // No-op unless EXPO_PUBLIC_SENTRY_DSN is set.
 initCrashReporting();
@@ -33,26 +34,10 @@ function RootLayout() {
   }, [initiate]);
 
   useEffect(() => {
-    return apiClient.subscribeForcedSignOut(async (pending) => {
-      useAuthStore.getState().clearAuth();
-      // forceSignOut already resolved the marker while the refresh token
-      // still existed. Trust that result. A second resolve after the token
-      // wipe must not treat a missing refresh token as proof of deletion.
-      if (pending?.action === "wiped") {
-        markWipeComplete();
-        router.replace({ pathname: "/account-deleted", params: { variant: "probably" } });
-        return;
-      }
-      const result = await resolvePendingDeletion({
-        probeRefresh: () => apiClient.probeRefresh(),
-        wipe: wipeLocalData,
-      });
-      if (result.action === "wiped") {
-        markWipeComplete();
-        router.replace({ pathname: "/account-deleted", params: { variant: "probably" } });
-        return;
-      }
-      router.replace("/sign-in-required");
+    return apiClient.subscribeForcedSignOut((pending) => {
+      // S7-1: use the result forceSignOut already computed. Do not resolve
+      // again after the tokens are gone.
+      onForcedSignOut(pending);
     });
   }, []);
 
