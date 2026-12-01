@@ -1,5 +1,5 @@
 import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
-import { isSameApiOrigin } from "./environments";
+import { getApiEnvironment, isSameApiOrigin } from "./environments";
 import { AuthRequiredError } from "./errors";
 import { parseFeatureFlags, parseProfile } from "./session";
 import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
@@ -53,7 +53,28 @@ function bearerForUrl(accessToken, url, baseUrl) {
 // Capture the platform fetch at module load, before src/__create/polyfills
 // replaces globalThis.fetch with the app wrapper. Using the live global at
 // request time would recurse through that wrapper.
-const defaultFetch = globalThis.fetch.bind(globalThis);
+const platformFetch = globalThis.fetch.bind(globalThis);
+
+export const STAGE_SERVER_UNAVAILABLE_MESSAGE =
+  "Stage server not available. The stage API (stage-api.prismplus.ai) is not reachable right now. Nothing was sent to production.";
+
+// Fail closed in stage mode: when the stage API cannot be reached (for
+// example its DNS record does not exist yet) surface a clear message. The
+// request is never retried against any other origin. Production mode and
+// injected fetch implementations (tests) are untouched.
+async function defaultFetch(input, init) {
+  try {
+    return await platformFetch(input, init);
+  } catch (error) {
+    if (getApiEnvironment() === "stage" && error instanceof TypeError) {
+      const unavailable = new Error(STAGE_SERVER_UNAVAILABLE_MESSAGE);
+      unavailable.name = "StageServerUnavailableError";
+      unavailable.cause = error;
+      throw unavailable;
+    }
+    throw error;
+  }
+}
 
 function getRawFetch(fetchImpl) {
   return fetchImpl || defaultFetch;
