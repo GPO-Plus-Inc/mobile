@@ -26,8 +26,18 @@ describe("QA 0020: app config", () => {
     const s = JSON.stringify(app);
     expect(s).not.toMatch(/xyz\.create|CreateExpoEnvironment|Anything/i);
   });
-  test("android permissions empty and RECORD_AUDIO blocked", () => {
-    expect(app.android.permissions).toEqual([]);
+  test("android permissions are exactly the PR #2 location+camera set; RECORD_AUDIO blocked and never granted", () => {
+    // Integration reconcile: PR #14 pinned permissions to [] (branding-only); PR #2 adds the
+    // declared location/camera permissions. Audio must still never be requested.
+    expect(app.android.permissions).toEqual([
+      "android.permission.ACCESS_COARSE_LOCATION",
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.ACCESS_BACKGROUND_LOCATION",
+      "android.permission.FOREGROUND_SERVICE",
+      "android.permission.FOREGROUND_SERVICE_LOCATION",
+      "android.permission.CAMERA",
+    ]);
+    expect(app.android.permissions).not.toContain("android.permission.RECORD_AUDIO");
     expect(app.android.blockedPermissions).toContain("android.permission.RECORD_AUDIO");
   });
   test("icon/adaptive/splash/favicon point at existing PNGs with the expected shape", () => {
