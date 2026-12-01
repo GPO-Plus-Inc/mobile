@@ -117,8 +117,10 @@ describe("QA 0024 route wiring", () => {
     const hits = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(jsx?|tsx?)$/.test(e.name) && /account\/delete["'`]/.test(fs.readFileSync(p, "utf8"))) hits.push(path.relative(ROOT, p)); } };
     walk(path.join(ROOT, "src"));
-    // settings.jsx pushes the route; _layout.jsx only registers the Stack.Screen.
-    expect(hits.sort()).toEqual(["src/app/(tabs)/settings.jsx", "src/app/_layout.jsx"]);
+    // settings.jsx pushes the route; _layout.jsx only registers the Stack.Screen (and lets a locked-out
+    // account through); sign-in-required.jsx is the lockout screen's Delete account button (secfix:
+    // a locked-out role must be able to delete its account).
+    expect(hits.sort()).toEqual(["src/app/(tabs)/settings.jsx", "src/app/_layout.jsx", "src/app/sign-in-required.jsx"]);
   });
   test("contract fixture and src/api/v1.js agree on path, confirm word and body fields", () => {
     const c = require("../../__fixtures__/account-deletion-contract");
