@@ -18,7 +18,7 @@ When this app lives in the Prism monorepo, these files are under `apps/mobile/`.
 - `eas.json` submit profile `production` — Google Play `internal` track, `releaseStatus: draft`. There is no `serviceAccountKeyPath` in the repo. EAS Submit uses the Google service account key uploaded under **eas credentials > Android > Google Service Account key for submissions**.
 - CI workflow (GitHub Actions syntax) at `ci/monorepo-root/.github/workflows/mobile-android.yml`. Copy it to the monorepo root as `.github/workflows/mobile-android.yml`.
 
-Expo owner and EAS `projectId` stay TODOs in `app.json` (`extra.prismIdentityTodos`). Platform confirms them before any EAS or store record is created.
+Expo owner and EAS `projectId` stay TODOs, tracked in `docs/IDENTITY_TODOS.md` (not in the shipped manifest). Platform confirms them before any EAS or store record is created.
 
 ## Origin CI
 

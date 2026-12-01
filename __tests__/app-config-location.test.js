@@ -46,3 +46,14 @@ describe("app.json location + branding union (F1)", () => {
     expect(app.plugins.some((x) => (Array.isArray(x) ? x[0] : x) === "expo-video")).toBe(false);
   });
 });
+
+describe("shipped manifest carries no internal TODO text (#2 / F11)", () => {
+  test("extra.prismIdentityTodos is gone and TODO notes live in docs/IDENTITY_TODOS.md", () => {
+    expect((app.extra || {}).prismIdentityTodos).toBeUndefined();
+    expect(JSON.stringify(app.extra || {})).not.toMatch(/TODO|Platform & DevOps/);
+    expect(fs.existsSync(path.join(__dirname, "../docs/IDENTITY_TODOS.md"))).toBe(true);
+  });
+  test("extra.router is preserved", () => {
+    expect(app.extra.router).toEqual({ origin: false });
+  });
+});
