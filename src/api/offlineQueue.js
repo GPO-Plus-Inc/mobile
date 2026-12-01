@@ -182,6 +182,14 @@ export async function executeOperation(op, api, deps) {
           ),
       });
     }
+    case "planogram_cell":
+      // 404/409 (JOB_COMPLETED, IDEMPOTENCY_CONFLICT)/403/422 drop; 5xx and network retry.
+      return api.updatePlanogramCell(
+        d.jobId,
+        d.cellId,
+        { status: d.status, note: d.note },
+        key,
+      );
     case "api_call": {
       const doc = jobIdFromEndpoint(op.endpoint);
       if (!doc) return bad(`No /v1 route for ${op.endpoint}`);

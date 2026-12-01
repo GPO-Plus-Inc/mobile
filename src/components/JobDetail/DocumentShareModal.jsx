@@ -21,7 +21,15 @@ import {
   Download,
 } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { v1, describeFailure } from "@/api/v1";
+import { newIdempotencyKey } from "@/api/client";
+import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
+import {
+  PDF_DOWNLOAD_ENABLED,
+  SMS_DOCUMENT_SHARE_ENABLED,
+  mockOnlyRoutesEnabled,
+} from "@/utils/featureLocks";
 
 export function DocumentShareModal({
   visible,
@@ -31,6 +39,7 @@ export function DocumentShareModal({
   clientPhone = "",
   clientEmail = "",
   clientName = "",
+  jobId,
   onDocumentShared, // callback for activity logging
 }) {
   const insets = useSafeAreaInsets();
@@ -38,6 +47,7 @@ export function DocumentShareModal({
   const [recipient, setRecipient] = useState("");
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
+  const idemKey = useRef(newIdempotencyKey());
 
   const documentInfo = {
     "service-report": {
@@ -85,26 +95,22 @@ export function DocumentShareModal({
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.trim())) {
+      Alert.alert("Error", "Please enter a valid email address.");
+      return;
+    }
+
     setSending(true);
     try {
-      const response = await fetch("/api/send-document", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          documentType: documentType,
-          documentId: document?.id,
-          method: sendingMethod,
-          recipient: recipient.trim(),
-          message: message.trim(),
-          clientName: clientName,
-        }),
-      });
+      // Strict /v1 body: { documentId, channel: "email", to }. One key per open
+      // dialog, so a retry after a 502 reuses it.
+      const result = await v1.sendDocument(
+        { documentId: document?.id, to: recipient.trim() },
+        { idempotencyKey: idemKey.current },
+      );
 
-      const result = await response.json();
-
-      if (result.success) {
+      if (result.ok && result.data?.success !== false) {
+        idemKey.current = newIdempotencyKey();
         // Call activity logging callback if provided
         onDocumentShared?.(
           documentType,
@@ -119,7 +125,7 @@ export function DocumentShareModal({
           [{ text: "OK", onPress: onClose }],
         );
       } else {
-        throw new Error(result.error || "Failed to send document");
+        throw new Error(describeFailure(result, "sending documents").message);
       }
     } catch (error) {
       console.error("Error sending document:", error);
@@ -132,37 +138,25 @@ export function DocumentShareModal({
     }
   };
 
+  // Open the signed pdf_url (no Bearer). The list is read fresh right before, and
+  // an expired link is refetched once.
   const handleDownload = async () => {
     try {
       setSending(true);
-
-      const pdfEndpoint =
-        documentType === "service-report"
-          ? `/api/service-reports/${document?.id}/pdf`
-          : `/api/invoices/${document?.id}/pdf`;
-
-      // For mobile, we'll open the PDF in the browser
-      const fullUrl = `${process.env.EXPO_PUBLIC_BASE_URL}${pdfEndpoint}`;
-
-      // You might want to use expo-sharing or expo-file-system here for better file handling
-      Alert.alert(
-        "Download PDF",
-        "The PDF will open in your browser where you can download or share it.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Open PDF",
-            onPress: () => {
-              // Open in browser - you might want to use Linking.openURL here
-              console.log("Opening PDF URL:", fullUrl);
-              Alert.alert("PDF Ready", `PDF URL: ${fullUrl}`);
-            },
-          },
-        ],
-      );
+      const result = await openDocumentPdf({
+        kind: documentType === "invoice" ? "invoice" : "service-report",
+        id: document?.id,
+        list: () =>
+          documentType === "invoice"
+            ? v1.listInvoices(jobId)
+            : v1.listServiceReports(jobId),
+        open: linkingOpen,
+        probe: headProbe,
+      });
+      if (!result.ok) Alert.alert("PDF", result.error);
     } catch (error) {
-      console.error("Error downloading PDF:", error);
-      Alert.alert("Error", "Failed to download PDF");
+      console.error("Error opening PDF:", error);
+      Alert.alert("Error", "Failed to open the PDF.");
     } finally {
       setSending(false);
     }
@@ -180,7 +174,7 @@ export function DocumentShareModal({
     onClose();
   };
 
-  if (!visible) return null;
+  if (!visible || !mockOnlyRoutesEnabled()) return null;
 
   return (
     <Modal
@@ -343,7 +337,8 @@ export function DocumentShareModal({
                   </View>
                 </TouchableOpacity>
 
-                {/* SMS Option */}
+                {SMS_DOCUMENT_SHARE_ENABLED && (
+                
                 <TouchableOpacity
                   onPress={() => handleMethodSelect("sms")}
                   style={{
@@ -383,8 +378,10 @@ export function DocumentShareModal({
                     </Text>
                   </View>
                 </TouchableOpacity>
+                )}
 
-                {/* Download Option */}
+                {PDF_DOWNLOAD_ENABLED && (
+                
                 <TouchableOpacity
                   onPress={handleDownload}
                   disabled={sending}
@@ -430,6 +427,7 @@ export function DocumentShareModal({
                     </Text>
                   </View>
                 </TouchableOpacity>
+                )}
               </View>
             ) : (
               /* Send Form */

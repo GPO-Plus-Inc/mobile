@@ -29,6 +29,10 @@ export const BODY_FIELDS = {
   lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
   checklistItem: ["id", "type", "title", "required", "is_completed"],
 };
+export const CELL_ID_RE = /^r\d+c\d+$/;
+export const CELL_STATUSES = ["pending", "done", "issue"];
+export const MAX_CELL_NOTE = 500;
+
 export function pickFields(obj, keys) {
   const out = {};
   for (const k of keys) {
@@ -47,6 +51,16 @@ function dayRange(from, to) {
 
 const jid = (id) => encodeURIComponent(String(id));
 
+// details[].code: the mock says unknown_field, the real API still sends zod's
+// unrecognized_keys until Security maps it. Accept both as "unknown_field".
+// details[].path may be a string or a zod path array.
+export function normalizeDetail(d) {
+  if (!d || typeof d !== "object") return d;
+  const code = d.code === "unrecognized_keys" ? "unknown_field" : d.code;
+  const path = Array.isArray(d.path) ? d.path.join(".") : d.path;
+  return { ...d, code, path };
+}
+
 // Error shapes: the single v1.2.6 envelope
 // { error: { code, message, details: [{ code, path, message? }] } }
 // (a top-level success:false / code / message may repeat it and is ignored), a
@@ -59,7 +73,9 @@ export function normalizeError(data) {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
-      errorDetails: Array.isArray(data.error.details) ? data.error.details : [],
+      errorDetails: Array.isArray(data.error.details)
+        ? data.error.details.map(normalizeDetail)
+        : [],
     };
   }
   if (typeof data.error === "string") return data;
@@ -86,6 +102,9 @@ export function adaptJob(job) {
   return {
     ...job,
     // actual_start/actual_end are null on older jobs; keep them null, never undefined.
+    // job_type is the stored value (service or delivery); never assume "service".
+    job_type: job.job_type ?? null,
+    planogram_id: job.planogram_id ?? null,
     actual_start: job.actual_start ?? null,
     actual_end: job.actual_end ?? null,
     job_address: job.job_address ?? job.address ?? loc.address ?? null,
@@ -104,6 +123,53 @@ export function adaptJob(job) {
     client_contact_name: contactName || null,
     access_notes: loc.notes ?? null,
   };
+}
+
+// Integration failures (v1.2.2): 409 NOT_CONFIGURED / NOT_CONNECTED are not
+// retryable and show the server's message; 502 UPSTREAM_ERROR is retryable
+// with a friendly message. Returns { message, retryable }.
+export function describeFailure(result, what = "that") {
+  const status = result?.status;
+  const code = result?.data?.errorCode;
+  const server = result?.data?.error;
+  if (
+    status === 409 &&
+    /^(INTEGRATION_)?NOT_(CONFIGURED|CONNECTED)$/.test(String(code))
+  ) {
+    return { message: server || "This isn't set up yet.", retryable: false };
+  }
+  if (status === 502 || /^(INTEGRATION_)?UPSTREAM_ERROR$/.test(String(code))) {
+    return {
+      message: `We couldn't reach the service for ${what} right now. Please try again in a moment.`,
+      retryable: true,
+    };
+  }
+  if (status === 429 || status >= 500 || status === 0) {
+    return { message: server || "Something went wrong. Please try again.", retryable: true };
+  }
+  return { message: server || "Request failed", retryable: false };
+}
+
+// v1.2.7 document list items: { id, status, number, created_at, total: {amount,currency}|null,
+// pdf_url }. The old screens read report_number / invoice_number / created_at / total, so
+// map to those. The id-derived number is only a fallback when `number` is null.
+const shortId = (id) => String(id || "").slice(-6).toUpperCase();
+export function adaptDocuments(list, kind) {
+  return (list?.documents || []).map((d) => {
+    const fallback = kind === "invoice" ? `INV-${shortId(d.id)}` : `SR-${shortId(d.id)}`;
+    const number = d.number ?? fallback;
+    const amount = d.total?.amount;
+    return {
+      ...d,
+      ...(kind === "invoice"
+        ? { invoice_number: number }
+        : { report_number: number }),
+      created_at: d.created_at ?? null,
+      total: amount != null ? Number(amount) : null,
+      currency: d.total?.currency ?? null,
+      pdf_url: d.pdf_url ?? null,
+    };
+  });
 }
 
 export function adaptActivity(a) {
@@ -476,6 +542,61 @@ export function createV1Api(
       }
       return r;
     },
+
+    // --- documents, services, notifications, branding, planograms (thin v1 reads)
+    async listServiceReports(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/service-reports`);
+      if (r.ok) r.data = { ...r.data, reports: adaptDocuments(r.data, "report") };
+      return r;
+    },
+    async listInvoices(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/invoices`);
+      if (r.ok) r.data = { ...r.data, invoices: adaptDocuments(r.data, "invoice") };
+      return r;
+    },
+    listServices: () => call("/v1/services"),
+    getNotificationSettings: () => call("/v1/admin/notifications"),
+    // Optional strict snake_case body (v1.2.7). estimated_arrival: ISO 8601 with a zone,
+    // in the future, within 24 h. template_key: on_my_way | running_late. Free text is
+    // not supported.
+    notifyOnWay(jobId, fields = {}, opts = {}) {
+      const body = pickFields(fields, ["estimated_arrival", "template_key"]);
+      return call(`/v1/jobs/${jid(jobId)}/notify-on-way`, {
+        method: "POST",
+        ...(Object.keys(body).length ? { body } : {}),
+        ...opts,
+      });
+    },
+    getOrganization: () => call("/v1/organization"),
+    // channel is email only in v1; `to` is optional.
+    sendDocument: ({ documentId, to }, opts = {}) =>
+      call("/v1/send-document", {
+        method: "POST",
+        body: { documentId, channel: "email", ...(to ? { to } : {}) },
+        ...opts,
+      }),
+    pdfPath: (kind, id) =>
+      kind === "invoice"
+        ? `/v1/invoices/${jid(id)}/pdf`
+        : `/v1/service-reports/${jid(id)}/pdf`,
+    getClient: (clientId) => call(`/v1/clients/${jid(clientId)}`),
+    getPlanogram: (planogramId) =>
+      call(`/v1/inventory/planograms/${jid(planogramId)}`),
+    // v1.2.7 read-only grid for a job: { planogram_id, cells: [...] }. No write route yet.
+    getJobPlanogram: (jobId) => call(`/v1/jobs/${jid(jobId)}/planogram`),
+    // v1.2.8: set one cell. cellId is r<row>c<col>. Body is strict {status, note?}: leaving
+    // note out keeps the earlier note. Idempotency-Key is required (missing key: 422).
+    updatePlanogramCell(jobId, cellId, fields, opts = {}) {
+      if (!CELL_ID_RE.test(String(cellId))) {
+        return Promise.resolve({ ok: false, status: 422, data: { error: "Invalid cell." } });
+      }
+      return call(
+        `/v1/jobs/${jid(jobId)}/planogram/cells/${encodeURIComponent(cellId)}`,
+        { method: "PUT", body: pickFields(fields, ["status", "note"]), ...opts },
+      );
+    },
+    getPlanogramProgress: (jobId) =>
+      call(`/v1/jobs/${jid(jobId)}/planogram-progress`),
 
     // --- user settings, documents, connectivity
     getUserSettings: () => call("/v1/user/settings"),

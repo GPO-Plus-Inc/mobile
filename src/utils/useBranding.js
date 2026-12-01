@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { fetchWithAuth } from "@/utils/fetcher";
+import { v1 } from "@/api/v1";
 
 const STORAGE_KEY = "branding:v1";
 
@@ -30,11 +30,10 @@ export default function useBranding() {
     queryKey: ["branding"],
     queryFn: async () => {
       try {
-        const { ok, data } = await fetchWithAuth("/api/admin/organization", {
-          timeout: 8000,
-        });
+        const { ok, data } = await v1.getOrganization();
         if (!ok) return cached || {};
-        const branding = data?.organization || {};
+        // /v1/organization is the organization itself (flat), not { organization }.
+        const branding = data || {};
         try {
           await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(branding));
         } catch {}

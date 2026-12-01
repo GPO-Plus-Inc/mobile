@@ -637,7 +637,7 @@ export function InventorySection({
                     }}
                   >
                     Service Report •{" "}
-                    {new Date(report.created_at).toLocaleDateString()}
+                    {report.created_at ? new Date(report.created_at).toLocaleDateString() : ""}
                   </Text>
                 </View>
               </View>
@@ -683,7 +683,7 @@ export function InventorySection({
                     }}
                   >
                     Invoice • ${parseFloat(invoice.total || 0).toFixed(2)} •{" "}
-                    {new Date(invoice.created_at).toLocaleDateString()}
+                    {invoice.created_at ? new Date(invoice.created_at).toLocaleDateString() : ""}
                   </Text>
                 </View>
               </View>

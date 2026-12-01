@@ -1,3 +1,4 @@
+import { SALES_TAB_ENABLED } from "./featureLocks";
 /**
  * Staff tab gating for the v1 Technician app.
  * Visibility comes from GET /v1/me (role, permissions) plus GET /v1/bootstrap
@@ -120,6 +121,11 @@ export function getVisibleStaffTabs({
   }
   if (hasPermission(permissions, ["dsd", "scanner"])) {
     visible.scanner = true;
+  }
+
+  // Sales has no /v1 routes in contract v1.2.6, so it stays off (featureLocks).
+  if (!SALES_TAB_ENABLED) {
+    visible.sales = false;
   }
 
   // Schedule ships switched off for v1, even if a permission would allow it.

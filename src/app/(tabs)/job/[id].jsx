@@ -35,9 +35,14 @@ import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
 import { useQuery } from "@tanstack/react-query";
-import PlanogramSection from "@/components/JobDetail/PlanogramSection";
+import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
-import { EQUIPMENT_AI_ENABLED } from "@/utils/featureLocks";
+import {
+  EQUIPMENT_AI_ENABLED,
+  PDF_DOWNLOAD_ENABLED,
+  mockOnlyRoutesEnabled,
+} from "@/utils/featureLocks";
+import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 
 export default function JobDetailScreen() {
@@ -88,6 +93,7 @@ export default function JobDetailScreen() {
     queueLocationUpdate,
     queuePhotoUpload,
     queueSignatureUpload,
+    queuePlanogramCell,
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
@@ -122,7 +128,10 @@ export default function JobDetailScreen() {
     { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
-  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail);
+  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
+    isOnline,
+    queuePhotoUpload,
+  });
 
   const {
     showSignatureModal,
@@ -132,7 +141,10 @@ export default function JobDetailScreen() {
     handleSignature,
     openSignatureModal,
     closeSignatureModal,
-  } = useSignatureCapture(job, fetchJobDetail);
+  } = useSignatureCapture(job, fetchJobDetail, {
+    isOnline,
+    queueSignatureUpload,
+  });
 
   const {
     lineItems,
@@ -408,12 +420,29 @@ export default function JobDetailScreen() {
     }
   };
 
+  // With the PDF lock on, a tap opens the signed pdf_url (list read fresh, expired
+  // link refetched once). Otherwise the in-app viewer opens as before.
+  const openPdf = async (kind, doc) => {
+    const result = await openDocumentPdf({
+      kind,
+      id: doc.id,
+      list: () =>
+        kind === "invoice" ? v1.listInvoices(id) : v1.listServiceReports(id),
+      open: linkingOpen,
+      probe: headProbe,
+    });
+    if (!result.ok) Alert.alert("PDF", result.error);
+  };
+  const pdfOpensOnTap = PDF_DOWNLOAD_ENABLED && mockOnlyRoutesEnabled();
+
   const handleViewServiceReport = (report) => {
+    if (pdfOpensOnTap) return openPdf("service-report", report);
     setSelectedServiceReport(report);
     setShowServiceReportViewer(true);
   };
 
   const handleViewInvoice = (invoice) => {
+    if (pdfOpensOnTap) return openPdf("invoice", invoice);
     setSelectedInvoice(invoice);
     setShowInvoiceViewer(true);
   };
@@ -517,7 +546,14 @@ export default function JobDetailScreen() {
         <JobInfo job={job} />
 
         {/* Show Planogram ONLY for DSD drivers */}
-        {role === "dsd" && <PlanogramSection job={job} />}
+        {role === "dsd" && (
+          <PlanogramSection
+            job={job}
+            canEdit={canEditPlanogram(user?.permissions, job)}
+            isOnline={isOnline}
+            queueCellUpdate={queuePlanogramCell}
+          />
+        )}
 
         {/* Equipment & Assets hidden for DSD */}
         {EQUIPMENT_AI_ENABLED && role !== "dsd" && (
@@ -593,7 +629,9 @@ export default function JobDetailScreen() {
       <ActionButtons
         statusActions={statusActions}
         updating={updating}
-        onNotifyOnTheWay={handleOpenOnTheWayModal}
+        onNotifyOnTheWay={
+          mockOnlyRoutesEnabled() ? handleOpenOnTheWayModal : undefined
+        }
         job={job}
       />
 
@@ -646,6 +684,7 @@ export default function JobDetailScreen() {
         clientPhone={job?.client_phone}
         clientEmail={job?.client_email}
         clientName={job?.client_name}
+        jobId={id}
         onDocumentShared={handleDocumentShared}
       />
 
