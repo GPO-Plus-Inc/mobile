@@ -8,6 +8,9 @@ import {
   User,
 } from "lucide-react-native";
 import { useEffect } from "react";
+// TODO(push): expo-notifications was removed from package.json (it added POST_NOTIFICATIONS,
+// RECEIVE_BOOT_COMPLETED and firebase-messaging). This legacy customer layout is not routed or
+// bundled; re-add the package (and decide those permissions) when push ships.
 import * as Notifications from "expo-notifications";
 import { Platform, View, Text } from "react-native";
 import { useAuth } from "@/utils/auth/useAuth";
