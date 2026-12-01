@@ -130,11 +130,11 @@ describe("QA 0021 (c): every key useActivityLog writes still renders", () => {
       "notificationType", "photoType", "photoUrl", "quantity", "recipient", "signerName", "toStatus"]);
   });
   test("allowlist == hook keys exactly (no extras, nothing missing)", () => {
-    expect([...ACTIVITY_METADATA_KEYS].sort()).toEqual([...hookKeys].sort());
+    expect([...ACTIVITY_METADATA_KEYS].sort()).toEqual([...hookKeys].filter((k) => k !== "photoUrl").sort());
   });
   test("each helper's metadata renders fully (key and value)", () => {
     const helperMeta = [
-      { photoType: "before", photoUrl: "file:///p.jpg" },
+      { photoType: "before" },
       { action: "scan", itemName: "Item scanned by barcode", quantity: 1 },
       { action: "add_service", itemName: "Svc", quantity: 3 },
       { signerName: "Pat Doe" },
@@ -156,13 +156,13 @@ describe("QA 0021 (c): every key useActivityLog writes still renders", () => {
   });
 });
 
-describe("QA 0021 (d): photoUrl still allowed (pending Bryan)", () => {
-  test("photoUrl passes and renders", () => {
-    expect(ACTIVITY_METADATA_KEYS).toContain("photoUrl");
-    expect(filterActivityMetadata({ photoUrl: "file:///x.jpg" })).toEqual({ photoUrl: "file:///x.jpg" });
+describe("QA 0021 (d): photoUrl hidden (Bryan, Nov 30: 'Hide photo links in the timeline')", () => {
+  test("photoUrl is dropped and does not render", () => {
+    expect(ACTIVITY_METADATA_KEYS).not.toContain("photoUrl");
+    expect(filterActivityMetadata({ photoUrl: "file:///x.jpg" })).toEqual({});
     const text = renderMeta({ photoUrl: "file:///x.jpg" });
-    expect(text).toContain("photoUrl");
-    expect(text).toContain("file:///x.jpg");
+    expect(text).not.toContain("photoUrl");
+    expect(text).not.toContain("file:///x.jpg");
   });
 });
 
