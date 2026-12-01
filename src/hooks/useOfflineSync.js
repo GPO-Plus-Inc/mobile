@@ -6,6 +6,7 @@ import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
 import { createOperation, ensureKeys, processQueue } from "@/api/offlineQueue";
 import { apiClient } from "@/api";
+import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
 
 export function useOfflineSync() {
   const [isOnline, setIsOnline] = useState(true);
@@ -21,11 +22,7 @@ export function useOfflineSync() {
   const syncingRef = useRef(false);
 
   // Storage keys for offline data
-  const STORAGE_KEYS = {
-    PENDING_OPERATIONS: "offlineSync_pendingOperations",
-    LAST_SYNC_TIME: "offlineSync_lastSyncTime",
-    CACHED_DATA: "offlineSync_cachedData",
-  };
+  const STORAGE_KEYS = OFFLINE_STORAGE_KEYS;
 
   // Initialize offline sync on mount
   useEffect(() => {
@@ -258,7 +255,12 @@ export function useOfflineSync() {
   // Clear all offline data (for testing or reset)
   const clearOfflineData = async () => {
     try {
-      await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
+      // Also removes every offlineSync_cachedData_<key> entry (cacheData writes them).
+      await clearOfflineStorage();
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
       opsRef.current = [];
       setPendingOperations([]);
       setLastSyncTime(null);
