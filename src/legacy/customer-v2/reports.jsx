@@ -81,10 +81,6 @@ export default function CustomerReports() {
       ]
     : data?.serviceReports || [];
 
-  const authHeader =
-    auth?.token || auth?.jwt
-      ? { Authorization: `Bearer ${auth.token || auth.jwt}` }
-      : undefined;
 
   const downloadPdf = (id) => {
     if (demo) return; // disabled in demo
@@ -212,7 +208,7 @@ export default function CustomerReports() {
           {pdfUrl ? (
             <WebView
               sharedCookiesEnabled
-              source={{ uri: pdfUrl, headers: authHeader }}
+              source={{ uri: pdfUrl }}
               style={{ flex: 1 }}
             />
           ) : null}

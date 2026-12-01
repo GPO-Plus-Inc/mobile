@@ -1,8 +1,8 @@
-import * as SecureStore from 'expo-secure-store';
-import { fetch as expoFetch } from 'expo/fetch';
+import { apiClient } from '../api';
 
-const originalFetch = fetch;
-const authKey = `${process.env.EXPO_PUBLIC_PROJECT_GROUP_ID}-jwt`;
+// Bind the platform fetch at module load, before polyfills swap globalThis.fetch
+// for this wrapper. Using the live global here would recurse.
+const originalFetch: typeof fetch = globalThis.fetch.bind(globalThis);
 
 const getURLFromArgs = (...args: Parameters<typeof fetch>) => {
   const [urlArg] = args;
@@ -10,7 +10,7 @@ const getURLFromArgs = (...args: Parameters<typeof fetch>) => {
   if (typeof urlArg === 'string') {
     url = urlArg;
   } else if (typeof urlArg === 'object' && urlArg !== null) {
-    url = urlArg.url;
+    url = (urlArg as Request).url;
   } else {
     url = null;
   }
@@ -21,80 +21,42 @@ const isFileURL = (url: string) => {
   return url.startsWith('file://') || url.startsWith('data:');
 };
 
-const isFirstPartyURL = (url: string) => {
-  return (
-    url.startsWith('/') ||
-    (process.env.EXPO_PUBLIC_BASE_URL && url.startsWith(process.env.EXPO_PUBLIC_BASE_URL))
-  );
-};
-
-const isSecondPartyURL = (url: string) => {
-  return url.startsWith('/_create/');
-};
-
-type Params = Parameters<typeof expoFetch>;
-const fetchToWeb = async function fetchWithHeaders(...args: Params) {
-  const firstPartyURL = process.env.EXPO_PUBLIC_BASE_URL;
-  const secondPartyURL = process.env.EXPO_PUBLIC_PROXY_BASE_URL;
-  if (!firstPartyURL || !secondPartyURL) {
-    return expoFetch(...args);
+const isAppApiURL = (url: string) => {
+  if (
+    url.startsWith('/api/') ||
+    url.startsWith('/v1/') ||
+    url === '/api' ||
+    url === '/v1'
+  ) {
+    return true;
   }
-  const [input, init] = args;
+  const base = process.env.EXPO_PUBLIC_API_BASE_URL;
+  if (base) {
+    const normalized = base.replace(/\/+$/, '');
+    if (url === normalized || url.startsWith(`${normalized}/`)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * First-party /api and /v1 requests go through the v1 API client so the
+ * Bearer token comes from secure storage. Tokens are never read here and
+ * are never added to third-party or WebView requests.
+ */
+const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
   const url = getURLFromArgs(input, init);
   if (!url) {
-    return expoFetch(input, init);
+    return originalFetch(input, init);
   }
-
   if (isFileURL(url)) {
     return originalFetch(input, init);
   }
-
-  const isExternalFetch = !isFirstPartyURL(url);
-  // we should not add headers to requests that don't go to our own server
-  if (isExternalFetch) {
-    return expoFetch(input, init);
+  if (isAppApiURL(url)) {
+    return apiClient.request(url, init);
   }
-
-  let finalInput = input;
-  const baseURL = isSecondPartyURL(url) ? secondPartyURL : firstPartyURL;
-  if (typeof input === 'string') {
-    finalInput = input.startsWith('/') ? `${baseURL}${input}` : input;
-  } else {
-    return expoFetch(input, init);
-  }
-
-  const initHeaders = init?.headers ?? {};
-  const finalHeaders = new Headers(initHeaders);
-
-  const headers = {
-    'x-createxyz-project-group-id': process.env.EXPO_PUBLIC_PROJECT_GROUP_ID,
-    host: process.env.EXPO_PUBLIC_HOST,
-    'x-forwarded-host': process.env.EXPO_PUBLIC_HOST,
-    'x-createxyz-host': process.env.EXPO_PUBLIC_HOST,
-  };
-
-  for (const [key, value] of Object.entries(headers)) {
-    if (value) {
-      finalHeaders.set(key, value);
-    }
-  }
-
-  const auth = await SecureStore.getItemAsync(authKey)
-    .then((auth) => {
-      return auth ? JSON.parse(auth) : null;
-    })
-    .catch(() => {
-      return null;
-    });
-
-  if (auth) {
-    finalHeaders.set('authorization', `Bearer ${auth.jwt}`);
-  }
-
-  return expoFetch(finalInput, {
-    ...init,
-    headers: finalHeaders,
-  });
+  return originalFetch(input, init);
 };
 
 export default fetchToWeb;

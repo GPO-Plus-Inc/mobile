@@ -1,84 +1,47 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useAuthStore } from "./auth/store";
+import { v1 } from "@/api/v1";
 
 export function useUser() {
-  const { auth, isReady } = useAuthStore();
+  const isReady = useAuthStore((s) => s.isReady);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    const fetchUser = async () => {
-      if (!isReady) {
-        return;
-      }
-
-      if (!auth) {
-        setData(null);
-        setLoading(false);
-        return;
-      }
-
-      try {
-        setLoading(true);
-        const response = await fetch("/api/user", {
-          headers: {
-            Authorization: `Bearer ${auth.token}`,
-          },
-        });
-
-        if (response.ok) {
-          const userData = await response.json();
-          // Preserve existing shape but include allowed_job_types from the API
-          const merged = {
-            ...(userData.user || {}),
-            allowed_job_types: userData.allowed_job_types || null,
-          };
-          setData(merged);
-        } else {
-          setData(null);
-        }
-      } catch (err) {
-        console.error("Failed to fetch user:", err);
-        setError(err);
-        setData(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchUser();
-  }, [auth, isReady]);
-
-  const refetch = async () => {
-    if (!auth) {
+  const loadUser = useCallback(async () => {
+    if (!isAuthenticated) {
       setData(null);
+      setLoading(false);
       return;
     }
 
     try {
       setLoading(true);
-      const response = await fetch("/api/user", {
-        headers: {
-          Authorization: `Bearer ${auth.token}`,
-        },
-      });
-
-      if (response.ok) {
-        const userData = await response.json();
-        const merged = {
-          ...(userData.user || {}),
-          allowed_job_types: userData.allowed_job_types || null,
-        };
+      const result = await v1.call("/v1/me");
+      if (result.ok) {
+        // v1.1: GET /v1/me is the flat Me { id, name, email, role,
+        // organization_id, permissions[] }. Jobs are scoped server-side, so there
+        // is no allowed_job_types.
+        const merged = { ...(result.data || {}) };
         setData(merged);
+      } else {
+        setData(null);
       }
     } catch (err) {
-      console.error("Failed to refetch user:", err);
       setError(err);
+      setData(null);
     } finally {
       setLoading(false);
     }
-  };
+  }, [isAuthenticated]);
 
-  return { data, loading, error, refetch };
+  useEffect(() => {
+    if (!isReady) {
+      return;
+    }
+    loadUser();
+  }, [isReady, loadUser]);
+
+  return { data, loading, error, refetch: loadUser };
 }

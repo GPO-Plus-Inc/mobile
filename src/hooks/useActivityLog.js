@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Alert } from "react-native";
+import { v1 } from "@/api/v1";
 
 export function useActivityLog(jobId) {
   const [activities, setActivities] = useState([]);
@@ -19,15 +20,13 @@ export function useActivityLog(jobId) {
         setLoadingMore(true);
       }
 
-      const response = await fetch(
-        `/api/jobs/${jobId}/activity-log?limit=${limit}&offset=${offset}`,
-      );
+      const response = await v1.listActivity(jobId, { limit, offset });
 
       if (!response.ok) {
         throw new Error("Failed to fetch activity log");
       }
 
-      const data = await response.json();
+      const data = response.data;
 
       if (append) {
         setActivities((prev) => [...prev, ...data.activities]);
@@ -61,19 +60,16 @@ export function useActivityLog(jobId) {
     durationSeconds = 0,
   ) => {
     try {
-      const response = await fetch(`/api/jobs/${jobId}/activity-log`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          activityType,
-          description,
-          metadata,
-          durationSeconds,
-          locationData: {}, // Could be enhanced with GPS data
-        }),
+      const response = await v1.createActivity(jobId, {
+        activityType,
+        description,
+        metadata,
+        durationSeconds,
+        locationData: {}, // Could be enhanced with GPS data
       });
-
-      const result = await response.json();
+      const result = response.ok
+        ? response.data
+        : { success: false, error: response.data?.error };
 
       if (result.success) {
         // Add the new activity to the top of the list
@@ -115,6 +111,11 @@ export function useActivityLog(jobId) {
   // Get activity icon and color based on type
   const getActivityDisplay = (activityType) => {
     const activityTypes = {
+      planogram_cell: {
+        icon: "CheckSquare",
+        color: "#0EA5E9",
+        label: "Planogram Cell Updated",
+      },
       time_tracking_start: {
         icon: "Play",
         color: "#10B981",

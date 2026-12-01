@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { v1 } from "@/api/v1";
 
 export function useJobDetail(id) {
   const [job, setJob] = useState(null);
@@ -8,40 +9,17 @@ export function useJobDetail(id) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // One GET /v1/jobs/{jobId} carries the checklist, photos and signature.
   const fetchJobDetail = useCallback(async () => {
     if (!id) return;
 
     try {
-      const [
-        jobResponse,
-        checklistResponse,
-        attachmentsResponse,
-        signaturesResponse,
-      ] = await Promise.all([
-        fetch(`/api/jobs/${id}`),
-        fetch(`/api/jobs/${id}/checklist`),
-        fetch(`/api/jobs/${id}/attachments`),
-        fetch(`/api/jobs/${id}/signatures`),
-      ]);
-
-      if (jobResponse.ok) {
-        const jobData = await jobResponse.json();
-        setJob(jobData.job);
-      }
-
-      if (checklistResponse.ok) {
-        const checklistData = await checklistResponse.json();
-        setChecklist(checklistData.checklist);
-      }
-
-      if (attachmentsResponse.ok) {
-        const attachmentsData = await attachmentsResponse.json();
-        setAttachments(attachmentsData.attachments || []);
-      }
-
-      if (signaturesResponse.ok) {
-        const signaturesData = await signaturesResponse.json();
-        setSignatures(signaturesData.signatures || []);
+      const { ok, data } = await v1.getJob(id);
+      if (ok) {
+        setJob(data.job);
+        setChecklist(data.checklist);
+        setAttachments(data.attachments || []);
+        setSignatures(data.signatures || []);
       }
     } catch (error) {
       console.error("Failed to fetch job details:", error);

@@ -1,6 +1,13 @@
 import { useState, useEffect, useRef } from "react";
+import { putUpload } from "@/api/uploadPut";
+import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
+import { v1 } from "@/api/v1";
+import { createOperation, ensureKeys, processQueue } from "@/api/offlineQueue";
+import { apiClient } from "@/api";
+import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
+import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
 
 export function useOfflineSync() {
   const [isOnline, setIsOnline] = useState(true);
@@ -11,15 +18,12 @@ export function useOfflineSync() {
 
   const syncTimeoutRef = useRef(null);
   const connectivityCheckRef = useRef(null);
-  const retryAttempts = useRef(0);
-  const maxRetryAttempts = 3;
+  const onlineRef = useRef(true);
+  const opsRef = useRef([]);
+  const syncingRef = useRef(false);
 
   // Storage keys for offline data
-  const STORAGE_KEYS = {
-    PENDING_OPERATIONS: "offlineSync_pendingOperations",
-    LAST_SYNC_TIME: "offlineSync_lastSyncTime",
-    CACHED_DATA: "offlineSync_cachedData",
-  };
+  const STORAGE_KEYS = OFFLINE_STORAGE_KEYS;
 
   // Initialize offline sync on mount
   useEffect(() => {
@@ -28,7 +32,19 @@ export function useOfflineSync() {
     loadPendingOperations();
     loadLastSyncTime();
 
+    const stopWrites = onLocalWipeBegin(() => {
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      if (connectivityCheckRef.current) {
+        clearInterval(connectivityCheckRef.current);
+        connectivityCheckRef.current = null;
+      }
+    });
+
     return () => {
+      stopWrites();
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
       }
@@ -47,29 +63,21 @@ export function useOfflineSync() {
     }
   };
 
-  // Simple connectivity check using fetch with timeout
+  // Connectivity probe: HEAD /v1/me. Any answer below 500 (including 401) means
+  // the server is reachable; a network error or 5xx means offline.
   const checkConnectivity = async () => {
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
-
-      const response = await fetch("/api/user", {
-        method: "HEAD",
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-      const wasOffline = !isOnline;
-      setIsOnline(response.ok);
-
-      // If we just came back online, start sync process
-      if (wasOffline && response.ok) {
-        console.log("Connectivity restored - starting sync...");
+      const response = await v1.headMe(5000);
+      const reachable = response.status > 0 && response.status < 500;
+      const wasOffline = !onlineRef.current;
+      onlineRef.current = reachable;
+      setIsOnline(reachable);
+      if (wasOffline && reachable) {
         syncWhenOnline();
       }
-
-      return response.ok;
+      return reachable;
     } catch (error) {
+      onlineRef.current = false;
       setIsOnline(false);
       return false;
     }
@@ -82,14 +90,25 @@ export function useOfflineSync() {
     }, 30000);
   };
 
+  const persistOps = async (ops) => {
+    if (isLocalWipeInProgress()) return;
+    opsRef.current = ops;
+    setPendingOperations(ops);
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.PENDING_OPERATIONS,
+      JSON.stringify(ops),
+    );
+  };
+
   const loadPendingOperations = async () => {
     try {
       const stored = await AsyncStorage.getItem(
         STORAGE_KEYS.PENDING_OPERATIONS,
       );
       if (stored) {
-        const operations = JSON.parse(stored);
-        setPendingOperations(operations);
+        // Items queued before /v1 have no Idempotency-Key; ensureKeys adds one.
+        const operations = ensureKeys(JSON.parse(stored));
+        await persistOps(operations);
       }
     } catch (error) {
       console.error("Error loading pending operations:", error);
@@ -107,26 +126,14 @@ export function useOfflineSync() {
     }
   };
 
-  // Add operation to offline queue
+  // Add operation to offline queue. The Idempotency-Key is created here and
+  // stored with the item, so every replay sends the same key.
   const queueOperation = async (operation) => {
     try {
-      const newOperation = {
-        id: Date.now() + Math.random(),
-        timestamp: new Date().toISOString(),
-        retryCount: 0,
-        ...operation,
-      };
+      const newOperation = createOperation(operation);
+      await persistOps([...opsRef.current, newOperation]);
 
-      const updatedOperations = [...pendingOperations, newOperation];
-      setPendingOperations(updatedOperations);
-
-      await AsyncStorage.setItem(
-        STORAGE_KEYS.PENDING_OPERATIONS,
-        JSON.stringify(updatedOperations),
-      );
-
-      // If online, try to sync immediately
-      if (isOnline) {
+      if (onlineRef.current) {
         syncWhenOnline();
       }
 
@@ -139,6 +146,7 @@ export function useOfflineSync() {
 
   // Store data locally for offline access
   const cacheData = async (key, data) => {
+    if (isLocalWipeInProgress()) return;
     try {
       const cacheKey = `${STORAGE_KEYS.CACHED_DATA}_${key}`;
       await AsyncStorage.setItem(
@@ -169,60 +177,44 @@ export function useOfflineSync() {
     }
   };
 
-  // Sync all pending operations when online
+  const syncDeps = {
+    now: () => Date.now(),
+    // Queued photos and signatures keep a local uri (or data URL), read at replay time.
+    readBlob: async (data) => {
+      const source = data.uri || data.dataUrl || data.base64;
+      return (await fetch(source)).blob();
+    },
+    // Bearer goes only to our own API host, never to presigned S3 URLs.
+    put: (url, init) => putUpload(url, init),
+    convertToJpeg: (uri) => convertToJpeg(uri),
+  };
+
+  // Replay due items. 401 forces sign-out and discards the queue; 404/409/422
+  // and other 4xx are dropped; 429, 5xx and network errors back off and retry
+  // with the same Idempotency-Key.
   const syncWhenOnline = async () => {
-    if (!isOnline || isSyncing || pendingOperations.length === 0) {
+    if (isLocalWipeInProgress()) return;
+    if (
+      !onlineRef.current ||
+      syncingRef.current ||
+      opsRef.current.length === 0
+    ) {
       return;
     }
-
+    syncingRef.current = true;
     setIsSyncing(true);
     setSyncError(null);
 
     try {
-      console.log(`Starting sync of ${pendingOperations.length} operations...`);
-
-      const results = [];
-      for (const operation of pendingOperations) {
-        try {
-          const result = await executeOperation(operation);
-          results.push({ operation, success: true, result });
-        } catch (error) {
-          console.error(`Failed to sync operation ${operation.id}:`, error);
-
-          // Increment retry count
-          operation.retryCount = (operation.retryCount || 0) + 1;
-
-          if (operation.retryCount >= maxRetryAttempts) {
-            results.push({
-              operation,
-              success: false,
-              error: error.message,
-              abandoned: true,
-            });
-          } else {
-            results.push({
-              operation,
-              success: false,
-              error: error.message,
-              willRetry: true,
-            });
-          }
-        }
-      }
-
-      // Remove successful operations and abandoned operations
-      const remainingOperations = pendingOperations.filter((op) => {
-        const result = results.find((r) => r.operation.id === op.id);
-        return result && !result.success && !result.abandoned;
+      const { remaining, dropped, done, signedOut } = await processQueue({
+        ops: opsRef.current,
+        api: v1,
+        deps: syncDeps,
       });
+      if (isLocalWipeInProgress()) return;
+      await persistOps(remaining);
 
-      setPendingOperations(remainingOperations);
-      await AsyncStorage.setItem(
-        STORAGE_KEYS.PENDING_OPERATIONS,
-        JSON.stringify(remainingOperations),
-      );
-
-      // Update last sync time
+      if (isLocalWipeInProgress()) return;
       const now = new Date();
       setLastSyncTime(now);
       await AsyncStorage.setItem(
@@ -230,154 +222,35 @@ export function useOfflineSync() {
         now.toISOString(),
       );
 
-      const successCount = results.filter((r) => r.success).length;
-      const failedCount = results.filter(
-        (r) => !r.success && r.abandoned,
-      ).length;
-      const retryCount = results.filter(
-        (r) => !r.success && r.willRetry,
-      ).length;
-
-      console.log(
-        `Sync completed: ${successCount} successful, ${failedCount} failed, ${retryCount} will retry`,
-      );
-
-      if (failedCount > 0) {
+      if (signedOut) {
+        await apiClient.forceSignOut();
+        setSyncError("Signed out. Sign in again to sync.");
+      } else if (dropped.length > 0) {
         setSyncError(
-          `${failedCount} operations failed after ${maxRetryAttempts} attempts`,
+          `${dropped.length} queued ${dropped.length === 1 ? "item was" : "items were"} rejected by the server and removed`,
         );
       }
 
-      retryAttempts.current = 0;
+      if (remaining.length > 0 && !signedOut) {
+        const nextAt = Math.min(
+          ...remaining.map((op) => op.nextAttemptAt || 0),
+        );
+        const delay = Math.max(1000, nextAt - Date.now());
+        if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = setTimeout(syncWhenOnline, delay);
+      }
+      return {
+        done: done.length,
+        dropped: dropped.length,
+        remaining: remaining.length,
+      };
     } catch (error) {
       console.error("Sync process failed:", error);
       setSyncError("Sync failed: " + error.message);
-
-      // Retry sync with exponential backoff
-      retryAttempts.current++;
-      if (retryAttempts.current < maxRetryAttempts) {
-        const retryDelay = Math.min(
-          1000 * Math.pow(2, retryAttempts.current),
-          30000,
-        );
-        syncTimeoutRef.current = setTimeout(() => {
-          syncWhenOnline();
-        }, retryDelay);
-      }
     } finally {
+      syncingRef.current = false;
       setIsSyncing(false);
     }
-  };
-
-  // Execute a single operation
-  const executeOperation = async (operation) => {
-    const { type, data, endpoint, method = "POST" } = operation;
-
-    switch (type) {
-      case "api_call":
-        const response = await fetch(endpoint, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        });
-
-        if (!response.ok) {
-          throw new Error(
-            `API call failed: ${response.status} ${response.statusText}`,
-          );
-        }
-
-        return await response.json();
-
-      case "location_update":
-        return await syncLocationUpdate(data);
-
-      case "photo_upload":
-        return await syncPhotoUpload(data);
-
-      case "signature_upload":
-        return await syncSignatureUpload(data);
-
-      case "time_tracking":
-        return await syncTimeTracking(data);
-
-      case "activity_log":
-        return await syncActivityLog(data);
-
-      default:
-        throw new Error(`Unknown operation type: ${type}`);
-    }
-  };
-
-  // Specific sync functions for different data types
-  const syncLocationUpdate = async (data) => {
-    const response = await fetch("/api/location/update", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to sync location update");
-    }
-
-    return await response.json();
-  };
-
-  const syncPhotoUpload = async (data) => {
-    const response = await fetch(`/api/jobs/${data.jobId}/attachments`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to sync photo upload");
-    }
-
-    return await response.json();
-  };
-
-  const syncSignatureUpload = async (data) => {
-    const response = await fetch(`/api/jobs/${data.jobId}/signatures`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to sync signature upload");
-    }
-
-    return await response.json();
-  };
-
-  const syncTimeTracking = async (data) => {
-    const response = await fetch(`/api/jobs/${data.jobId}/time-tracking`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to sync time tracking");
-    }
-
-    return await response.json();
-  };
-
-  const syncActivityLog = async (data) => {
-    const response = await fetch(`/api/jobs/${data.jobId}/activity-log`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      throw new Error("Failed to sync activity log");
-    }
-
-    return await response.json();
   };
 
   // Manual sync trigger
@@ -400,7 +273,13 @@ export function useOfflineSync() {
   // Clear all offline data (for testing or reset)
   const clearOfflineData = async () => {
     try {
-      await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
+      // Also removes every offlineSync_cachedData_<key> entry (cacheData writes them).
+      await clearOfflineStorage();
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      opsRef.current = [];
       setPendingOperations([]);
       setLastSyncTime(null);
       setSyncError(null);
@@ -430,6 +309,11 @@ export function useOfflineSync() {
       type: "signature_upload",
       data: signatureData,
     });
+  };
+
+  // Same Idempotency-Key as the online attempt, so a replay can never double-apply.
+  const queuePlanogramCell = async (data, idempotencyKey) => {
+    return await queueOperation({ type: "planogram_cell", data, idempotencyKey });
   };
 
   const queueTimeTrackingUpdate = async (timeData) => {
@@ -477,6 +361,7 @@ export function useOfflineSync() {
     queueLocationUpdate,
     queuePhotoUpload,
     queueSignatureUpload,
+    queuePlanogramCell,
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,

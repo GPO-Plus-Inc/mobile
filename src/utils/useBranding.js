@@ -1,9 +1,16 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { fetchWithAuth } from "@/utils/fetcher";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { v1 } from "@/api/v1";
+import { BRAND } from "@/constants/brand";
 
 const STORAGE_KEY = "branding:v1";
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+export function isHexColor(value) {
+  return typeof value === "string" && HEX_COLOR_RE.test(value);
+}
 
 export default function useBranding() {
   const [cached, setCached] = useState(null);
@@ -30,12 +37,12 @@ export default function useBranding() {
     queryKey: ["branding"],
     queryFn: async () => {
       try {
-        const { ok, data } = await fetchWithAuth("/api/admin/organization", {
-          timeout: 8000,
-        });
+        const { ok, data } = await v1.getOrganization();
         if (!ok) return cached || {};
-        const branding = data?.organization || {};
+        // /v1/organization is the organization itself (flat), not { organization }.
+        const branding = data || {};
         try {
+          if (isLocalWipeInProgress()) return branding;
           await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(branding));
         } catch {}
         return branding;
@@ -48,8 +55,9 @@ export default function useBranding() {
   });
 
   const data = query.data || cached || {};
-  const accent = data?.accent_color || "#DC2626"; // fallback only if nothing cached/fetched
-  const header = data?.header_color || "#1f2937";
+  // Only hex colors (#rgb, #rrggbb, #rrggbbaa) from org branding; anything else falls back to BRAND.
+  const accent = isHexColor(data?.accent_color) ? data.accent_color : BRAND.accent;
+  const header = isHexColor(data?.header_color) ? data.header_color : BRAND.header;
 
   const clearBranding = async () => {
     try {

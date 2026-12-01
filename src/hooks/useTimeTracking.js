@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Alert } from "react-native";
+import { v1 } from "@/api/v1";
 
 export function useTimeTracking(jobId) {
   const [timeData, setTimeData] = useState({
@@ -20,13 +21,13 @@ export function useTimeTracking(jobId) {
   const fetchTimeData = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/jobs/${jobId}/time-tracking`);
+      const response = await v1.getTimeTracking(jobId);
 
       if (!response.ok) {
         throw new Error("Failed to fetch time tracking data");
       }
 
-      const data = await response.json();
+      const data = response.data;
       setTimeData(data);
 
       // Always trust server-calculated totalTime, including active session progress
@@ -88,13 +89,7 @@ export function useTimeTracking(jobId) {
     try {
       setActionLoading(true);
 
-      const response = await fetch(`/api/jobs/${jobId}/time-tracking`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", notes }),
-      });
-
-      const result = await response.json();
+      const { data: result } = await v1.timerAction(jobId, "start", notes);
 
       if (result.success) {
         await fetchTimeData(); // Refresh data and begin accurate ticking
@@ -117,17 +112,16 @@ export function useTimeTracking(jobId) {
     try {
       setActionLoading(true);
 
-      const response = await fetch(`/api/jobs/${jobId}/time-tracking`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "stop", notes }),
-      });
-
-      const result = await response.json();
+      const { data: result } = await v1.timerAction(jobId, "stop", notes);
 
       if (result.success) {
         stopLiveTimer();
         await fetchTimeData(); // Refresh data
+
+        // v1.1: nothing was open ({ stopped: false }). Success, no alert.
+        if (result.nothingToStop) {
+          return;
+        }
 
         const hours = Math.floor(result.totalDuration / 3600);
         const minutes = Math.floor((result.totalDuration % 3600) / 60);
@@ -149,13 +143,7 @@ export function useTimeTracking(jobId) {
     try {
       setActionLoading(true);
 
-      const response = await fetch(`/api/jobs/${jobId}/time-tracking`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "pause", notes }),
-      });
-
-      const result = await response.json();
+      const { data: result } = await v1.timerAction(jobId, "pause", notes);
 
       if (result.success) {
         stopLiveTimer();

@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { PenTool } from "lucide-react-native";
+import { hasImageUrl } from "@/components/MissingImage";
 
 export function SignatureSection({ signatures, onGetSignature }) {
   return (
@@ -85,6 +86,14 @@ export function SignatureSection({ signatures, onGetSignature }) {
                   minute: "2-digit",
                 })}
               </Text>
+              {!hasImageUrl(signature.signature_url) && (
+                <Text
+                  testID="signature-missing"
+                  style={{ fontSize: 11, color: "#9CA3AF", marginTop: 2 }}
+                >
+                  Signature image unavailable
+                </Text>
+              )}
             </View>
             <View
               style={{

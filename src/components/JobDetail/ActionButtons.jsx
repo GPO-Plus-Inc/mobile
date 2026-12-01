@@ -16,7 +16,8 @@ export function ActionButtons({
   );
 
   const showOnTheWayButton =
-    job?.status === "pending" || job?.status === "scheduled";
+    !!onNotifyOnTheWay &&
+    (job?.status === "pending" || job?.status === "scheduled");
 
   if (statusActions.length === 0 && !showOnTheWayButton) {
     console.log(

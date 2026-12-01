@@ -18,7 +18,6 @@ import {
   MessageCircle,
   UserCog,
 } from "lucide-react-native";
-import * as Clipboard from "expo-clipboard";
 import { useState, useMemo } from "react";
 import useBranding from "@/utils/useBranding";
 
@@ -152,14 +151,8 @@ export default function CustomerHome() {
         setErr(j?.error || "Incorrect or expired code");
         return;
       }
-      // Copy temp password for convenience and open sign-in modal
-      if (j?.tempPassword) {
-        await Clipboard.setStringAsync(j.tempPassword);
-        setMsg(
-          "Code verified. We copied a one-time password to your clipboard. Tap 'Sign In' to finish.",
-        );
-      }
-      // Open standard sign in to create the session
+      // Clipboard OTP is retired. Do not copy credentials off the device.
+      setMsg("Code verified. Tap Sign In to finish with your staff account.");
       signIn();
     } catch (e) {
       console.error(e);

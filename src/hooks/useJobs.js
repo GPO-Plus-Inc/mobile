@@ -1,8 +1,9 @@
 import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
-import { fetchWithAuth } from "@/utils/fetcher";
+import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 function intersect(a, b) {
   if (!Array.isArray(a) && !Array.isArray(b)) return [];
@@ -52,19 +53,15 @@ export function useJobs(user) {
     };
   }, [storageKey]);
 
-  const effectiveAllowedTypes = useMemo(() => {
-    let defaults = [];
-    if (role === "dsd") {
-      defaults = ["DSD Delivery"];
-    } else if (role === "technician") {
-      defaults = ["Pool Maintenance", "Pool Repair", "General Service Call"];
-    }
-    const userAllowed = Array.isArray(user?.allowed_job_types)
-      ? user.allowed_job_types
-      : null;
-    if (!userAllowed || userAllowed.length === 0) return defaults;
-    return intersect(defaults, userAllowed);
-  }, [role, user?.allowed_job_types]);
+  // GET /v1/jobs is already scoped to the caller's assigned jobs, so the old
+  // role -> job_type defaults are gone. Filter only on an explicit allow list.
+  const effectiveAllowedTypes = useMemo(
+    () =>
+      Array.isArray(user?.allowed_job_types) && user.allowed_job_types.length
+        ? user.allowed_job_types
+        : [],
+    [user?.allowed_job_types],
+  );
 
   const filterByType = useCallback(
     (inputJobs) => {
@@ -88,10 +85,12 @@ export function useJobs(user) {
       ? { jobs: cached.jobs, hasMore: cached.hasMore }
       : undefined,
     queryFn: async () => {
-      const { ok, data, status } = await fetchWithAuth(
-        `/api/jobs?date=today&limit=${LIMIT}&offset=0&role=${encodeURIComponent(role || "")}`,
-        { timeout: 8000 },
-      );
+      const { ok, data, status } = await v1.listJobs({
+        date: "today",
+        limit: LIMIT,
+        offset: 0,
+        role,
+      });
       if (!ok) {
         throw new Error(`Failed to load jobs [${status}]`);
       }
@@ -99,6 +98,7 @@ export function useJobs(user) {
       const hasMore = !!data?.hasMore;
       // persist
       try {
+        if (isLocalWipeInProgress()) return { jobs: baseJobs, hasMore };
         await AsyncStorage.setItem(
           storageKey,
           JSON.stringify({ jobs: baseJobs, hasMore }),
@@ -122,10 +122,12 @@ export function useJobs(user) {
       setLoadingMore(true);
       const currentCount =
         baseJobs.length + extraPages.reduce((n, p) => n + p.length, 0);
-      const { ok, data } = await fetchWithAuth(
-        `/api/jobs?date=today&limit=${LIMIT}&offset=${currentCount}&role=${encodeURIComponent(role || "")}`,
-        { timeout: 8000 },
-      );
+      const { ok, data } = await v1.listJobs({
+        date: "today",
+        limit: LIMIT,
+        offset: currentCount,
+        role,
+      });
       if (!ok) return;
       const newPage = filterByType(data?.jobs || []);
       setExtraPages((prev) => [...prev, newPage]);

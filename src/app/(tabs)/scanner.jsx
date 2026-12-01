@@ -9,6 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useState, useRef, useEffect } from "react";
+import { v1 } from "@/api/v1";
 import {
   Scan,
   Package,
@@ -20,6 +21,15 @@ import {
 } from "lucide-react-native";
 import KeyboardAvoidingAnimatedView from "@/components/KeyboardAvoidingAnimatedView";
 import useBranding from "@/utils/useBranding";
+import { Redirect } from "expo-router";
+import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
+
+// v1.1: quantity_on_hand is an int for the caller's vehicle, or null with no vehicle.
+function formatStock(quantity) {
+  return Number.isInteger(quantity)
+    ? `Stock: ${quantity}`
+    : "Stock: not available (no vehicle)";
+}
 
 export default function ScannerScreen() {
   const insets = useSafeAreaInsets();
@@ -32,6 +42,10 @@ export default function ScannerScreen() {
   const [connectionType, setConnectionType] = useState("bluetooth");
   const inputRef = useRef(null);
   const { accent } = useBranding();
+  const visible = useVisibleStaffTabs();
+  if (!visible.scanner) {
+    return <Redirect href="/(tabs)/home" />;
+  }
 
   const handleBarcodeChange = (value) => {
     setBarcode(value);
@@ -48,10 +62,7 @@ export default function ScannerScreen() {
     if (!scannedBarcode) return;
 
     try {
-      const response = await fetch(
-        `/api/inventory/barcode-lookup?barcode=${encodeURIComponent(scannedBarcode)}`,
-      );
-      const result = await response.json();
+      const { data: result } = await v1.lookupBarcode(scannedBarcode);
 
       if (result.found) {
         setFoundItems((prev) => [
@@ -65,7 +76,7 @@ export default function ScannerScreen() {
         // Show success feedback
         Alert.alert(
           "Item Found",
-          `${result.item.name} - Stock: ${result.item.quantity_on_hand}`,
+          `${result.item.name} - ${formatStock(result.item.quantity_on_hand)}`,
         );
       } else {
         Alert.alert("Item Not Found", "No inventory item matches this barcode");
@@ -559,7 +570,7 @@ export default function ScannerScreen() {
                       >
                         <View>
                           <Text style={{ fontSize: 12, color: "#6B7280" }}>
-                            SKU: {item.sku} | Stock: {item.quantity_on_hand}
+                            SKU: {item.sku} | {formatStock(item.quantity_on_hand)}
                           </Text>
                           <Text
                             style={{

@@ -1,69 +1,98 @@
 import { router } from "expo-router";
-import * as SecureStore from "expo-secure-store";
-import { useCallback, useEffect, useMemo } from "react";
-import { create } from "zustand";
-import { Modal, View } from "react-native";
-import { useAuthModal, useAuthStore, authKey } from "./store";
+import { useCallback, useEffect } from "react";
+import { apiClient, isAuthRequiredError, tokenStorage } from "@/api";
+import { useAuthModal, useAuthStore } from "./store";
 
 /**
- * This hook provides authentication functionality.
- * It may be easier to use the `useAuthModal` or `useRequireAuth` hooks
- * instead as those will also handle showing authentication to the user
- * directly.
+ * Session bootstrap and sign-in / sign-out. Tokens never leave secure storage
+ * and are not returned from this hook.
  */
 export const useAuth = () => {
-  const { isReady, auth, setAuth } = useAuthStore();
+  const isReady = useAuthStore((s) => s.isReady);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const auth = useAuthStore((s) => s.auth);
+  const user = useAuthStore((s) => s.user);
   const { isOpen, close, open } = useAuthModal();
 
-  const initiate = useCallback(() => {
-    SecureStore.getItemAsync(authKey).then((auth) => {
-      useAuthStore.setState({
-        auth: auth ? JSON.parse(auth) : null,
-        isReady: true,
+  const initiate = useCallback(async () => {
+    try {
+      const hasSession = await tokenStorage.hasRefreshToken();
+      if (!hasSession) {
+        useAuthStore.getState().clearAuth();
+        return;
+      }
+      useAuthStore.getState().setAuth({
+        isAuthenticated: true,
+        user: useAuthStore.getState().user,
       });
-    });
+      try {
+        const session = await apiClient.loadSession();
+        useAuthStore.getState().setAuth({
+          isAuthenticated: true,
+          user: session.profile,
+          featureFlags: session.flags,
+        });
+      } catch (error) {
+        if (isAuthRequiredError(error)) {
+          useAuthStore.getState().clearAuth();
+        }
+        // Network or missing-mock errors keep the local session flag; the
+        // next API call will refresh or force sign-out. Flags stay off.
+      }
+    } catch {
+      useAuthStore.getState().clearAuth();
+    } finally {
+      useAuthStore.getState().setReady(true);
+    }
   }, []);
 
   useEffect(() => {
-    initiate();
-  }, [initiate]);
+    return apiClient.subscribeForcedSignOut(() => {
+      useAuthStore.getState().clearAuth();
+    });
+  }, []);
 
   const signIn = useCallback(() => {
     open({ mode: "signin" });
-  }, [open]);
-  const signUp = useCallback(() => {
-    open({ mode: "signup" });
+    router.push("/sign-in");
   }, [open]);
 
-  const signOut = useCallback(() => {
-    setAuth(null);
-    close();
+  const signUp = useCallback(() => {
+    open({ mode: "signup" });
+    router.push("/sign-in");
+  }, [open]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } finally {
+      useAuthStore.getState().clearAuth();
+      close();
+    }
   }, [close]);
 
   return {
     isReady,
-    isAuthenticated: isReady ? !!auth : null,
+    isAuthenticated: isReady ? isAuthenticated : null,
     signIn,
     signOut,
     signUp,
     auth,
-    setAuth,
+    user,
     initiate,
+    isOpen,
+    close,
   };
 };
 
-/**
- * This hook will automatically open the authentication modal if the user is not authenticated.
- */
-export const useRequireAuth = (options) => {
+export const useRequireAuth = () => {
   const { isAuthenticated, isReady } = useAuth();
-  const { open } = useAuthModal();
 
   useEffect(() => {
     if (!isAuthenticated && isReady) {
-      open({ mode: options?.mode });
+      router.replace("/sign-in-required");
     }
-  }, [isAuthenticated, open, options?.mode, isReady]);
+  }, [isAuthenticated, isReady]);
 };
 
 export default useAuth;

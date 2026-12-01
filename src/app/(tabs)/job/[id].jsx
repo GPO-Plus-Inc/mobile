@@ -1,10 +1,10 @@
 import { View, ScrollView, RefreshControl, Alert } from "react-native";
+import { v1 } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams } from "expo-router";
 import { useMemo, useState, useEffect } from "react";
 import useUser from "@/utils/useUser";
-import useUpload from "@/utils/useUpload";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
 import { usePhotoCapture } from "@/hooks/usePhotoCapture";
@@ -35,8 +35,14 @@ import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
 import { useQuery } from "@tanstack/react-query";
-import PlanogramSection from "@/components/JobDetail/PlanogramSection";
+import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
+import {
+  EQUIPMENT_AI_ENABLED,
+  PDF_DOWNLOAD_ENABLED,
+  mockOnlyRoutesEnabled,
+} from "@/utils/featureLocks";
+import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 
 export default function JobDetailScreen() {
@@ -44,7 +50,6 @@ export default function JobDetailScreen() {
   const { role } = useViewMode();
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
-  const [upload, { loading: uploadLoading }] = useUpload();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
   const [showServicePicker, setShowServicePicker] = useState(false);
   const [creatingReport, setCreatingReport] = useState(false);
@@ -74,9 +79,9 @@ export default function JobDetailScreen() {
   const workStatusQuery = useQuery({
     queryKey: ["work-status"],
     queryFn: async () => {
-      const res = await fetch("/api/work-sessions");
+      const res = await v1.getWorkStatus();
       if (!res.ok) throw new Error("Failed to load work status");
-      return res.json();
+      return res.data;
     },
     refetchInterval: 15_000,
   });
@@ -88,6 +93,7 @@ export default function JobDetailScreen() {
     queueLocationUpdate,
     queuePhotoUpload,
     queueSignatureUpload,
+    queuePlanogramCell,
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
@@ -122,11 +128,10 @@ export default function JobDetailScreen() {
     { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
-  const { uploadingPhoto, takePicture } = usePhotoCapture(
-    job,
-    upload,
-    fetchJobDetail,
-  );
+  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
+    isOnline,
+    queuePhotoUpload,
+  });
 
   const {
     showSignatureModal,
@@ -136,7 +141,10 @@ export default function JobDetailScreen() {
     handleSignature,
     openSignatureModal,
     closeSignatureModal,
-  } = useSignatureCapture(job, upload, fetchJobDetail);
+  } = useSignatureCapture(job, fetchJobDetail, {
+    isOnline,
+    queueSignatureUpload,
+  });
 
   const {
     lineItems,
@@ -182,11 +190,7 @@ export default function JobDetailScreen() {
     try {
       if (isOnline) {
         // Send immediately if online
-        const response = await fetch("/api/location/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(locationData),
-        });
+        const response = await v1.postLocation(locationData);
 
         if (!response.ok) {
           throw new Error("Failed to update location");
@@ -292,17 +296,19 @@ export default function JobDetailScreen() {
       };
 
       if (isOnline) {
-        const response = await fetch(`/api/jobs/${id}/service-report`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestData),
-        });
+        const response = await v1.createDocument(
+          id,
+          "service-report",
+          "Generated from the job screen.",
+        );
 
         if (!response.ok) {
-          throw new Error("Failed to create service report");
+          throw new Error(
+            response.data?.error || "Failed to create service report",
+          );
         }
 
-        const result = await response.json();
+        const result = response.data;
 
         // Log document creation activity
         logDocumentAction(
@@ -321,7 +327,9 @@ export default function JobDetailScreen() {
         );
       } else {
         // Queue for offline sync
-        await queueAPICall(`/api/jobs/${id}/service-report`, requestData);
+        await queueAPICall(`/v1/jobs/${id}/service-report`, {
+          note: "Generated from the job screen.",
+        });
 
         // Queue activity log
         await queueActivityLogEntry({
@@ -358,17 +366,17 @@ export default function JobDetailScreen() {
       };
 
       if (isOnline) {
-        const response = await fetch(`/api/jobs/${id}/invoice`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestData),
-        });
+        const response = await v1.createDocument(
+          id,
+          "invoice",
+          "Generated from the job screen.",
+        );
 
         if (!response.ok) {
-          throw new Error("Failed to create invoice");
+          throw new Error(response.data?.error || "Failed to create invoice");
         }
 
-        const result = await response.json();
+        const result = response.data;
 
         // Log document creation activity
         logDocumentAction(
@@ -387,7 +395,9 @@ export default function JobDetailScreen() {
         );
       } else {
         // Queue for offline sync
-        await queueAPICall(`/api/jobs/${id}/invoice`, requestData);
+        await queueAPICall(`/v1/jobs/${id}/invoice`, {
+          note: "Generated from the job screen.",
+        });
 
         // Queue activity log
         await queueActivityLogEntry({
@@ -410,12 +420,29 @@ export default function JobDetailScreen() {
     }
   };
 
+  // With the PDF lock on, a tap opens the signed pdf_url (list read fresh, expired
+  // link refetched once). Otherwise the in-app viewer opens as before.
+  const openPdf = async (kind, doc) => {
+    const result = await openDocumentPdf({
+      kind,
+      id: doc.id,
+      list: () =>
+        kind === "invoice" ? v1.listInvoices(id) : v1.listServiceReports(id),
+      open: linkingOpen,
+      probe: headProbe,
+    });
+    if (!result.ok) Alert.alert("PDF", result.error);
+  };
+  const pdfOpensOnTap = PDF_DOWNLOAD_ENABLED && mockOnlyRoutesEnabled();
+
   const handleViewServiceReport = (report) => {
+    if (pdfOpensOnTap) return openPdf("service-report", report);
     setSelectedServiceReport(report);
     setShowServiceReportViewer(true);
   };
 
   const handleViewInvoice = (invoice) => {
+    if (pdfOpensOnTap) return openPdf("invoice", invoice);
     setSelectedInvoice(invoice);
     setShowInvoiceViewer(true);
   };
@@ -519,10 +546,19 @@ export default function JobDetailScreen() {
         <JobInfo job={job} />
 
         {/* Show Planogram ONLY for DSD drivers */}
-        {role === "dsd" && <PlanogramSection job={job} />}
+        {role === "dsd" && (
+          <PlanogramSection
+            job={job}
+            canEdit={canEditPlanogram(user?.permissions, job)}
+            isOnline={isOnline}
+            queueCellUpdate={queuePlanogramCell}
+          />
+        )}
 
         {/* Equipment & Assets hidden for DSD */}
-        {role !== "dsd" && <EquipmentAssetsSection job={job} />}
+        {EQUIPMENT_AI_ENABLED && role !== "dsd" && (
+          <EquipmentAssetsSection job={job} />
+        )}
 
         {/* REMOVE redundant TimerSection now that timer is in sticky blue header */}
         {/**
@@ -541,7 +577,7 @@ export default function JobDetailScreen() {
           beforePhotos={beforePhotos}
           afterPhotos={afterPhotos}
           takePicture={takePicture}
-          uploadingPhoto={uploadLoading || uploadingPhoto}
+          uploadingPhoto={uploadingPhoto}
         />
 
         <InventorySection
@@ -593,7 +629,9 @@ export default function JobDetailScreen() {
       <ActionButtons
         statusActions={statusActions}
         updating={updating}
-        onNotifyOnTheWay={handleOpenOnTheWayModal}
+        onNotifyOnTheWay={
+          mockOnlyRoutesEnabled() ? handleOpenOnTheWayModal : undefined
+        }
         job={job}
       />
 
@@ -646,6 +684,7 @@ export default function JobDetailScreen() {
         clientPhone={job?.client_phone}
         clientEmail={job?.client_email}
         clientName={job?.client_name}
+        jobId={id}
         onDocumentShared={handleDocumentShared}
       />
 
