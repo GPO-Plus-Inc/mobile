@@ -20,6 +20,8 @@ import {
 } from "lucide-react-native";
 import KeyboardAvoidingAnimatedView from "@/components/KeyboardAvoidingAnimatedView";
 import useBranding from "@/utils/useBranding";
+import { Redirect } from "expo-router";
+import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 
 export default function ScannerScreen() {
   const insets = useSafeAreaInsets();
@@ -32,6 +34,10 @@ export default function ScannerScreen() {
   const [connectionType, setConnectionType] = useState("bluetooth");
   const inputRef = useRef(null);
   const { accent } = useBranding();
+  const visible = useVisibleStaffTabs();
+  if (!visible.scanner) {
+    return <Redirect href="/(tabs)/home" />;
+  }
 
   const handleBarcodeChange = (value) => {
     setBarcode(value);

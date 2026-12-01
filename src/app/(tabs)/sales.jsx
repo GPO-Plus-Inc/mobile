@@ -10,8 +10,18 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import KeyboardAvoidingAnimatedView from "@/components/KeyboardAvoidingAnimatedView";
 import useBranding from "@/utils/useBranding";
+import { Redirect } from "expo-router";
+import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 
 export default function SalesScreen() {
+  const visible = useVisibleStaffTabs();
+  if (!visible.sales) {
+    return <Redirect href="/(tabs)/home" />;
+  }
+  return <SalesScreenBody />;
+}
+
+function SalesScreenBody() {
   const qc = useQueryClient();
   const { accent } = useBranding();
 
