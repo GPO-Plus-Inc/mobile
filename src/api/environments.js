@@ -39,15 +39,32 @@ function trimOrigin(url) {
 }
 
 /**
- * Raw authority (between :// and the first / ? #). Inspected before
- * WHATWG parsing so a backslash or userinfo cannot hide the real host.
+ * Strip embedded tab/CR/LF and trim. Used before classifying a URL.
+ * Backslashes are left in place so hasUnsafeAuthority can still see them.
  */
-export function isAbsoluteHttpUrl(url) {
-  return typeof url === "string" && /^(?:https?:)?\/\//i.test(url.trim());
+export function stripUrlControls(url) {
+  if (typeof url !== "string") return "";
+  return url.replace(/[\t\r\n]/g, "").trim();
 }
 
+/**
+ * Strip embedded tab/CR/LF and map backslash to slash before deciding
+ * whether a string is an absolute http(s) or protocol-relative URL
+ * (QA #27 F1). Also trims leading and trailing whitespace.
+ */
+export function normalizeUrlForClassification(url) {
+  return stripUrlControls(url).replace(/\\/g, "/");
+}
+
+export function isAbsoluteHttpUrl(url) {
+  return typeof url === "string" && /^(?:https?:)?\/\//i.test(
+    normalizeUrlForClassification(url),
+  );
+}
+
+/** Raw authority (between :// and the first / ? #), after F1 normalization. */
 export function rawAuthority(url) {
-  const trimmed = String(url || "").trim();
+  const trimmed = normalizeUrlForClassification(url);
   // Protocol-relative URLs (`//host/...`) are absolute: take the authority
   // after the leading `//`, same as after `https://`.
   const match = trimmed.match(/^(?:https?:)?\/\/([^/?#]*)/i);
@@ -55,23 +72,36 @@ export function rawAuthority(url) {
 }
 
 export function hasUnsafeAuthority(url) {
-  const authority = rawAuthority(url);
-  if (authority == null) return false;
-  if (authority.includes("@") || authority.includes("\\")) return true;
-  // Any explicit port, including the default :443. IPv6 is not used for
-  // named origins; a colon in the authority is always a port marker here.
+  const stripped = stripUrlControls(url);
+  // Prefer the pre-map authority so `https://api.prismplus.ai\\@x/...`
+  // keeps the backslash inside the authority (Security #22 F1). Mapping
+  // `\\` to `/` first would turn that into a path slash and hide it.
+  const unmapped = stripped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
+  if (unmapped) {
+    const authority = unmapped[1];
+    if (authority.includes("@") || authority.includes("\\")) return true;
+    if (/:\d+/.test(authority)) return true;
+    return false;
+  }
+  // Backslash-disguised absolute URLs (`https:\\host`, `\\host`) are
+  // classified after mapping; their mapped authority is checked here.
+  const mapped = stripped.replace(/\\/g, "/");
+  const match = mapped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
+  if (!match) return false;
+  const authority = match[1];
+  if (authority.includes("@")) return true;
   if (/:\d+/.test(authority)) return true;
   return false;
 }
 
 function parseApiUrl(url) {
-  const trimmed = String(url || "").trim();
+  const trimmed = normalizeUrlForClassification(url);
   if (!isAbsoluteHttpUrl(trimmed)) return null;
   // Resolve protocol-relative URLs against https (named API origins are
   // https-only). This never treats `//host` as a same-document path.
   const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
-  const authority = rawAuthority(trimmed);
-  const unsafe = hasUnsafeAuthority(trimmed);
+  const authority = rawAuthority(url);
+  const unsafe = hasUnsafeAuthority(url);
   try {
     // WHATWG treats "\" as "/", so normalize only for effective-host
     // comparison after we have already flagged the raw authority.
@@ -113,6 +143,23 @@ export function isStageApiHost(url) {
 }
 
 /**
+ * True when a relative path contains a `.` or `..` segment, including
+ * percent-encoded forms (%2e, %2E, %2e%2e, .%2e, and encoded slashes
+ * that create new segments). Those must not count as API-origin
+ * (Security #27 I1).
+ */
+function hasDisallowedDotSegments(path) {
+  const pathname = String(path).split(/[?#]/, 1)[0];
+  let normalized = pathname;
+  let previous;
+  do {
+    previous = normalized;
+    normalized = normalized.replace(/%2e/gi, ".").replace(/%2f/gi, "/");
+  } while (normalized !== previous);
+  return normalized.split("/").some((segment) => segment === "." || segment === "..");
+}
+
+/**
  * Same-origin against the active API origin: scheme + host must match
  * exactly. Authorities containing @, \, or an explicit port (including
  * :443) never match a bare named origin, so they never receive a token.
@@ -139,6 +186,10 @@ export function isSameApiOrigin(url, baseUrl) {
     const basePort = rawPort(base.authority);
     return urlPort === basePort;
   }
+  // Reject dot-segments (including percent-encoded forms) before the
+  // /v1 or /api prefix test, so /v1/../tech-app/x and /api + encoded .. forms
+  // never count as API-origin (Security #27 I1).
+  if (hasDisallowedDotSegments(trimmed)) return false;
   // Only API-relative paths are same-origin with the API and may be
   // resolved against the active origin. Other same-document paths
   // (for example /tech-app/canvaskit.wasm) must not be re-targeted at
@@ -297,7 +348,7 @@ export function originForEnvironment(env) {
 export function assertUrlAllowedForEnvironment(url, env = getApiEnvironment()) {
   if (env !== "stage") return url;
   if (typeof url === "string" && isAbsoluteHttpUrl(url)) {
-    const trimmed = url.trim();
+    const trimmed = normalizeUrlForClassification(url);
     // Proper URL parsing so :443, userinfo and backslash cannot hide
     // the production host. Unsafe authorities that do not resolve to
     // production (e.g. a presigned URL with a port) are not first-party
