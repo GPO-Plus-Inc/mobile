@@ -256,65 +256,76 @@ export function parseRetryAfter(value, now = Date.now()) {
 
 // ---------------------------------------------------------------------------
 // Account deletion (in-app, Apple 5.1.1(v) / Google Play). SETTLED CONTRACT
-// (Prism Security's version, agreed by Prism API and Grokbot, Dec 1 2026). The
-// server endpoint is NOT built yet, so the app is only tested against a mock (see
-// __fixtures__/account-deletion-contract.js, which mirrors this block). Keep both
-// in step.
+// (Prism Security's version, agreed by Prism API and Grokbot, Dec 1 2026).
+// Aligned with Prism API `apps/api/docs/account-deletion.md` (branch
+// api/account-deletion, 90cbd1a). Keep this block and
+// __fixtures__/account-deletion-contract.js in step.
 //
 //   POST /v1/me/account-deletion
-//   Auth:    Authorization: Bearer <access token> (self only; the client never
-//            sends a user id or organization, the server uses the session).
+//   Auth:    Authorization: Bearer <access token> (or the web auth_token cookie).
+//            Self only; the client never sends a user id or organization.
 //   Headers: Content-Type: application/json
-//            Idempotency-Key: 8-128 chars. One key per deletion attempt; the app
-//            reuses it only when the outcome of a request is unknown (network
-//            error, timeout, 5xx) and uses a new key after any real answer.
+//            Idempotency-Key: 8-128 chars of A-Za-z0-9._:- (a UUID matches).
+//            One key per deletion attempt; the app reuses it only when the
+//            outcome of a request is unknown (network error, timeout, 5xx)
+//            and uses a new key after any real answer.
 //   Body:    { "password": "<current password>", "confirm": "DELETE" }
-//            Nothing else is sent. The password is only ever in this body: never
-//            in the URL, a header, the Idempotency-Key, logs or crash reports.
-//            Server: hash only { confirm } for idempotency, never the password.
-//   200:     { "deleted": true, "completed_at": "<ISO 8601>", "retained": ["..."] }
-//            Deletion is complete. `retained` is category names only. Once the
-//            purge has finished, a replay of the same Idempotency-Key returns this
-//            same 200 (the app also accepts { "status": "deleted", "deleted_at" }).
-//   202:     { "code": "deletion_in_progress" }  (or "status": "pending" /
-//            "deletion_in_progress"). Accepted: the account is locked and all
-//            sessions are revoked, and the server finishes purging. The app
-//            treats it as success, wipes the device, and says deletion is being
-//            completed. It is still irreversible.
-//   Errors (envelope { error: { code, message } } or { success:false, code }; the
-//   app reads body.error.code or body.code):
-//     422 REAUTH_FAILED      wrong password (the primary signal; NEVER 401 or 403,
-//                            because the app signs out on any 401). Shown inline;
-//                            the user can retry.
-//     400 INVALID_REQUEST    bad body, e.g. `confirm` is not "DELETE" (the app never
-//                            sends one; shown as a generic failure).
+//            Nothing else is sent (unknown keys are 400). The password is only
+//            ever in this body: never in the URL, a header, the Idempotency-Key,
+//            logs or crash reports. Server: hash only { confirm } for
+//            idempotency, never the password.
+//   200:     { "deleted": true, "completed_at": "<ISO 8601>", "retained": [
+//              "Job and service records (pseudonymized)",
+//              "Payroll and time records (pseudonymized)",
+//              "Inventory ledger (pseudonymized)",
+//              "Deletion record" ] }
+//            Deletion is complete. `retained` is that fixed list of category
+//            names. The in-app UI does not render these strings (it uses its
+//            own copy, which must never say "anonymous" or "anonymized").
+//            Once the purge has finished, a replay of the same Idempotency-Key
+//            (and the same access token) returns this same 200, answered
+//            before the auth gate even after sessions were revoked. The app
+//            also accepts { "status": "deleted", "deleted_at" }.
+//   202:     { "deleted": false, "status": "deletion_in_progress",
+//              "code": "deletion_in_progress", "request_id": "<id>" }
+//            Accepted: the account is locked and all sessions are revoked, and
+//            the reconciler finishes the purge. The app treats it as success,
+//            ignores request_id, wipes the device, and says deletion is being
+//            completed. Still irreversible. A replay while the purge runs
+//            returns the same 202.
+//   Errors use { "success": false, "error": { "code", "message", ... } }.
+//   The app reads body.error.code or body.code (normalizeError hoists
+//   error.code to errorCode, and hoists open_jobs_count /
+//   recurring_series_count from the error object).
+//     422 REAUTH_FAILED      wrong password (NEVER 401 or 403, because the app
+//                            signs out on any 401). Shown inline; can retry.
+//     400 INVALID_REQUEST    bad body (confirm is not "DELETE", unknown field)
+//                            or a bad Idempotency-Key.
 //     403 SYSTEM_USER        a system account that can never be deleted.
 //     409 LAST_ADMIN         caller is the only active admin of the organization.
-//     409 REAUTH_UNAVAILABLE the account has no usable password (SSO). Not
-//                            available in the app yet; the user is pointed to
-//                            their company admin.
+//     409 REAUTH_UNAVAILABLE the account has no usable password (SSO). In-app
+//                            only; the user is pointed to their company admin.
 //     409 OPEN_JOBS_ASSIGNED the caller still has open jobs or recurring series
 //                            assigned (open = Pending, Assigned or In Progress).
-//                            Nothing is deleted. Final body (Prism API):
-//                              { error: { code: "OPEN_JOBS_ASSIGNED", message,
-//                                open_jobs_count: number,
-//                                recurring_series_count: number } }
-//                            The app reads the counts from error.* or the top
-//                            level and shows a count-only message (no job list).
-//     429                    too many attempts (real rate-limit headers, Retry-After
-//                            in seconds).
-//     401                    bad/expired bearer (normal session-expired path) OR,
-//                            on a RETRY, a revoked session; see below.
+//                            Nothing is deleted. Body:
+//                              { success: false, error: { code: "OPEN_JOBS_ASSIGNED",
+//                                message, open_jobs_count, recurring_series_count } }
+//                            The app shows a count-only message (no job list).
+//     429 RATE_LIMITED       too many attempts. Headers: Retry-After (seconds),
+//                            RateLimit, RateLimit-Policy. The app reads Retry-After.
+//     401                    generic Unauthorized, and may have no error.code.
+//                            Classification is by HTTP status only, not a code:
+//                            a fresh attempt is the session-expired path; a
+//                            RETRY (same key after timeout / network / 5xx) is
+//                            "probably deleted" when the replay layer did not
+//                            return 200/202 (Mobile M4b).
 //     5xx                    retry later with the same Idempotency-Key.
-//   Sessions are revoked as soon as the request succeeds, so a lost response means
-//   the retry gets a plain 401 before the idempotency layer runs. Therefore the app
-//   treats a 401 on a RETRY (same Idempotency-Key after a timeout, network error or
-//   5xx) as "probably deleted": it wipes the device and shows a confirmation that
-//   says "if you can still sign in, deletion didn't finish; try again". A 401 on a
-//   fresh first attempt that got a real answer is the normal session-expired path
-//   (sign-in required). Retries are sent with noRefreshOn401, so that 401 never
-//   triggers a token refresh or the global forced sign-out.
-//   Network error / timeout (no response): outcome unknown, retry with the same key.
+//   Retries are sent with noRefreshOn401, so a 401 never triggers a token
+//   refresh or the global forced sign-out. Network error / timeout (no
+//   response): outcome unknown, retry with the same key.
+//
+//   HEAD /v1/me returns 200 with no body when the token is fresh, or 401 when
+//   it is not. The delete screen uses this as a pre-flight on a fresh attempt.
 // ---------------------------------------------------------------------------
 export const ACCOUNT_DELETION_PATH = "/v1/me/account-deletion";
 export const ACCOUNT_DELETION_CONFIRM_WORD = "DELETE";

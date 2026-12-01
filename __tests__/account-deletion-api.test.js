@@ -99,6 +99,17 @@ describe("deleteMyAccount: error mapping", () => {
     expect(result.ok).toBe(true);
     expect(failure.kind).toBe("ok");
     expect(describeAccountDeletionSuccess(result)).toBe("in_progress");
+    expect(result.data.request_id).toBe(contract.responses[202].request_id);
+    expect(result.data.deleted).toBe(false);
+  });
+  it("the 200 retained list matches the server's fixed names and never says anonymized", () => {
+    expect(contract.responses[200].retained).toEqual([
+      "Job and service records (pseudonymized)",
+      "Payroll and time records (pseudonymized)",
+      "Inventory ledger (pseudonymized)",
+      "Deletion record",
+    ]);
+    expect(JSON.stringify(contract.responses[200].retained)).not.toMatch(/anonymiz/i);
   });
   it("a body with status pending or code deletion_in_progress is in progress even on 200", () => {
     expect(describeAccountDeletionSuccess({ ok: true, status: 200, data: { status: "pending" } })).toBe("in_progress");
@@ -189,6 +200,20 @@ describe("deleteMyAccount: error mapping", () => {
   it("401 on a retry of the same key means probably done", async () => {
     const { failure } = await run({ status: 401, json: contract.responses[401] }, { isRetry: true, idempotencyKey: "same-key-12345" });
     expect(failure).toMatchObject({ kind: "probably_done", retryable: false });
+  });
+  it("401 classification is by status only and does not need error.code", async () => {
+    const bodies = [
+      contract.responses[401],
+      {},
+      { success: false },
+      { success: false, error: { message: "Unauthorized" } },
+      "Unauthorized",
+    ];
+    for (const json of bodies) {
+      const data = typeof json === "string" ? { error: json } : json;
+      expect(describeAccountDeletionFailure({ ok: false, status: 401, data }, { isRetry: false }).kind).toBe("session_ended");
+      expect(describeAccountDeletionFailure({ ok: false, status: 401, data }, { isRetry: true }).kind).toBe("probably_done");
+    }
   });
   it("other 4xx is a generic failure", () => {
     expect(describeAccountDeletionFailure({ ok: false, status: 400, data: {} }).kind).toBe("unknown");
@@ -330,8 +355,10 @@ describe("deletion idempotency key (S3)", () => {
   it("is a CSPRNG UUID, not derived from the user, and is 8-128 chars", () => {
     const keys = new Set(Array.from({ length: 50 }, () => newDeletionIdempotencyKey()));
     expect(keys.size).toBe(50);
+    const allowed = /^[A-Za-z0-9._:-]{8,128}$/;
     for (const k of keys) {
       expect(k).toMatch(uuid);
+      expect(k).toMatch(allowed);
       expect(k.length).toBeGreaterThanOrEqual(8);
       expect(k.length).toBeLessThanOrEqual(128);
     }
