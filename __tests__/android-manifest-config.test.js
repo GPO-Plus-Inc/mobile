@@ -112,3 +112,24 @@ describe("allowBackup is false after all plugins run (Security N5)", () => {
     });
   });
 });
+
+describe("all-files and media permissions are pre-blocked (Security N3)", () => {
+  const BLOCKED = [
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+    "android.permission.READ_MEDIA_IMAGES",
+    "android.permission.READ_MEDIA_VIDEO",
+    "android.permission.READ_MEDIA_AUDIO",
+    "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+  ];
+  test("each is in blockedPermissions (tools:node=remove) and none is declared", () => {
+    for (const p of BLOCKED) {
+      expect(app.android.blockedPermissions).toContain(p);
+      expect(app.android.permissions).not.toContain(p);
+    }
+  });
+  test("RECORD_AUDIO and the earlier blocks are still there", () => {
+    for (const p of ["RECORD_AUDIO", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW"]) {
+      expect(app.android.blockedPermissions).toContain(`android.permission.${p}`);
+    }
+  });
+});
