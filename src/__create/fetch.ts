@@ -1,4 +1,10 @@
 import { apiClient } from '../api';
+import { getApiBaseUrl } from '../api/config';
+import {
+  assertUrlAllowedForEnvironment,
+  getApiEnvironment,
+  isProductionApiHost,
+} from '../api/environments';
 
 // Bind the platform fetch at module load, before polyfills swap globalThis.fetch
 // for this wrapper. Using the live global here would recurse.
@@ -21,6 +27,17 @@ const isFileURL = (url: string) => {
   return url.startsWith('file://') || url.startsWith('data:');
 };
 
+const currentApiBase = () => {
+  try {
+    return getApiBaseUrl().replace(/\/+$/, '');
+  } catch {
+    const base = process.env.EXPO_PUBLIC_API_BASE_URL;
+    return typeof base === 'string' && base.trim()
+      ? base.trim().replace(/\/+$/, '')
+      : '';
+  }
+};
+
 const isAppApiURL = (url: string) => {
   if (
     url.startsWith('/api/') ||
@@ -30,12 +47,9 @@ const isAppApiURL = (url: string) => {
   ) {
     return true;
   }
-  const base = process.env.EXPO_PUBLIC_API_BASE_URL;
-  if (base) {
-    const normalized = base.replace(/\/+$/, '');
-    if (url === normalized || url.startsWith(`${normalized}/`)) {
-      return true;
-    }
+  const normalized = currentApiBase();
+  if (normalized && (url === normalized || url.startsWith(`${normalized}/`))) {
+    return true;
   }
   return false;
 };
@@ -52,6 +66,11 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
   }
   if (isFileURL(url)) {
     return originalFetch(input, init);
+  }
+  // Stage mode must never reach production, even via a raw fetch that
+  // skipped the API client (absolute photo / upload / leftover URLs).
+  if (getApiEnvironment() === 'stage' && isProductionApiHost(url)) {
+    assertUrlAllowedForEnvironment(url);
   }
   if (isAppApiURL(url)) {
     return apiClient.request(url, init);

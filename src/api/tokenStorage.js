@@ -1,7 +1,16 @@
 import * as SecureStore from "expo-secure-store";
+import { getApiEnvironment, tokenKeySuffix } from "./environments";
 
 const ACCESS_KEY = "prism.v1.accessToken";
 const REFRESH_KEY = "prism.v1.refreshToken";
+
+export function tokenStorageKeys(env = getApiEnvironment()) {
+  const suffix = tokenKeySuffix(env);
+  return {
+    accessKey: `${ACCESS_KEY}${suffix}`,
+    refreshKey: `${REFRESH_KEY}${suffix}`,
+  };
+}
 
 function secureStoreOptions() {
   const accessibility =
@@ -14,10 +23,12 @@ function createSecureStoreAdapter(store = SecureStore) {
   const options = secureStoreOptions();
   return {
     async getAccessToken() {
-      return (await store.getItemAsync(ACCESS_KEY, options)) || null;
+      const { accessKey } = tokenStorageKeys();
+      return (await store.getItemAsync(accessKey, options)) || null;
     },
     async getRefreshToken() {
-      return (await store.getItemAsync(REFRESH_KEY, options)) || null;
+      const { refreshKey } = tokenStorageKeys();
+      return (await store.getItemAsync(refreshKey, options)) || null;
     },
     async saveTokenPair({ accessToken, refreshToken }) {
       // Persist the new pair before the caller discards the old values.
@@ -25,15 +36,17 @@ function createSecureStoreAdapter(store = SecureStore) {
       if (!accessToken || !refreshToken) {
         throw new Error("Both tokens are required to save a session");
       }
-      await store.setItemAsync(ACCESS_KEY, String(accessToken), options);
-      await store.setItemAsync(REFRESH_KEY, String(refreshToken), options);
+      const { accessKey, refreshKey } = tokenStorageKeys();
+      await store.setItemAsync(accessKey, String(accessToken), options);
+      await store.setItemAsync(refreshKey, String(refreshToken), options);
     },
     async wipe() {
       // Delete each key independently (QA F3): a failure on the access token
       // must not leave the refresh token behind. Rethrow the first error after
       // both have been attempted.
       let firstError;
-      for (const key of [ACCESS_KEY, REFRESH_KEY]) {
+      const { accessKey, refreshKey } = tokenStorageKeys();
+      for (const key of [accessKey, refreshKey]) {
         try {
           await store.deleteItemAsync(key, options);
         } catch (error) {
@@ -43,7 +56,8 @@ function createSecureStoreAdapter(store = SecureStore) {
       if (firstError) throw firstError;
     },
     async hasRefreshToken() {
-      const token = await store.getItemAsync(REFRESH_KEY, options);
+      const { refreshKey } = tokenStorageKeys();
+      const token = await store.getItemAsync(refreshKey, options);
       return Boolean(token);
     },
   };

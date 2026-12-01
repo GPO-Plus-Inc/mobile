@@ -5,6 +5,7 @@
 // Everything sent is scrubbed first: no tokens, auth headers, Idempotency-Keys,
 // cookies, signed URLs, emails, phone numbers, or request/response bodies.
 import * as Sentry from "@sentry/react-native";
+import { getApiEnvironment } from "../api/environments";
 
 const REDACTED = "[Filtered]";
 
@@ -202,7 +203,13 @@ export function getSentryDsn() {
 export function getSentryEnvironment() {
   const env = process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT;
   if (typeof env === "string" && env.trim()) return env.trim().toLowerCase();
-  return typeof __DEV__ !== "undefined" && __DEV__ ? "development" : "production";
+  // Follow the API environment when it is a named one, so a stage build is
+  // not tagged as production. An explicit EXPO_PUBLIC_SENTRY_ENVIRONMENT wins.
+  const apiEnv = getApiEnvironment();
+  if (apiEnv === "stage") return "stage";
+  if (typeof __DEV__ !== "undefined" && __DEV__) return "development";
+  if (apiEnv === "production") return "production";
+  return "production";
 }
 
 /** Initializes Sentry when a DSN is configured. Returns true if enabled. Safe to call twice. */

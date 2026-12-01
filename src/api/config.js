@@ -1,3 +1,9 @@
+import {
+  assertUrlAllowedForEnvironment,
+  getApiEnvironment,
+  originForEnvironment,
+} from "./environments";
+
 const LOOPBACK_HTTP =
   /^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$/i;
 
@@ -20,7 +26,18 @@ export function normalizeApiBaseUrl(url, { allowLoopbackHttp = false } = {}) {
   throw new Error("API base URL must use HTTPS");
 }
 
+/**
+ * Resolve the API origin. Named environments (stage, production) always
+ * come from the API_ENVIRONMENTS map in ./environments — stage never
+ * falls back to production or to EXPO_PUBLIC_API_BASE_URL, even if that
+ * var points at api.prismplus.ai. Custom / local origins still use the
+ * env var (and still throw when it is unset).
+ */
 export function getApiBaseUrl() {
+  const env = getApiEnvironment();
+  if (env === "stage" || env === "production") {
+    return originForEnvironment(env);
+  }
   const allowLoopbackHttp =
     typeof __DEV__ !== "undefined" ? Boolean(__DEV__) : false;
   return normalizeApiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL, {
@@ -30,14 +47,21 @@ export function getApiBaseUrl() {
 
 export function resolveApiUrl(path, baseUrl) {
   if (typeof path === "string" && /^https?:\/\//i.test(path)) {
+    assertUrlAllowedForEnvironment(path);
     return path;
   }
   const base = (baseUrl || getApiBaseUrl()).replace(/\/+$/, "");
+  // When the caller did not pass a base, the origin is the current
+  // environment's. When they did, still reject a production host if we
+  // are in stage mode so no code path can "helpfully" retarget prod.
+  assertUrlAllowedForEnvironment(base);
   if (typeof path !== "string" || !path) {
     return base;
   }
   const suffix = path.startsWith("/") ? path : `/${path}`;
-  return `${base}${suffix}`;
+  const url = `${base}${suffix}`;
+  assertUrlAllowedForEnvironment(url);
+  return url;
 }
 
 // Unauthenticated auth routes only. POST /v1/auth/logout requires a Bearer token.
