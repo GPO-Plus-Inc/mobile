@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 export function useBreakHistory() {
   const [showBreakHistory, setShowBreakHistory] = useState(false);
@@ -28,10 +29,12 @@ export function useBreakHistory() {
         const server = j?.settings || {};
         if (typeof server.showBreakHistory === "boolean") {
           setShowBreakHistory(server.showBreakHistory);
-          await AsyncStorage.setItem(
-            "showBreakHistory",
-            server.showBreakHistory ? "1" : "0",
-          );
+          if (!isLocalWipeInProgress()) {
+            await AsyncStorage.setItem(
+              "showBreakHistory",
+              server.showBreakHistory ? "1" : "0",
+            );
+          }
         }
       } catch (e) {
         console.error("Failed to load user settings", e);
@@ -46,6 +49,7 @@ export function useBreakHistory() {
       // ignore
     }
     try {
+      if (isLocalWipeInProgress()) return;
       await AsyncStorage.setItem("showBreakHistory", next ? "1" : "0");
     } catch (e) {
       // ignore

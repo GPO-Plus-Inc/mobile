@@ -68,10 +68,10 @@ export function createApiClient({
     return () => forcedSignOutListeners.delete(listener);
   }
 
-  async function notifyForcedSignOut() {
+  async function notifyForcedSignOut(detail) {
     for (const listener of [...forcedSignOutListeners]) {
       try {
-        await listener();
+        await listener(detail);
       } catch {
         // Listeners must not block wipe / sign-out.
       }
@@ -130,13 +130,69 @@ export function createApiClient({
   }
 
   async function forceSignOut() {
+    let pending = { action: "none" };
     try {
       await logoutOnServer({ allowRefresh: false });
     } finally {
-      await wipeSession();
-      await notifyForcedSignOut();
+      try {
+        const { stopBackgroundLocationTask } = require("@/utils/stopBackgroundLocation");
+        await stopBackgroundLocationTask();
+      } catch {
+        // best-effort
+      }
+      // M6-1 (b): resolve any in-flight deletion BEFORE deleting tokens, so a
+      // 401 from our own wipe is never treated as proof of deletion.
+      try {
+        const { resolvePendingDeletion } = require("@/utils/pendingDeletion");
+        const { wipeLocalData } = require("@/utils/wipeLocalData");
+        pending = await resolvePendingDeletion({
+          probeRefresh,
+          wipe: wipeLocalData,
+        });
+      } catch {
+        pending = { action: "unknown" };
+      }
+      if (pending?.action !== "wiped") {
+        await wipeSession();
+      }
+      await notifyForcedSignOut(pending);
     }
     throw new AuthRequiredError();
+  }
+
+  // S1: a one-shot refresh that never signs the user out. Used to tell a "probably
+  // done" 401 (session revoked) from an expired access token with a still-valid
+  // refresh token. Returns { ok, status }.
+  async function probeRefresh() {
+    const fetchFn = getRawFetch(fetchImpl);
+    let refreshToken = null;
+    try {
+      refreshToken = await storage.getRefreshToken();
+    } catch {
+      refreshToken = null;
+    }
+    if (!refreshToken) return { ok: false, status: 401, noRefreshToken: true };
+    try {
+      const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
+      const headers = new Headers({
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "Idempotency-Key": newIdempotencyKey(),
+      });
+      const response = await fetchFn(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!response.ok) return { ok: false, status: response.status };
+      const payload = await response.json();
+      const pair = parseTokenPair(payload);
+      await storage.saveTokenPair(pair);
+      signedOut = false;
+      return { ok: true, status: response.status };
+    } catch {
+      return { ok: false, status: 0 };
+    }
   }
 
   async function refreshSession() {
@@ -215,6 +271,10 @@ export function createApiClient({
     const payload = await response.json();
     const pair = parseTokenPair(payload);
     await storage.saveTokenPair(pair);
+    try {
+      const { endLocalWipe } = require("@/utils/wipeGate");
+      endLocalWipe();
+    } catch {}
     const session = await loadSession();
     return {
       user: session.profile,
@@ -261,9 +321,13 @@ export function createApiClient({
     const url = resolveApiUrl(path, getBaseUrl());
     const skipAuth = isAuthPath(url);
 
+    // noRefreshOn401 is ours, not a fetch option: the caller wants the raw 401 with
+    // no refresh, retry or forced sign-out (a retried account deletion, where the
+    // server has already revoked every session, so a 401 means "probably done").
+    const { noRefreshOn401, ...fetchInit } = init;
     const send = async (accessToken) => {
-      const headers = mergeHeaders(init.headers, skipAuth ? null : accessToken);
-      return fetchFn(url, { ...init, headers });
+      const headers = mergeHeaders(fetchInit.headers, skipAuth ? null : accessToken);
+      return fetchFn(url, { ...fetchInit, headers });
     };
 
     if (skipAuth) {
@@ -277,7 +341,7 @@ export function createApiClient({
     let accessToken = await storage.getAccessToken();
     let response = await send(accessToken);
 
-    if (response.status !== 401) {
+    if (response.status !== 401 || noRefreshOn401) {
       return response;
     }
 
@@ -305,6 +369,7 @@ export function createApiClient({
     loadSession,
     refreshSession,
     forceSignOut,
+    probeRefresh,
     subscribeForcedSignOut,
     wipeSession,
   };

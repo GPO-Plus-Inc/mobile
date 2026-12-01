@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 import { v1 } from "@/api/v1";
 import { BRAND } from "@/constants/brand";
 
@@ -41,6 +42,7 @@ export default function useBranding() {
         // /v1/organization is the organization itself (flat), not { organization }.
         const branding = data || {};
         try {
+          if (isLocalWipeInProgress()) return branding;
           await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(branding));
         } catch {}
         return branding;

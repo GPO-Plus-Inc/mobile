@@ -9,6 +9,7 @@ import {
   Zap,
   ZapOff,
 } from "lucide-react-native";
+import { LOCATION_HISTORY_DISCLOSURE } from "@/constants/accountDeletion";
 
 export function LocationControl({
   isTracking,
@@ -147,6 +148,10 @@ export function LocationControl({
           <Text style={{ color: "#DC2626", fontSize: 14 }}>{error}</Text>
         </View>
       )}
+
+      <Text style={{ color: "#6B7280", fontSize: 13, marginBottom: 12, lineHeight: 18 }}>
+        {LOCATION_HISTORY_DISCLOSURE}
+      </Text>
 
       {/* Permission Status */}
       {!hasPermission && (

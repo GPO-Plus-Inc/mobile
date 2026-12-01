@@ -237,6 +237,13 @@ export function wrapRoot(Component) {
   return enabled ? Sentry.wrap(Component) : Component;
 }
 
+/** Drops breadcrumbs already recorded (used by the account-deletion wipe). */
+export function clearCrashBreadcrumbs() {
+  if (!enabled) return;
+  Sentry.getCurrentScope?.()?.clearBreadcrumbs?.();
+  Sentry.getIsolationScope?.()?.clearBreadcrumbs?.();
+}
+
 /** Opaque ids only. Never pass name, email or phone. */
 export function setCrashUser(user) {
   if (!enabled) return;
