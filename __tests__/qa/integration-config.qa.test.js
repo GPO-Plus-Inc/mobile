@@ -33,10 +33,11 @@ describe("QA 0028 (a): expo-video", () => {
 
 describe("QA 0028 (b): Android permissions", () => {
   const FORBIDDEN = /RECORD_AUDIO|MODIFY_AUDIO_SETTINGS|READ_CONTACTS|READ_SMS|SEND_SMS|READ_PHONE|CALL_PHONE|SYSTEM_ALERT_WINDOW|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|READ_MEDIA|BLUETOOTH|READ_CALENDAR|BODY_SENSORS|ACTIVITY_RECOGNITION/;
-  test("no forbidden permission declared; RECORD_AUDIO blocked; mic off in camera/picker plugins", () => {
+  test("no forbidden permission declared; RECORD_AUDIO blocked; mic off in the picker plugin (expo-camera removed, secfix N3)", () => {
     for (const p of app.android.permissions) expect(p).not.toMatch(FORBIDDEN);
     expect(app.android.blockedPermissions).toContain("android.permission.RECORD_AUDIO");
-    expect(plugin("expo-camera")).toMatchObject({ microphonePermission: false, recordAudioAndroid: false });
+    // secfix N3: expo-camera is unused and was removed (plugin and package); the picker handles the camera.
+    expect(plugin("expo-camera")).toBeUndefined();
     expect(plugin("expo-image-picker")).toMatchObject({ microphonePermission: false });
     expect(app.ios.infoPlist).not.toHaveProperty("NSMicrophoneUsageDescription");
   });
@@ -55,12 +56,18 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
     expect(plugin("expo-location")).toMatchObject({ isAndroidBackgroundLocationEnabled: true, isIosBackgroundLocationEnabled: true, isAndroidForegroundServiceEnabled: true });
   });
   testIfUnion("iOS usage strings, android block and identity equal Security's union file", () => {
-    for (const k of ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription", "NSCameraUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"]) {
+    // secfix N3: NSCameraUsageDescription intentionally differs from the union (no barcode text).
+    for (const k of ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription", "NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"]) {
       expect(app.ios.infoPlist[k]).toBe(union.ios.infoPlist[k]);
       expect(app.ios.infoPlist[k]).toMatch(/\S{3,}/);
     }
+    expect(app.ios.infoPlist.NSCameraUsageDescription).toBe("PRISM+ Technician uses the camera to take photos for job documentation.");
+    expect(app.ios.infoPlist.NSCameraUsageDescription).not.toMatch(/barcode/i);
+    const { NSCameraUsageDescription: _a, ...iosPlist } = app.ios.infoPlist;
+    const { NSCameraUsageDescription: _b, ...unionPlist } = union.ios.infoPlist;
+    expect(iosPlist).toEqual(unionPlist);
+    expect({ ...app.ios, infoPlist: undefined }).toEqual({ ...union.ios, infoPlist: undefined });
     expect(app.android).toEqual(union.android);
-    expect(app.ios).toEqual(union.ios);
     expect(plugin("expo-location")).toEqual(union.plugins.find((x) => Array.isArray(x) && x[0] === "expo-location")[1]);
     expect([app.slug, app.scheme, app.name]).toEqual([union.slug, union.scheme, union.name]);
   });

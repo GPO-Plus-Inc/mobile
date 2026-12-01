@@ -15,7 +15,7 @@
         "NSLocationWhenInUseUsageDescription": "PRISM+ Technician uses your location while you are clocked in so dispatch can see your position and navigate to jobs. Location is only collected between clock-in and clock-out.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
         "NSLocationAlwaysUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
-        "NSCameraUsageDescription": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+        "NSCameraUsageDescription": "PRISM+ Technician uses the camera to take photos for job documentation.",
         "NSPhotoLibraryUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
         "NSPhotoLibraryAddUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
         "UIBackgroundModes": [
@@ -91,18 +91,10 @@
         }
       ],
       [
-        "expo-camera",
-        {
-          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
-        }
-      ],
-      [
         "expo-image-picker",
         {
           "photosPermission": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
-          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+          "cameraPermission": "PRISM+ Technician uses the camera to take photos for job documentation.",
           "microphonePermission": false
         }
       ]
