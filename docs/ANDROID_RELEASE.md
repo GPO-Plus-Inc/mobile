@@ -11,10 +11,10 @@ When this app lives in the Prism monorepo, these files are under `apps/mobile/`.
 
 - `eas.json` build profiles:
   - `development` — Expo dev client, internal distribution, `credentialsSource: remote`.
-  - `preview` — internal APK, `credentialsSource: remote`. Runtime `EXPO_PUBLIC_API_BASE_URL` is `https://stage.prismplus.ai/api/v1` (**proposed** by Platform, not yet confirmed).
-  - `production` — Android App Bundle (AAB), `autoIncrement: versionCode`, `credentialsSource: remote`. Runtime `EXPO_PUBLIC_API_BASE_URL` is `https://api.prismplus.ai/v1`.
+  - `preview` — internal APK, `credentialsSource: remote`. Runtime `EXPO_PUBLIC_API_BASE_URL` is `https://stage-api.prismplus.ai` (bare origin; Bryan approved Dec 1, 2026). This host will not resolve until Platform deploys the stage API. Do not use `https://stage.prismplus.ai` — that is the old Next web app, and `/v1/me` returns 404 there.
+  - `production` — Android App Bundle (AAB), `autoIncrement: versionCode`, `credentialsSource: remote`. Runtime `EXPO_PUBLIC_API_BASE_URL` is `https://api.prismplus.ai` (bare origin; Platform confirmed Dec 1, 2026).
 - The env var name the app actually reads (branch B and later) is `EXPO_PUBLIC_API_BASE_URL`. Platform called this value `EXPO_PUBLIC_API_URL`. Keep using `EXPO_PUBLIC_API_BASE_URL` in `eas.json` and in app code so the client picks it up. These values are public origins, not secrets.
-- Path joining: the API client joins paths such as `/v1/me` onto this base. If the base already ends in `/v1` or `/api/v1`, confirm with Platform and API that the resulting URL is correct and does not double the `/v1` prefix.
+- Path joining: the API client (`resolveApiUrl`) joins paths such as `/v1/me` onto this base. Bases must be bare origins (no `/v1` or `/api/v1` suffix), or every request would become `…/v1/v1/…`.
 - `eas.json` submit profile `production` — Google Play `internal` track, `releaseStatus: draft`. There is no `serviceAccountKeyPath` in the repo. EAS Submit uses the Google service account key uploaded under **eas credentials > Android > Google Service Account key for submissions**.
 - CI workflow (GitHub Actions syntax) at `ci/monorepo-root/.github/workflows/mobile-android.yml`. Copy it to the monorepo root as `.github/workflows/mobile-android.yml`.
 
@@ -45,7 +45,7 @@ Source of truth for CI and signing materials is AWS Secrets Manager, plus EAS fo
 | Play Console service-account JSON | **EAS** (eas credentials > Android > Google Service Account key for submissions). **Backup:** AWS Secrets Manager `prismplus/ci/GOOGLE_PLAY_SA_JSON`. | Bryan creates the Google Cloud service account and key, then uploads the JSON into EAS or hands it to Platform to upload. Never paste it in chat. | Not a CI secret. `eas submit` uses the key stored in EAS. Never commit the JSON. |
 | EAS-managed Android upload keystore | EAS remote credentials (`credentialsSource: remote`), used with **Play App Signing**. **Encrypted backup:** AWS Secrets Manager `prismplus/ci/ANDROID_UPLOAD_KEYSTORE`. | EAS generates the upload keystore on the first Android build after the project exists. Platform downloads an encrypted upload-keystore backup to that Secrets Manager path. | The upload key is not the Play app signing key. See keystore handling below. |
 | Future `SENTRY_AUTH_TOKEN` | EAS secret env var (not a CI secret, not this repo) | Platform, when Sentry is wired up | Mentioned for later; do not add it to the workflow now. |
-| Preview (stage) and production API base URLs | `eas.json` `build.*.env.EXPO_PUBLIC_API_BASE_URL` | Platform proposed the values below | Public, not secrets. Must be HTTPS. |
+| Preview (stage) and production API base URLs | `eas.json` `build.*.env.EXPO_PUBLIC_API_BASE_URL` | Production `https://api.prismplus.ai` (confirmed). Preview `https://stage-api.prismplus.ai` (Bryan approved; will not resolve until Platform deploys the stage API). | Public, not secrets. Must be HTTPS bare origins (no `/v1`). |
 
 ## Keystore handling and Play App Signing
 
@@ -59,7 +59,7 @@ Source of truth for CI and signing materials is AWS Secrets Manager, plus EAS fo
 
 ## First release sequence (after Bryan's account steps are done)
 
-1. Platform sets Expo `owner` and `extra.eas.projectId` in `apps/mobile/app.json`. Confirm or adjust the proposed preview/stage API URL if needed.
+1. Platform sets Expo `owner` and `extra.eas.projectId` in `apps/mobile/app.json`. Preview already uses `https://stage-api.prismplus.ai`; that host will not resolve until Platform deploys the stage API.
 2. Platform stores `EXPO_TOKEN` at `prismplus/ci/EXPO_TOKEN`, enters that same value as the Origin CI app secret, uploads the Play service-account JSON into EAS, and keeps a backup at `prismplus/ci/GOOGLE_PLAY_SA_JSON`.
 3. When the EAS job is re-enabled, trigger the production EAS build only from a trusted ref (`main` push or `workflow_dispatch` on `main`) or a logged-in workstation. CI command: `eas build --platform android --profile production --non-interactive`.
 4. Platform downloads the encrypted upload-keystore backup to `prismplus/ci/ANDROID_UPLOAD_KEYSTORE`.

@@ -20,7 +20,7 @@
       },
       "env": {
         "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_API_BASE_URL": "https://stage.prismplus.ai/api/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "https://stage-api.prismplus.ai"
       }
     },
     "production": {
@@ -31,7 +31,7 @@
       },
       "env": {
         "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_API_BASE_URL": "https://api.prismplus.ai/v1"
+        "EXPO_PUBLIC_API_BASE_URL": "https://api.prismplus.ai"
       }
     }
   },

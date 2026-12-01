@@ -1,7 +1,10 @@
-// QA (Prism QA & Test) 0024 (1/3) - mobile-4 account deletion, screen + REAL v1 client + fake fetch.
-// Drives the real delete screen, the real v1.deleteMyAccount and the real api client; only the network
-// (global fetch), SecureStore, expo-router and wipeLocalData are mocked. Responses come from the contract fixture.
-// Device checks (Android back button after deletion, then iOS) are owed to the device §3.5 runs.
+// QA (Prism QA & Test) 0024 r3 (1/3) - mobile-6: screen + REAL v1 client + fake fetch.
+// r3 keeps every 0024 assertion. Justified edits vs r1: F2/F2b/F3/N3 are plain tests (fixes pass unchanged);
+// FLOW 400/403/409 LAST_ADMIN/409 SSO/429 expect clearPw:true (Security S2);
+// retry-401 expects refreshes 1 (S1 probe, still no forceSignOut);
+// deletion Idempotency-Key is a UUID (S3); contract-key list gained 409-open-jobs/-both/-series.
+// Password still never appears in the URL, headers, key, logs, Sentry or storage; 422 still never signs the user out.
+// Device checks (Android first, then iOS) are owed to the §3.5 runs. The 409 row tap no longer applies.
 process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.example.invalid";
 global.fetch = jest.fn();
 

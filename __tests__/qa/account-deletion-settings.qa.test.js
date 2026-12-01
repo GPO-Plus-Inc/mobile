@@ -1,5 +1,5 @@
-// QA (Prism QA & Test) 0024 (3/3) - mobile-4: the Settings "Delete account" row for every role + route wiring.
-// Renders the real Settings screen with its hooks mocked; no device. Device back-button check is owed to §3.5.
+// QA (Prism QA & Test) 0024 r3 (3/3) - mobile-6: Settings entry + copy + account-deleted variants.
+// r3: contract-key inventory includes 409-open-jobs, 409-open-jobs-both, 409-open-jobs-series.
 jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
 jest.mock("expo-router", () => ({ router: { replace: jest.fn(), push: jest.fn(), back: jest.fn() } }));

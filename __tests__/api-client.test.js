@@ -9,7 +9,7 @@ jest.mock("expo-secure-store", () => ({
 import { createApiClient } from "../src/api/client";
 import { AuthRequiredError } from "../src/api/errors";
 import { createSecureStoreAdapter, ACCESS_KEY, REFRESH_KEY } from "../src/api/tokenStorage";
-import { normalizeApiBaseUrl, resolveApiUrl } from "../src/api/config";
+import { getApiBaseUrl, normalizeApiBaseUrl, resolveApiUrl } from "../src/api/config";
 import { parseProfile, parseFeatureFlags, isFeatureEnabled } from "../src/api/session";
 import { useAuthStore } from "../src/utils/auth/store";
 import { getFeatureFlag } from "../src/utils/useFeatureFlag";
@@ -123,6 +123,23 @@ describe("normalizeApiBaseUrl", () => {
     expect(() =>
       normalizeApiBaseUrl("http://evil.example", { allowLoopbackHttp: true }),
     ).toThrow(/must use HTTPS/);
+  });
+});
+
+describe("getApiBaseUrl when EXPO_PUBLIC_API_BASE_URL is unset", () => {
+  const prev = process.env.EXPO_PUBLIC_API_BASE_URL;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    else process.env.EXPO_PUBLIC_API_BASE_URL = prev;
+  });
+
+  it("throws when unset or blank and does not fall back to production or a dev host", () => {
+    for (const v of [undefined, "", "   "]) {
+      if (v === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL;
+      else process.env.EXPO_PUBLIC_API_BASE_URL = v;
+      expect(() => getApiBaseUrl()).toThrow(/EXPO_PUBLIC_API_BASE_URL is not set/);
+      expect(() => resolveApiUrl("/v1/me")).toThrow(/EXPO_PUBLIC_API_BASE_URL is not set/);
+    }
   });
 });
 

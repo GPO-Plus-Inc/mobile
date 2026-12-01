@@ -1,6 +1,5 @@
-// QA (Prism QA & Test) 0024 (2/3) - mobile-4: wipeLocalData + clearOfflineData, with the REAL modules
-// (tokenStorage, apiClient, queryClient, auth store, crashReporting). Only the OS-level modules are mocked:
-// SecureStore, AsyncStorage (official jest mock), expo-location, expo-file-system, the Sentry SDK and fetch.
+// QA (Prism QA & Test) 0024 r3 (2/3) - mobile-6: wipeLocalData + clearOfflineData, REAL modules.
+// r3: F2/F2b/F3 and N3 are plain tests; assertion bodies unchanged from r1.
 process.env.EXPO_PUBLIC_SENTRY_DSN = "http://publickey@127.0.0.1:9/1"; // fake, never contacted (SDK mocked)
 global.fetch = jest.fn();
 
