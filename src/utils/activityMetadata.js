@@ -6,13 +6,13 @@
 // The v1 API contract (Activity schema) returns no metadata at all, so any
 // other key is unknown and is never shown.
 //
-// Zoho and billing fields are out of v1: they are always hidden, even if a
-// future edit adds them to the allowlist.
+// Zoho and billing fields are out of v1, and photo links are not shown in the
+// timeline (Bryan, Nov 30): they are always hidden, even if a future edit adds
+// them to the allowlist.
 
 export const ACTIVITY_METADATA_KEYS = Object.freeze([
-  // logPhoto
+  // logPhoto (photoUrl is written too but never shown: Bryan, Nov 30)
   "photoType",
-  "photoUrl",
   // logInventoryAction
   "action",
   "itemName",
@@ -35,7 +35,12 @@ const ALLOWED = new Set(ACTIVITY_METADATA_KEYS);
 
 // Compared after lowercasing and dropping "_" / "-", so snake_case and
 // camelCase forms both match (grand_total, grandTotal, GRAND_TOTAL).
-const HIDDEN_KEYS = new Set(["importbatchid", "grandtotal", "billingstatus"]);
+const HIDDEN_KEYS = new Set([
+  "importbatchid",
+  "grandtotal",
+  "billingstatus",
+  "photourl", // photoUrl / photo_url / PhotoURL
+]);
 
 const normalizeKey = (key) => String(key).toLowerCase().replace(/[_-]/g, "");
 
