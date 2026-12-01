@@ -593,3 +593,159 @@ describe("F3: an invalid EXPO_PUBLIC_API_ENV throws and never falls through to p
     expect(() => getApiBaseUrl()).toThrow(/Invalid EXPO_PUBLIC_API_ENV: stagging/);
   });
 });
+
+describe("N1 / Platform: isStageToggleAllowed uses a static process.env read", () => {
+  it("reads process.env.EXPO_PUBLIC_ALLOW_STAGE_TOGGLE literally so Metro inlines it", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const src = fs.readFileSync(
+      path.join(__dirname, "../src/api/environments.js"),
+      "utf8",
+    );
+    // Assert the runtime read, not the comment that names the old computed form.
+    expect(src).toMatch(/String\(process\.env\.EXPO_PUBLIC_ALLOW_STAGE_TOGGLE/);
+    expect(src).not.toMatch(/String\(process\.env\[STAGE_TOGGLE_FLAG\]/);
+  });
+});
+
+describe("N2: setApiEnvironment('production') is gated by the same flag", () => {
+  it("throws without the flag when the build is not pinned to production", () => {
+    delete process.env[STAGE_TOGGLE_FLAG];
+    delete process.env.EXPO_PUBLIC_API_ENV;
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    expect(isStageToggleAllowed()).toBe(false);
+    expect(() => setApiEnvironment("production")).toThrow(
+      /EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1/,
+    );
+  });
+
+  it("allows production without the flag when the build is pinned via EXPO_PUBLIC_API_ENV", () => {
+    delete process.env[STAGE_TOGGLE_FLAG];
+    process.env.EXPO_PUBLIC_API_ENV = "production";
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    expect(setApiEnvironment("production")).toBe("production");
+    expect(getApiEnvironment()).toBe("production");
+    expect(getApiBaseUrl()).toBe(PROD);
+  });
+
+  it("allows production without the flag when the build is pinned via the production base URL", () => {
+    delete process.env[STAGE_TOGGLE_FLAG];
+    delete process.env.EXPO_PUBLIC_API_ENV;
+    process.env.EXPO_PUBLIC_API_BASE_URL = PROD;
+    expect(setApiEnvironment("production")).toBe("production");
+    expect(getApiBaseUrl()).toBe(PROD);
+  });
+
+  it("allows a switch to production when the flag is on, even on a stage-configured build", () => {
+    process.env[STAGE_TOGGLE_FLAG] = "1";
+    process.env.EXPO_PUBLIC_API_ENV = "stage";
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    expect(getApiEnvironment()).toBe("stage");
+    expect(setApiEnvironment("production")).toBe("production");
+    expect(getApiBaseUrl()).toBe(PROD);
+  });
+});
+
+describe("N3: protocol-relative and leading-whitespace URLs are absolute", () => {
+  it("treats a leading // as absolute, never as a relative / same-origin path", () => {
+    expect(isSameApiOrigin("//api.prismplus.ai/v1/me", STAGE)).toBe(false);
+    expect(isSameApiOrigin("//stage-api.prismplus.ai/v1/me", STAGE)).toBe(true);
+    expect(isSameApiOrigin("//stage-api.prismplus.ai/v1/me", PROD)).toBe(false);
+    expect(isSameApiOrigin("//evil.example/v1/me", STAGE)).toBe(false);
+    expect(isSameApiOrigin("//api.prismplus.ai@stage-api.prismplus.ai/v1", STAGE)).toBe(
+      false,
+    );
+    expect(isSameApiOrigin("//stage-api.prismplus.ai:443/v1/me", STAGE)).toBe(false);
+    // `//v1/...` is a host named "v1", not the relative path /v1.
+    expect(isSameApiOrigin("//v1/me", STAGE)).toBe(false);
+    expect(isProductionApiHost("//api.prismplus.ai/v1/me")).toBe(true);
+    expect(isProductionApiHost("//stage-api.prismplus.ai/v1/me")).toBe(false);
+  });
+
+  it("trims before classifying, so a leading space or tab cannot disguise an absolute URL", () => {
+    expect(isSameApiOrigin("  https://api.prismplus.ai/v1/me", STAGE)).toBe(false);
+    expect(isSameApiOrigin("\thttps://api.prismplus.ai/v1/me", STAGE)).toBe(false);
+    expect(isSameApiOrigin("  https://stage-api.prismplus.ai/v1/me", STAGE)).toBe(
+      true,
+    );
+    expect(isSameApiOrigin("  /v1/me", STAGE)).toBe(true);
+    expect(isSameApiOrigin("  /tech-app/canvaskit.wasm", STAGE)).toBe(false);
+  });
+
+  it("does not rewrite protocol-relative or padded production URLs onto the stage origin", () => {
+    setApiEnvironment("stage");
+    expect(() => resolveApiUrl("//api.prismplus.ai/v1/me")).toThrow(
+      /must not contact production/,
+    );
+    expect(() => resolveApiUrl("  https://api.prismplus.ai/v1/me")).toThrow(
+      /must not contact production/,
+    );
+    expect(() => resolveApiUrl("\thttps://api.prismplus.ai/v1/me")).toThrow(
+      /must not contact production/,
+    );
+    expect(resolveApiUrl("//stage-api.prismplus.ai/v1/me")).toBe(
+      `${STAGE}/v1/me`,
+    );
+    expect(resolveApiUrl("  https://stage-api.prismplus.ai/v1/me")).toBe(
+      `${STAGE}/v1/me`,
+    );
+    expect(resolveApiUrl("  /v1/me")).toBe(`${STAGE}/v1/me`);
+    expect(resolveApiUrl("//evil.example/v1/me")).toBe("https://evil.example/v1/me");
+  });
+});
+
+describe("QA: non-https stage origin is refused", () => {
+  it("throws on http://stage-api.prismplus.ai in stage mode", () => {
+    setApiEnvironment("stage");
+    expect(() =>
+      assertUrlAllowedForEnvironment("http://stage-api.prismplus.ai"),
+    ).toThrow(/non-https stage origin/);
+    expect(() =>
+      assertUrlAllowedForEnvironment("http://stage-api.prismplus.ai/v1/me"),
+    ).toThrow(/non-https stage origin/);
+    expect(() => resolveApiUrl("http://stage-api.prismplus.ai/v1/me")).toThrow(
+      /non-https stage origin/,
+    );
+    expect(assertUrlAllowedForEnvironment(`${STAGE}/v1/me`)).toBe(`${STAGE}/v1/me`);
+  });
+});
+
+describe("token attach refuses non-API paths after the relative-origin fix", () => {
+  it("does not attach a Bearer to /tech-app assets, protocol-relative third parties, or padded production URLs", async () => {
+    setApiEnvironment("stage");
+    const storage = memoryStorage({
+      accessToken: "stage-access",
+      refreshToken: "stage-refresh",
+    });
+    const auths = [];
+    const urls = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      urls.push(String(url));
+      auths.push(new Headers(init?.headers).get("Authorization"));
+      return jsonResponse({ ok: true });
+    });
+    const client = createApiClient({
+      fetchImpl,
+      storage,
+      getBaseUrl: getApiBaseUrl,
+    });
+
+    expect(isSameApiOrigin("/tech-app/canvaskit.wasm", STAGE)).toBe(false);
+    expect(isSameApiOrigin("/v1/me", STAGE)).toBe(true);
+    expect(isSameApiOrigin("/api/foo", STAGE)).toBe(true);
+
+    const assetRes = await client.request("/tech-app/canvaskit.wasm");
+    expect(assetRes.status).toBe(200);
+    expect(auths[0]).toBeNull();
+
+    const meRes = await client.request("/v1/me");
+    expect(meRes.status).toBe(200);
+    expect(auths[1]).toBe("Bearer stage-access");
+
+    const thirdRes = await client.request("//evil.example/v1/me");
+    expect(thirdRes.status).toBe(200);
+    expect(auths[2]).toBeNull();
+    expect(urls[2]).toBe("https://evil.example/v1/me");
+    expect(urls[2]).not.toMatch(/stage-api\.prismplus\.ai/);
+  });
+});

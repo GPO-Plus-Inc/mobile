@@ -42,9 +42,15 @@ function trimOrigin(url) {
  * Raw authority (between :// and the first / ? #). Inspected before
  * WHATWG parsing so a backslash or userinfo cannot hide the real host.
  */
+export function isAbsoluteHttpUrl(url) {
+  return typeof url === "string" && /^(?:https?:)?\/\//i.test(url.trim());
+}
+
 export function rawAuthority(url) {
   const trimmed = String(url || "").trim();
-  const match = trimmed.match(/^https?:\/\/([^/?#]*)/i);
+  // Protocol-relative URLs (`//host/...`) are absolute: take the authority
+  // after the leading `//`, same as after `https://`.
+  const match = trimmed.match(/^(?:https?:)?\/\/([^/?#]*)/i);
   return match ? match[1] : null;
 }
 
@@ -60,13 +66,16 @@ export function hasUnsafeAuthority(url) {
 
 function parseApiUrl(url) {
   const trimmed = String(url || "").trim();
-  if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (!isAbsoluteHttpUrl(trimmed)) return null;
+  // Resolve protocol-relative URLs against https (named API origins are
+  // https-only). This never treats `//host` as a same-document path.
+  const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
   const authority = rawAuthority(trimmed);
   const unsafe = hasUnsafeAuthority(trimmed);
   try {
     // WHATWG treats "\" as "/", so normalize only for effective-host
     // comparison after we have already flagged the raw authority.
-    const parsed = new URL(trimmed.replace(/\\/g, "/"));
+    const parsed = new URL(absolute.replace(/\\/g, "/"));
     return {
       scheme: parsed.protocol.replace(/:$/, "").toLowerCase(),
       hostname: parsed.hostname.replace(/\.$/, "").toLowerCase(),
@@ -112,21 +121,29 @@ export function isStageApiHost(url) {
  */
 export function isSameApiOrigin(url, baseUrl) {
   if (typeof url !== "string" || !url) return false;
-  if (!/^https?:\/\//i.test(url)) {
-    // Relative /v1 or /api paths are resolved against the active origin.
-    return true;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  // Protocol-relative (`//host/...`) and http(s) URLs are absolute.
+  // Trim first so a leading space or tab cannot disguise an absolute
+  // URL as a relative path (Security #22 N3).
+  if (isAbsoluteHttpUrl(trimmed)) {
+    if (hasUnsafeAuthority(trimmed) && !hasUnsafeAuthority(baseUrl)) {
+      return false;
+    }
+    const parsed = parseApiUrl(trimmed);
+    const base = parseApiUrl(baseUrl);
+    if (!parsed || !base || !parsed.hostname || !base.hostname) return false;
+    if (parsed.scheme !== base.scheme) return false;
+    if (parsed.hostname !== base.hostname) return false;
+    const urlPort = rawPort(parsed.authority);
+    const basePort = rawPort(base.authority);
+    return urlPort === basePort;
   }
-  if (hasUnsafeAuthority(url) && !hasUnsafeAuthority(baseUrl)) {
-    return false;
-  }
-  const parsed = parseApiUrl(url);
-  const base = parseApiUrl(baseUrl);
-  if (!parsed || !base || !parsed.hostname || !base.hostname) return false;
-  if (parsed.scheme !== base.scheme) return false;
-  if (parsed.hostname !== base.hostname) return false;
-  const urlPort = rawPort(parsed.authority);
-  const basePort = rawPort(base.authority);
-  return urlPort === basePort;
+  // Only API-relative paths are same-origin with the API and may be
+  // resolved against the active origin. Other same-document paths
+  // (for example /tech-app/canvaskit.wasm) must not be re-targeted at
+  // the API host or receive a Bearer token.
+  return /^(?:\/v1|\/api)(?:\/|$)/.test(trimmed);
 }
 
 function rawPort(authority) {
@@ -164,8 +181,12 @@ export function isApiEnvironmentLocked() {
 }
 
 export function isStageToggleAllowed() {
+  // Static property access so Metro inlines the value in `expo export`.
+  // `process.env[STAGE_TOGGLE_FLAG]` is a computed access and is left as
+  // a runtime lookup, which is empty in the static web bundle.
   return (
-    String(process.env[STAGE_TOGGLE_FLAG] || "").trim() === STAGE_TOGGLE_FLAG_VALUE
+    String(process.env.EXPO_PUBLIC_ALLOW_STAGE_TOGGLE || "").trim() ===
+    STAGE_TOGGLE_FLAG_VALUE
   );
 }
 
@@ -213,7 +234,10 @@ export function getApiEnvironment() {
 /**
  * Select production or stage at runtime (web QA preview / tests).
  * Unknown names throw; stage is never remapped to production.
- * Selecting stage requires EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1 (or a host
+ * A runtime switch to either environment requires
+ * EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1, except that setApiEnvironment("production")
+ * is allowed without the flag when the build is already pinned to production
+ * (Security #22 N2). Selecting stage still requires the flag (or a host
  * lock to stage). A build pinned to production cannot switch to stage.
  * A host lock (stage.prismplus.ai) rejects a switch to production.
  */
@@ -234,6 +258,13 @@ export function setApiEnvironment(env) {
     if (isBuildPinnedToProduction()) {
       throw new Error(
         "Cannot switch to stage: this build is pinned to production",
+      );
+    }
+  }
+  if (env === "production" && locked !== "production") {
+    if (!isBuildPinnedToProduction() && !isStageToggleAllowed()) {
+      throw new Error(
+        `Production environment can only be selected at runtime when ${STAGE_TOGGLE_FLAG}=${STAGE_TOGGLE_FLAG_VALUE}`,
       );
     }
   }
@@ -265,22 +296,30 @@ export function originForEnvironment(env) {
  */
 export function assertUrlAllowedForEnvironment(url, env = getApiEnvironment()) {
   if (env !== "stage") return url;
-  if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+  if (typeof url === "string" && isAbsoluteHttpUrl(url)) {
+    const trimmed = url.trim();
     // Proper URL parsing so :443, userinfo and backslash cannot hide
     // the production host. Unsafe authorities that do not resolve to
     // production (e.g. a presigned URL with a port) are not first-party
     // and must not receive a token (isSameApiOrigin), but they are not
-    // rewritten to prod either.
-    if (isProductionApiHost(url)) {
+    // rewritten to prod either. Protocol-relative and leading-whitespace
+    // https URLs are treated as absolute (Security #22 N3).
+    if (isProductionApiHost(trimmed)) {
       throw new Error(
         "Stage mode must not contact production (api.prismplus.ai)",
       );
     }
-    if (hasUnsafeAuthority(url) && isNamedProductionHost(
-      (parseApiUrl(url) || {}).hostname,
+    if (hasUnsafeAuthority(trimmed) && isNamedProductionHost(
+      (parseApiUrl(trimmed) || {}).hostname,
     )) {
       throw new Error(
         "Stage mode must not contact production (api.prismplus.ai)",
+      );
+    }
+    const parsed = parseApiUrl(trimmed);
+    if (parsed && parsed.hostname === STAGE_HOST && parsed.scheme !== "https") {
+      throw new Error(
+        "Stage mode must use https://stage-api.prismplus.ai (refusing non-https stage origin)",
       );
     }
   }
