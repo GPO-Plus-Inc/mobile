@@ -182,6 +182,10 @@ export async function executeOperation(op, api, deps) {
           ),
       });
     }
+    case "checklist_update": {
+      if (!d.jobId) return bad("Missing jobId");
+      return api.putChecklist(d.jobId, d.items, key);
+    }
     case "planogram_cell":
       // 404/409 (JOB_COMPLETED, IDEMPOTENCY_CONFLICT)/403/422 drop; 5xx and network retry.
       return api.updatePlanogramCell(
@@ -197,6 +201,34 @@ export async function executeOperation(op, api, deps) {
     }
     default:
       return bad(`Unknown operation type: ${op.type}`);
+  }
+}
+
+// Keep a single pending checklist write per job: later toggles replace earlier
+// ones so a pinned replay cannot stamp a stale snapshot after a newer one.
+export function coalesceChecklistOps(ops, incoming) {
+  const jobId = incoming?.data?.jobId;
+  const list = ops || [];
+  if (!jobId || incoming?.type !== "checklist_update") return [...list, incoming];
+  return [
+    ...list.filter(
+      (op) => !(op.type === "checklist_update" && op.data?.jobId === jobId),
+    ),
+    incoming,
+  ];
+}
+
+// Best-effort refetch + a PII-free log after a stale checklist replay is dropped.
+export async function onChecklistWriteDropped(api, op, result) {
+  const status = result?.status;
+  const errorCode = result?.data?.errorCode || `http_${status}`;
+  console.info("checklist_update dropped", { status, errorCode });
+  const jobId = op?.data?.jobId;
+  if (!jobId || typeof api?.getJob !== "function") return null;
+  try {
+    return await api.getJob(jobId);
+  } catch {
+    return null;
   }
 }
 
@@ -263,6 +295,12 @@ export async function processQueue({
         reason: result.data?.errorCode || `http_${result.status}`,
         status: result.status,
       });
+      if (
+        op.type === "checklist_update" &&
+        (result.status === 400 || result.status === 409)
+      ) {
+        await onChecklistWriteDropped(api, op, result);
+      }
     } else {
       const retryCount = (op.retryCount || 0) + 1;
       if (retryCount >= maxAttempts) {

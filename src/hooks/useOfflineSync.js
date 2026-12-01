@@ -4,7 +4,7 @@ import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
-import { createOperation, ensureKeys, processQueue } from "@/api/offlineQueue";
+import { createOperation, ensureKeys, processQueue, coalesceChecklistOps } from "@/api/offlineQueue";
 import { apiClient } from "@/api";
 import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
@@ -339,6 +339,22 @@ export function useOfflineSync() {
     });
   };
 
+  // One pending checklist write per job: a later toggle replaces an earlier
+  // snapshot so a pinned replay cannot apply a stale list after a newer one.
+  const queueChecklistUpdate = async (data) => {
+    try {
+      const newOperation = createOperation({ type: "checklist_update", data });
+      await persistOps(coalesceChecklistOps(opsRef.current, newOperation));
+      if (onlineRef.current) {
+        syncWhenOnline();
+      }
+      return newOperation.id;
+    } catch (error) {
+      console.error("Error queueing operation");
+      throw error;
+    }
+  };
+
   return {
     // Status
     isOnline,
@@ -365,5 +381,7 @@ export function useOfflineSync() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
   };
 }
+

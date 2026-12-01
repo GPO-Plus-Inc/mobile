@@ -26,10 +26,13 @@ export function ChecklistSection({ checklist, onToggleItem }) {
         Checklist
       </Text>
 
-      {checklist.items.map((item, index) => (
+      {checklist.items.map((item, index) => {
+        const isSection = item.type === "section";
+        return (
         <TouchableOpacity
-          key={index}
-          onPress={() => onToggleItem(index)}
+          key={item._id || item.id || index}
+          onPress={() => !isSection && onToggleItem(index)}
+          disabled={isSection}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -38,24 +41,31 @@ export function ChecklistSection({ checklist, onToggleItem }) {
             borderBottomColor: "#F3F4F6",
           }}
         >
-          {item.completed ? (
+          {isSection ? null : item.completed ? (
             <CheckSquare size={20} color="#10B981" />
           ) : (
             <Square size={20} color="#9CA3AF" />
           )}
           <Text
             style={{
-              fontSize: 14,
-              color: item.completed ? "#10B981" : "#374151",
-              marginLeft: 12,
+              fontSize: isSection ? 14 : 14,
+              fontWeight: isSection ? "600" : "400",
+              color: isSection
+                ? "#374151"
+                : item.completed
+                  ? "#10B981"
+                  : "#374151",
+              marginLeft: isSection ? 0 : 12,
               flex: 1,
-              textDecorationLine: item.completed ? "line-through" : "none",
+              textDecorationLine:
+                !isSection && item.completed ? "line-through" : "none",
             }}
           >
             {item.title}
           </Text>
         </TouchableOpacity>
-      ))}
+        );
+      })}
     </View>
   );
 }

@@ -97,6 +97,7 @@ export default function JobDetailScreen() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
   } = useOfflineSync();
 
   const {
@@ -125,7 +126,7 @@ export default function JobDetailScreen() {
   const { updating, updateJobStatus, toggleChecklistItem } = useJobActions(
     job,
     fetchJobDetail,
-    { startTimer, stopTimer, isClockedIn }, // pass clock-in state
+    { startTimer, stopTimer, isClockedIn, isOnline, queueChecklistUpdate },
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
