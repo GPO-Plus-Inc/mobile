@@ -4,6 +4,10 @@ import { useViewMode } from "@/utils/viewMode";
 import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { getSessionEpoch } from "@/utils/sessionReset";
+import { jobCacheKey } from "@/api/offlineStorage";
+import { apiOrigin } from "@/api/offlineQueue";
+import { getApiBaseUrl } from "@/api/config";
 
 function intersect(a, b) {
   if (!Array.isArray(a) && !Array.isArray(b)) return [];
@@ -15,8 +19,6 @@ function intersect(a, b) {
   return out;
 }
 
-const STORAGE_PREFIX = "jobs:v2"; // v2: includes role+date and server pagination shape
-
 export function useJobs(user) {
   const queryClient = useQueryClient();
   const { role } = useViewMode(); // "technician" | "dsd" | ...
@@ -25,12 +27,18 @@ export function useJobs(user) {
   const [extraPages, setExtraPages] = useState([]); // appended jobs from load more
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // F6/N5: the key is bound to user, org and the ACTIVE API origin (PR #22: it can change at runtime
+  // on the web preview), so the origin is read per render and is a dependency of the memo.
+  const origin = apiOrigin(getApiBaseUrl);
   const storageKey = useMemo(() => {
-    const uid = user?.id || "anon";
-    const r = role || "unknown";
-    const date = "today";
-    return `${STORAGE_PREFIX}:${uid}:${r}:${date}`;
-  }, [user?.id, role]);
+    return jobCacheKey({
+      userId: user?.id,
+      orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
+      origin,
+      role,
+      date: "today",
+    });
+  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role]);
 
   // Preload cached list for instant paint
   useEffect(() => {
@@ -85,6 +93,7 @@ export function useJobs(user) {
       ? { jobs: cached.jobs, hasMore: cached.hasMore }
       : undefined,
     queryFn: async () => {
+      const epoch = getSessionEpoch();
       const { ok, data, status } = await v1.listJobs({
         date: "today",
         limit: LIMIT,
@@ -98,7 +107,10 @@ export function useJobs(user) {
       const hasMore = !!data?.hasMore;
       // persist
       try {
-        if (isLocalWipeInProgress()) return { jobs: baseJobs, hasMore };
+        // F2: a sign-out while the request was in flight must not re-create the cache.
+        if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) {
+          return { jobs: baseJobs, hasMore };
+        }
         await AsyncStorage.setItem(
           storageKey,
           JSON.stringify({ jobs: baseJobs, hasMore }),

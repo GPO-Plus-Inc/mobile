@@ -5,7 +5,7 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(async () => {}),
 }));
 import { createV1Api } from "../src/api/v1";
-import { createOperation, processQueue } from "../src/api/offlineQueue";
+import { createOperation, processQueue } from "../__fixtures__/ownedQueue";
 import { convertToJpeg } from "../src/utils/photoPrep";
 import { createUploadPut, isSameApiHost } from "../src/api/uploadPut";
 import { validatePhoto, MAX_PHOTO_BYTES } from "../src/utils/uploadRules";

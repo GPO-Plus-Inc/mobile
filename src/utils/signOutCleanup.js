@@ -1,0 +1,60 @@
+// F2: clear one user's cached work from the device on sign-out (normal and forced),
+// through the existing wipe utilities. Tokens are handled by the API client.
+//
+// Deletion safety: if an account deletion is in flight or its marker is present
+// (pending/deferred/unknown), the queue, queued files and caches are LEFT ALONE so
+// resolvePendingDeletion / wipeLocalData (M6-1, S7-1) can still find and delete them.
+// Replay is protected either way: queued ops are bound to {user_id, org_id} and an
+// op that does not match the next session is dropped.
+//
+// Never throws: a failed step is logged by name only (no PII) and the rest still run.
+import { queryClient } from "@/utils/queryClient";
+import { clearOfflineStorage, clearJobCaches } from "@/api/offlineStorage";
+import { bumpSessionEpoch, notifySessionReset } from "@/utils/sessionReset";
+import { isDeletionAttemptInFlight, readDeletionMarker } from "@/utils/pendingDeletion";
+import { deleteQueuedFiles } from "@/utils/wipeLocalData";
+
+export async function clearUserDataOnSignOut() {
+  const result = { held: false, failed: [] };
+  bumpSessionEpoch();
+
+  try {
+    queryClient.clear();
+  } catch {
+    result.failed.push("queryCache");
+  }
+
+  let hold = false;
+  try {
+    hold = isDeletionAttemptInFlight() || Boolean(await readDeletionMarker());
+  } catch {
+    hold = true; // cannot tell: keep the data rather than risk the deletion wipe
+  }
+  if (hold) {
+    result.held = true;
+    notifySessionReset({ clearedQueue: false });
+    return result;
+  }
+
+  const steps = [
+    ["queuedFiles", deleteQueuedFiles],
+    ["offlineStorage", () => clearOfflineStorage()],
+    ["jobCaches", () => clearJobCaches()],
+  ];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch {
+      result.failed.push(name);
+    }
+  }
+  if (result.failed.length > 0) {
+    console.warn(`[signOut] cleanup steps failed: ${result.failed.join(", ")}`);
+  }
+  notifySessionReset({
+    clearedQueue: !result.failed.includes("offlineStorage"),
+  });
+  return result;
+}
+
+export default clearUserDataOnSignOut;

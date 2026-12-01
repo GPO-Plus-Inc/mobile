@@ -108,7 +108,10 @@ describe("QA 0024 (4) wipeLocalData clears everything, observed at the OS level"
     const r = await wipeLocalData();
     expect(r).toMatchObject({ ok: true, failed: [] });
     expect(Object.values(await effects()).every(Boolean)).toBe(true);
-    expect([...new Set(SecureStore.deleteItemAsync.mock.calls.map((c) => c[0]))].sort()).toEqual([ACCESS_KEY, REFRESH_KEY].sort());
+    expect([...new Set(SecureStore.deleteItemAsync.mock.calls.map((c) => c[0]))].sort()).toEqual(
+      // secfix F6: the full wipe deletes BOTH environments' token pairs (production legacy keys + stage suffix).
+      [ACCESS_KEY, REFRESH_KEY, `${ACCESS_KEY}.stage`, `${REFRESH_KEY}.stage`].sort(),
+    );
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith("background-location-task");
     expect(await AsyncStorage.getAllKeys()).toEqual([]);
     expect(Sentry.setUser).toHaveBeenCalledWith(null);

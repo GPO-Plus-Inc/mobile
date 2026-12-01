@@ -25,7 +25,7 @@ import { getVisibleStaffTabs } from "../src/utils/staffAccess";
 import { usePhotoCapture } from "../src/hooks/usePhotoCapture";
 import { useSignatureCapture } from "../src/hooks/useSignatureCapture";
 import { isNetworkError, queueSignatureOffline } from "../src/utils/offlineCapture";
-import { createOperation, processQueue } from "../src/api/offlineQueue";
+import { createOperation, processQueue } from "../__fixtures__/ownedQueue";
 
 function fakeApi(responder = () => ({ json: {} })) {
   const calls = [];

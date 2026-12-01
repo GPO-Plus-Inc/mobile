@@ -6,7 +6,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 const zlib = require("zlib");
 import { createV1Api } from "../src/api/v1";
-import { createOperation, processQueue } from "../src/api/offlineQueue";
+import { createOperation, processQueue } from "../__fixtures__/ownedQueue";
 import {
   pngDataUrlFromBase64,
   validatePhoto,

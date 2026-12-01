@@ -13,7 +13,7 @@ import renderer, { act } from "react-test-renderer";
 import { Alert } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createV1Api, normalizeError, describeFailure, adaptDocuments, adaptJob } from "../src/api/v1";
-import { classify, createOperation, processQueue } from "../src/api/offlineQueue";
+import { classify, createOperation, processQueue } from "../__fixtures__/ownedQueue";
 import * as locks from "../src/utils/featureLocks";
 import { openDocumentPdf } from "../src/utils/openPdf";
 
