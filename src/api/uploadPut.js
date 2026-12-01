@@ -2,18 +2,15 @@
 // host (the local-disk backend, /v1/uploads/local/{token}); presigned S3 URLs
 // must never see it.
 import { getApiBaseUrl, resolveApiUrl } from "./config";
-
-function originOf(url) {
-  const m = String(url).match(/^(https?:\/\/[^/?#]+)/i);
-  return m ? m[1].toLowerCase() : null;
-}
+import { isSameApiOrigin } from "./environments";
 
 export function isSameApiHost(uploadUrl, baseUrl) {
-  const base = originOf(baseUrl);
-  const target = /^https?:\/\//i.test(uploadUrl)
-    ? originOf(uploadUrl)
-    : base; // a relative upload_url is on the API host
-  return !!base && target === base;
+  if (!baseUrl) return false;
+  if (!/^https?:\/\//i.test(uploadUrl)) {
+    // a relative upload_url is on the API host
+    return true;
+  }
+  return isSameApiOrigin(uploadUrl, baseUrl);
 }
 
 export function createUploadPut({

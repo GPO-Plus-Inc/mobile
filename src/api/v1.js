@@ -4,6 +4,8 @@
 // data.error (message string), data.errorCode, data.errorDetails.
 import { apiClient, isAuthRequiredError } from "./index";
 import { newIdempotencyKey } from "./client";
+import { getApiBaseUrl } from "./config";
+import { assertUrlAllowedForEnvironment, isSameApiOrigin } from "./environments";
 import { putUpload } from "./uploadPut";
 import {
   validatePhoto,
@@ -518,6 +520,14 @@ export function createV1Api(
     if (idempotencyKey) finalHeaders["Idempotency-Key"] = idempotencyKey;
     else if (idempotent ?? mutating)
       finalHeaders["Idempotency-Key"] = newIdempotencyKey();
+    if (typeof path === "string" && /^https?:\/\//i.test(path)) {
+      assertUrlAllowedForEnvironment(path);
+      const base = getApiBaseUrl();
+      if (!isSameApiOrigin(path, base)) {
+        clearTimeout(timer);
+        throw new Error("Refusing to call a different origin");
+      }
+    }
     try {
       const res = await request(path, {
         method,
