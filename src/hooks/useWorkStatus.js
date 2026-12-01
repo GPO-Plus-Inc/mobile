@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
-import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
+import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
 
 export function useWorkStatus() {
   const queryClient = useQueryClient();
@@ -82,7 +82,7 @@ export function useWorkStatus() {
   const rM = Math.floor((restSecs % 3600) / 60);
   const restToday = rH > 0 ? `${rH}h ${rM}m` : `${rM}m`;
 
-  const clockStatus = clockInStatus(workStatusQuery.data);
+  const clockStatus = queryClockStatus(workStatusQuery);
   const isClockedIn = clockStatus === CLOCK_IN;
   const lunchActive = !!workStatusQuery.data?.lunchActive;
   const breakActive = !!workStatusQuery.data?.breakActive;

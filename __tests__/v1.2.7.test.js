@@ -110,7 +110,7 @@ describe("notify-on-way body", () => {
     expect(buildNotifyBody("running_late", "")).toEqual({ template_key: "running_late" });
     expect(buildNotifyBody("arrived", "5000")).toEqual({});
   });
-  it("the modal is hidden by default, and when on it sends the template and ETA, with no custom-text box", async () => {
+  it("the modal is on by default (notify-on-way is served), and it sends the template and ETA, with no custom-text box", async () => {
     const { OnTheWayModal } = require("../src/components/JobDetail/OnTheWayModal");
     const { v1 } = require("../src/api/v1");
     jest.spyOn(v1, "getNotificationSettings").mockResolvedValue({ ok: true, data: { onTheWayEnabled: true } });
@@ -121,8 +121,6 @@ describe("notify-on-way body", () => {
         <OnTheWayModal visible onClose={() => {}} job={{ id: "j9", job_address: "1 A St" }} clientPhone="555" clientName="Pat" />
       </QueryClientProvider>
     );
-    expect(texts(render(el))).toBe("null"); // default: mock-only lock off
-    process.env[ENV] = "1";
     let t;
     await act(async () => { t = renderer.create(el); });
     const s = texts(t);

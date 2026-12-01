@@ -4,7 +4,9 @@ import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
-import { createOperation, ensureKeys, processQueue, coalesceChecklistOps } from "@/api/offlineQueue";
+import { createOperation, ensureKeys, processQueue, coalesceChecklistOps, notClockedInDrops } from "@/api/offlineQueue";
+import { showClockInPrompt } from "@/utils/clockInPrompt";
+import { router } from "expo-router";
 import { apiClient } from "@/api";
 import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
@@ -221,6 +223,10 @@ export function useOfflineSync() {
         STORAGE_KEYS.LAST_SYNC_TIME,
         now.toISOString(),
       );
+
+      if (notClockedInDrops(dropped).length > 0) {
+        showClockInPrompt(() => router.push("/(tabs)/home"));
+      }
 
       if (signedOut) {
         await apiClient.forceSignOut();

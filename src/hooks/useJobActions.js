@@ -3,6 +3,9 @@ import { Alert } from "react-native";
 import { v1, putChecklistAndRecover, checklistConflictMessage, checklistItemServerId, toggleChecklistItemsById } from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
 import { CLOCK_OUT, CLOCK_UNKNOWN, CLOCK_IN } from "@/utils/workSession";
+import { isNotClockedInResult, showClockInPrompt } from "@/utils/clockInPrompt";
+
+const REFETCH_AFTER_REJECT = new Set([403, 404, 409, 422]);
 
 export function useJobActions(job, fetchJobDetail, controls = {}) {
   const [updating, setUpdating] = useState(false);
@@ -12,6 +15,8 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     isClockedIn,
     clockStatus,
     refetchWorkStatus,
+    markClockedOut,
+    onClockInRequired,
     isOnline,
     queueChecklistUpdate,
   } = controls;
@@ -24,8 +29,11 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
       // (isClockedIn). Only an explicit isClockedIn === false is "Clock In Required"; a missing or
       // malformed answer (route not served, offline, error) is unknown, not clocked out.
       if (newStatus === "in_progress") {
+        // Fail closed: only an explicit "in" starts a job. Callers that pass just the boolean
+        // map true -> in, false -> out; anything else is unknown, never clocked in.
         const clock =
-          clockStatus ?? (isClockedIn === false ? CLOCK_OUT : CLOCK_IN);
+          clockStatus ??
+          (isClockedIn === true ? CLOCK_IN : isClockedIn === false ? CLOCK_OUT : CLOCK_UNKNOWN);
         if (clock === CLOCK_OUT) {
           Alert.alert(
             "Clock In Required",
@@ -68,7 +76,32 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             newStatus === "completed" ? new Date().toISOString() : null,
         });
 
+        if (!response.ok && isNotClockedInResult(response)) {
+          // 409 NOT_CLOCKED_IN: nothing changed on the server. Mark the cached state clocked out,
+          // refetch the job and the work session, and prompt to clock in. No retry, no queueing.
+          if (markClockedOut) markClockedOut();
+          try {
+            await fetchJobDetail();
+          } catch {
+            // the prompt below still explains it
+          }
+          if (refetchWorkStatus) refetchWorkStatus();
+          showClockInPrompt(onClockInRequired);
+          return;
+        }
+
         if (!response.ok) {
+          // Security N1: a rejected start (403/404/409/422: not assigned, cancelled, changed,
+          // not active) must not leave a stale Start button. Refetch the job (and the clock
+          // state) once; the write itself is never retried.
+          if (REFETCH_AFTER_REJECT.has(response.status)) {
+            try {
+              await fetchJobDetail();
+            } catch {
+              // the alert below still explains the rejection
+            }
+            if (refetchWorkStatus) refetchWorkStatus();
+          }
           const gaps = (response.data?.errorDetails || [])
             .map((d) => `• ${d.message}`)
             .join("\n");
@@ -129,7 +162,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired],
   );
 
   const toggleChecklistItem = async (itemId, checklist, setChecklist) => {

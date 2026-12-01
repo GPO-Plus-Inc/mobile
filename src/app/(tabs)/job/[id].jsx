@@ -2,8 +2,8 @@ import { View, ScrollView, RefreshControl, Alert } from "react-native";
 import { v1 } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams } from "expo-router";
-import { useMemo, useState, useEffect } from "react";
+import { useLocalSearchParams, router } from "expo-router";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import useUser from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
@@ -34,17 +34,18 @@ import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
 import {
   EQUIPMENT_AI_ENABLED,
   PDF_DOWNLOAD_ENABLED,
   mockOnlyRoutesEnabled,
+  notifyOnWayEnabled,
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
-import { clockInStatus, CLOCK_IN } from "@/utils/workSession";
+import { queryClockStatus, clockedOutSession, CLOCK_IN } from "@/utils/workSession";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
@@ -86,7 +87,12 @@ export default function JobDetailScreen() {
     },
     refetchInterval: 15_000,
   });
-  const clockStatus = clockInStatus(workStatusQuery.data);
+  const queryClient = useQueryClient();
+  const markClockedOut = useCallback(
+    () => queryClient.setQueryData(["work-status"], (prev) => clockedOutSession(prev)),
+    [queryClient],
+  );
+  const clockStatus = queryClockStatus(workStatusQuery);
   const isClockedIn = clockStatus === CLOCK_IN;
 
   // Add offline sync functionality
@@ -134,6 +140,8 @@ export default function JobDetailScreen() {
       isClockedIn,
       clockStatus,
       refetchWorkStatus: workStatusQuery.refetch,
+      markClockedOut,
+      onClockInRequired: () => router.push("/(tabs)/home"),
       isOnline,
       queueChecklistUpdate,
     },
@@ -223,8 +231,8 @@ export default function JobDetailScreen() {
   // Memoize statusActions to ensure proper updates when job status changes
   const statusActions = useMemo(() => {
     if (!job) return [];
-    return getStatusActions(job, checklist, updateJobStatus);
-  }, [job, checklist, updateJobStatus]);
+    return getStatusActions(job, checklist, updateJobStatus, { userId: user?.id });
+  }, [job, checklist, updateJobStatus, user?.id]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);
@@ -641,7 +649,7 @@ export default function JobDetailScreen() {
         statusActions={statusActions}
         updating={updating}
         onNotifyOnTheWay={
-          mockOnlyRoutesEnabled() ? handleOpenOnTheWayModal : undefined
+          notifyOnWayEnabled() ? handleOpenOnTheWayModal : undefined
         }
         job={job}
       />
