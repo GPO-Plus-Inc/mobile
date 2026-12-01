@@ -42,3 +42,24 @@ describe("expo-notifications is not shipped until push exists (N4)", () => {
     expect(fs.readFileSync(path.join(ROOT, "src/utils/pushToken.js"), "utf8")).toMatch(/TODO\(push\)/);
   });
 });
+
+describe("expo-camera removed (QA N3)", () => {
+  test("no dependency, plugin or routed import; camera text has no barcode wording", () => {
+    expect(pkg.dependencies).not.toHaveProperty("expo-camera");
+    expect(pluginNames).not.toContain("expo-camera");
+    expect(importsOf("expo-camera")).toEqual([]);
+    const picker = app.plugins.find((p) => Array.isArray(p) && p[0] === "expo-image-picker")[1];
+    for (const t of [app.ios.infoPlist.NSCameraUsageDescription, picker.cameraPermission]) {
+      expect(t).toBe("PRISM+ Technician uses the camera to take photos for job documentation.");
+      expect(t).not.toMatch(/barcode|scan|signature/i);
+    }
+  });
+  test("photos still use the image-picker camera, and CAMERA stays declared for it; no audio", () => {
+    expect(pkg.dependencies).toHaveProperty("expo-image-picker");
+    expect(app.android.permissions).toContain("android.permission.CAMERA");
+    expect(app.android.permissions).not.toContain("android.permission.RECORD_AUDIO");
+    expect(app.android.blockedPermissions).toContain("android.permission.RECORD_AUDIO");
+    const picker = app.plugins.find((p) => Array.isArray(p) && p[0] === "expo-image-picker")[1];
+    expect(picker.microphonePermission).toBe(false);
+  });
+});
