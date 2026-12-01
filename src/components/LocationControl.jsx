@@ -163,6 +163,9 @@ export function LocationControl({
           <Text style={{ color: "#92400E", fontSize: 14, marginBottom: 8 }}>
             Location permission required for GPS tracking
           </Text>
+          <Text style={{ color: "#92400E", fontSize: 13, marginBottom: 8 }}>
+            While your account is active, your location history has no expiry. It is deleted when your account is deleted.
+          </Text>
           <TouchableOpacity
             onPress={onRequestPermissions}
             style={{

@@ -11,37 +11,75 @@
 // covers keys added later, so a new personal cache cannot be forgotten. If clear()
 // itself fails, the fallback removes every key from getAllKeys().
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Location from "expo-location";
 import * as FileSystem from "expo-file-system/legacy";
 import { apiClient } from "@/api";
 import { tokenStorage } from "@/api/tokenStorage";
 import { OFFLINE_STORAGE_KEYS } from "@/api/offlineStorage";
-import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 import { queryClient } from "@/utils/queryClient";
 import { useAuthStore } from "@/utils/auth/store";
 import { clearCrashBreadcrumbs, setCrashUser } from "@/utils/crashReporting";
+import { beginLocalWipe } from "@/utils/wipeGate";
+import { stopBackgroundLocationTask } from "@/utils/stopBackgroundLocation";
+import { clearDeletionMarker, recordWipeFailures } from "@/utils/pendingDeletion";
+import { deleteRegisteredPushToken } from "@/utils/pushToken";
 
 // Local files the offline queue references (queued photos). Only files inside the
 // app's own cache or document directory are deleted; a gallery or content:// URI
 // is the user's own picture and is never touched.
+function decodeUri(uri) {
+  try {
+    return decodeURIComponent(uri);
+  } catch {
+    return uri;
+  }
+}
+
+function hasDotDotSegment(uri) {
+  if (typeof uri !== "string") return false;
+  // Literal ".." path segments, or the same encoded as %2e%2e (any case).
+  if (/(^|\/)\.\.(\/|$)/.test(uri)) return true;
+  if (/%2e%2e/i.test(uri)) return true;
+  const decoded = decodeUri(uri);
+  return decoded !== uri && /(^|\/)\.\.(\/|$)/.test(decoded);
+}
+
+function isStrictlyInsideRoot(uri, root) {
+  if (typeof uri !== "string" || typeof root !== "string" || !root) return false;
+  if (!uri.startsWith("file://")) return false;
+  if (hasDotDotSegment(uri)) return false;
+  const normalizedRoot = root.endsWith("/") ? root : `${root}/`;
+  // Must be strictly inside the root: longer than the directory itself.
+  if (uri === root || uri === normalizedRoot) return false;
+  if (!uri.startsWith(normalizedRoot)) return false;
+  return uri.length > normalizedRoot.length;
+}
+
 export function collectQueuedFileUris(operations, dirs) {
   const roots = (dirs || []).filter((d) => typeof d === "string" && d);
   const uris = new Set();
   for (const op of Array.isArray(operations) ? operations : []) {
     const uri = op?.data?.uri;
     if (typeof uri !== "string" || !uri.startsWith("file://")) continue;
-    if (!roots.some((root) => uri.startsWith(root))) continue;
+    if (!roots.some((root) => isStrictlyInsideRoot(uri, root))) continue;
     uris.add(uri);
   }
   return [...uris];
 }
 
 async function stopBackgroundLocation() {
-  const started = await Location.hasStartedLocationUpdatesAsync?.(
-    BACKGROUND_LOCATION_TASK,
-  );
-  if (started === false) return;
-  await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+  await stopBackgroundLocationTask();
+}
+
+async function clearImageCaches() {
+  try {
+    const Image = require("expo-image").Image;
+    await Promise.all([
+      Image?.clearDiskCache?.() || Promise.resolve(),
+      Image?.clearMemoryCache?.() || Promise.resolve(),
+    ]);
+  } catch {
+    // expo-image may be unavailable in tests; not a wipe failure.
+  }
 }
 
 // Reads the queue first, deletes the files, then the storage step clears the queue.
@@ -88,6 +126,13 @@ export const WIPE_STEPS = [
 ];
 
 export async function wipeLocalData() {
+  beginLocalWipe();
+  // S6: deregister a push token first, while the session may still be valid.
+  try {
+    await deleteRegisteredPushToken();
+  } catch {
+    // best-effort
+  }
   const steps = {};
   const failed = [];
   for (const [name, run] of WIPE_STEPS) {
@@ -98,6 +143,26 @@ export async function wipeLocalData() {
       steps[name] = "failed";
       failed.push(name);
     }
+  }
+  // Nit N3: image disk/memory cache (not a named step; QA 0024 pins the 9-step list).
+  try {
+    await clearImageCaches();
+  } catch {
+    // ignore
+  }
+  // M1/S5: drop the pending-deletion marker only when the critical stores were cleared.
+  // If tokens or AsyncStorage failed, keep the marker (with the failed names) so the
+  // next launch can retry the wipe.
+  const critical = ["secureStoreTokens", "asyncStorage"];
+  const criticalFailed = failed.filter((n) => critical.includes(n));
+  try {
+    if (criticalFailed.length > 0) {
+      await recordWipeFailures(failed);
+    } else {
+      await clearDeletionMarker();
+    }
+  } catch {
+    // ignore
   }
   return { ok: failed.length === 0, steps, failed };
 }

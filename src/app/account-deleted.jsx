@@ -8,8 +8,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BRAND } from "@/constants/brand";
 import {
   ACCOUNT_DELETION_KEPT,
+  ACCOUNT_DELETION_KEPT_HEADING,
+  ACCOUNT_DELETION_KEPT_NOTE,
+  LOCATION_HISTORY_DISCLOSURE,
   keptForSetTime,
 } from "@/constants/accountDeletion";
+import { hasWipeComplete } from "@/utils/wipeComplete";
 
 export function formatCompletedAt(value) {
   if (typeof value !== "string" || !value) return null;
@@ -24,15 +28,15 @@ export function formatCompletedAt(value) {
 export const VARIANT_COPY = {
   deleted: {
     title: "Your account has been deleted",
-    body: "Your account, personal information, location history and sessions are gone from PRISM+ and from this device.",
+    body: "Your sign-in, profile, location history and sessions have been deleted from PRISM+ and from this device. Notes you wrote on jobs are kept as written and may include names you typed.",
   },
   in_progress: {
     title: "Your account deletion is being completed",
-    body: "We've started deleting your account and it can't be undone. Your sign-in is already turned off and this device has been cleared. The rest of your personal data is being removed now.",
+    body: "We've started deleting your account and it can't be undone. Your sign-in, profile, location history and sessions are already being removed, and this device has been cleared. Notes you wrote on jobs are kept as written and may include names you typed.",
   },
   probably: {
     title: "Your account was most likely deleted",
-    body: "We couldn't get a final confirmation, but your sign-in no longer works, which means the deletion almost certainly went through. This device has been cleared. If you can still sign in, the deletion didn't finish: sign in and try again.",
+    body: "We couldn't get a final confirmation, but your sign-in no longer works, which means the deletion almost certainly went through. This device has been cleared. If you can still sign in, the deletion didn't finish: sign in and try again. Notes you wrote on jobs are kept as written and may include names you typed.",
   },
 };
 
@@ -48,7 +52,14 @@ export default function AccountDeletedScreen() {
     Array.isArray(params?.completedAt) ? params.completedAt[0] : params?.completedAt,
   );
 
-  const copy = VARIANT_COPY[pickVariant(params?.variant)];
+  // N2: ignore a spoofed deep-link variant unless a real wipe just finished.
+  const wipeComplete = hasWipeComplete();
+  const copy = wipeComplete
+    ? VARIANT_COPY[pickVariant(params?.variant)]
+    : {
+        title: "Sign in to continue",
+        body: "This screen is only shown after your account is deleted on this device. If you still have an account, you can sign in.",
+      };
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
@@ -62,15 +73,21 @@ export default function AccountDeletedScreen() {
     >
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>{copy.title}</Text>
-        {completedAt && <Text style={styles.body}>Deleted on {completedAt}.</Text>}
+        {wipeComplete && completedAt ? <Text style={styles.body}>Deleted on {completedAt}.</Text> : null}
         <Text style={styles.body}>{copy.body}</Text>
-        <Text style={styles.heading}>Still kept</Text>
-        {ACCOUNT_DELETION_KEPT.map((t) => (
-          <Text key={t} style={styles.bullet}>• {t}</Text>
-        ))}
-        {keptForSetTime().map((k) => (
-          <Text key={k.label} style={styles.bullet}>• {k.label}: {k.period}</Text>
-        ))}
+        {wipeComplete ? <Text style={styles.body}>{LOCATION_HISTORY_DISCLOSURE}</Text> : null}
+        {wipeComplete ? (
+          <>
+            <Text style={styles.heading}>{ACCOUNT_DELETION_KEPT_HEADING}</Text>
+            {ACCOUNT_DELETION_KEPT.map((t) => (
+              <Text key={t} style={styles.bullet}>• {t}</Text>
+            ))}
+            <Text style={styles.body}>{ACCOUNT_DELETION_KEPT_NOTE}</Text>
+            {keptForSetTime().map((k) => (
+              <Text key={k.label} style={styles.bullet}>• {k.label}: {k.period}</Text>
+            ))}
+          </>
+        ) : null}
       </ScrollView>
       <Pressable
         style={styles.button}

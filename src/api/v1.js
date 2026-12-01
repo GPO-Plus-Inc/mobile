@@ -82,6 +82,14 @@ export function normalizeError(data) {
     // Hoist them so callers can still read them after `error` is flattened to a string.
     if (out.job_ids == null && data.error.job_ids != null) out.job_ids = data.error.job_ids;
     if (out.jobs == null && data.error.jobs != null) out.jobs = data.error.jobs;
+    if (out.open_jobs_count == null && data.error.open_jobs_count != null) {
+      out.open_jobs_count = data.error.open_jobs_count;
+    }
+    if (out.recurring_series_count == null && data.error.recurring_series_count != null) {
+      out.recurring_series_count = data.error.recurring_series_count;
+    }
+    if (out.count == null && data.error.count != null) out.count = data.error.count;
+    if (out.open_jobs == null && data.error.open_jobs != null) out.open_jobs = data.error.open_jobs;
     return out;
   }
   if (typeof data.error === "string") return data;
@@ -285,17 +293,14 @@ export function parseRetryAfter(value, now = Date.now()) {
 //     409 REAUTH_UNAVAILABLE the account has no usable password (SSO). Not
 //                            available in the app yet; the user is pointed to
 //                            their company admin.
-//     409 OPEN_JOBS_ASSIGNED the caller still has open jobs assigned. Nothing is
-//                            deleted. Body:
+//     409 OPEN_JOBS_ASSIGNED the caller still has open jobs or recurring series
+//                            assigned (open = Pending, Assigned or In Progress).
+//                            Nothing is deleted. Final body (Prism API):
 //                              { error: { code: "OPEN_JOBS_ASSIGNED", message,
-//                                job_ids: string[],
-//                                jobs?: [{ id, title?, scheduled_at? }] } }
-//                            The app also accepts job_ids / jobs at the top level,
-//                            and reads them defensively from error.job_ids,
-//                            error.jobs or job_ids. It shows "Reassign your open
-//                            jobs first" and lists them (title or date when given,
-//                            otherwise the id; titles/dates may be filled from
-//                            the locally cached job list).
+//                                open_jobs_count: number,
+//                                recurring_series_count: number } }
+//                            The app reads the counts from error.* or the top
+//                            level and shows a count-only message (no job list).
 //     429                    too many attempts (real rate-limit headers, Retry-After
 //                            in seconds).
 //     401                    bad/expired bearer (normal session-expired path) OR,
@@ -315,13 +320,28 @@ export const ACCOUNT_DELETION_PATH = "/v1/me/account-deletion";
 export const ACCOUNT_DELETION_CONFIRM_WORD = "DELETE";
 export const ACCOUNT_DELETION_TIMEOUT_MS = 30000;
 
+// S3: CSPRNG UUID for a deletion attempt. The shared newIdempotencyKey() is left
+// unchanged (other endpoints and QA still use its prism-<time>-<random> shape).
+export function newDeletionIdempotencyKey() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  // Last-resort only: WebCrypto is available in Expo and in Jest.
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
 export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
   wrongPassword: "That password is incorrect. Check it and try again.",
   lastAdmin:
     "You're the only admin for your company. Make someone else an admin first, then delete your account.",
   ssoUnavailable:
     "Deleting an account that signs in with single sign-on isn't available in the app yet. Ask your company admin to delete it for you.",
-  openJobs: "Reassign your open jobs first",
+  openJobsFallback:
+    "You have open jobs or recurring series. Ask your admin to reassign them first.",
+  openJobsAsk: "Ask your admin to reassign them first.",
   systemUser: "This account can't be deleted in the app.",
   tooManyAttempts: "Too many attempts. Wait a few minutes and try again.",
   offline: "You're offline. Connect to the internet to delete your account.",
@@ -366,6 +386,47 @@ export function accountDeletionCompletedAt(result) {
 // OPEN_JOBS_ASSIGNED body. Looks at error.job_ids, error.jobs, and the same
 // fields at the top level, because normalizeError hoists them and a server
 // might send either shape. Dedupes by id and ignores junk.
+
+function readCount(source, keys) {
+  if (!source || typeof source !== "object") return null;
+  for (const key of keys) {
+    const n = Number(source[key]);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+// Final contract: counts only. Open means Pending, Assigned or In Progress.
+export function parseOpenJobsCounts(data) {
+  const rawError = data?.error && typeof data.error === "object" ? data.error : {};
+  const sources = [data, rawError];
+  const keysJobs = ["open_jobs_count", "openJobsCount", "open_jobs", "count"];
+  const keysSeries = ["recurring_series_count", "recurringSeriesCount"];
+  let jobs = null;
+  let series = null;
+  for (const src of sources) {
+    if (jobs == null) jobs = readCount(src, keysJobs);
+    if (series == null) series = readCount(src, keysSeries);
+  }
+  return { openJobsCount: jobs, recurringSeriesCount: series };
+}
+
+export function describeOpenJobsAssignedMessage(data) {
+  const { openJobsCount: n, recurringSeriesCount: m } = parseOpenJobsCounts(data);
+  const hasN = typeof n === "number" && n > 0;
+  const hasM = typeof m === "number" && m > 0;
+  if (!hasN && !hasM) {
+    return ACCOUNT_DELETION_MESSAGES.openJobsFallback;
+  }
+  const parts = [];
+  if (hasN) parts.push(n === 1 ? "1 open job" : `${n} open jobs`);
+  if (hasM) parts.push(m === 1 ? "1 recurring series" : `${m} recurring series`);
+  if (parts.length === 2) {
+    return `You have ${parts[0]} and ${parts[1]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
+  }
+  return `You have ${parts[0]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
+}
+
 function asJobList(value) {
   if (Array.isArray(value)) return value;
   if (value && typeof value === "object" && !Array.isArray(value)) return [value];
@@ -434,9 +495,8 @@ export function describeAccountDeletionFailure(result, { isRetry = false } = {})
   if (status === 409 && code === "OPEN_JOBS_ASSIGNED") {
     return {
       kind: "open_jobs",
-      message: m.openJobs,
+      message: describeOpenJobsAssignedMessage(result?.data),
       retryable: false,
-      jobs: parseAssignedOpenJobs(result),
     };
   }
   if (status === 403 && code === "SYSTEM_USER") {
@@ -833,6 +893,9 @@ export function createV1Api(
       }),
     headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),
 
+    // Best-effort (S6). No body; skipped by the wipe when no local token is stored.
+    deletePushToken: () => call("/v1/devices/push-token", { method: "DELETE", timeout: 5000 }),
+
     // POST /v1/me/account-deletion (contract above). Resolves to
     // { ok, status, data }; a network error or timeout resolves to status 0
     // (never throws). Pass the same idempotencyKey and isRetry: true to retry after
@@ -842,11 +905,12 @@ export function createV1Api(
       { idempotencyKey, isRetry = false } = {},
     ) {
       const body = pickFields({ password, confirm }, BODY_FIELDS.accountDeletion);
+      const key = idempotencyKey || newDeletionIdempotencyKey();
       try {
         return await call(ACCOUNT_DELETION_PATH, {
           method: "POST",
           body,
-          idempotencyKey,
+          idempotencyKey: key,
           timeout: ACCOUNT_DELETION_TIMEOUT_MS,
           noRefreshOn401: Boolean(isRetry),
         });

@@ -29,8 +29,18 @@ function createSecureStoreAdapter(store = SecureStore) {
       await store.setItemAsync(REFRESH_KEY, String(refreshToken), options);
     },
     async wipe() {
-      await store.deleteItemAsync(ACCESS_KEY, options);
-      await store.deleteItemAsync(REFRESH_KEY, options);
+      // Delete each key independently (QA F3): a failure on the access token
+      // must not leave the refresh token behind. Rethrow the first error after
+      // both have been attempted.
+      let firstError;
+      for (const key of [ACCESS_KEY, REFRESH_KEY]) {
+        try {
+          await store.deleteItemAsync(key, options);
+        } catch (error) {
+          if (!firstError) firstError = error;
+        }
+      }
+      if (firstError) throw firstError;
     },
     async hasRefreshToken() {
       const token = await store.getItemAsync(REFRESH_KEY, options);

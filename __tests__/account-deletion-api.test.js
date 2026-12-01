@@ -9,7 +9,9 @@ import {
   describeAccountDeletionFailure,
   describeAccountDeletionSuccess,
   accountDeletionCompletedAt,
-  parseAssignedOpenJobs,
+  parseOpenJobsCounts,
+  describeOpenJobsAssignedMessage,
+  newDeletionIdempotencyKey,
   ACCOUNT_DELETION_MESSAGES,
   ACCOUNT_DELETION_PATH,
 } from "../src/api/v1";
@@ -138,23 +140,17 @@ describe("deleteMyAccount: error mapping", () => {
     expect(failure).toMatchObject({ kind: "last_admin", message: ACCOUNT_DELETION_MESSAGES.lastAdmin, retryable: false });
     expect(failure.message).toMatch(/Make someone else an admin first/);
   });
-  it("409 OPEN_JOBS_ASSIGNED lists jobs from error.job_ids / error.jobs and does not retry", async () => {
+  it("409 OPEN_JOBS_ASSIGNED is non-retryable, count-only, and never a last-admin/SSO message", async () => {
     const { result, failure } = await run({ status: 409, json: contract.responses["409-open-jobs"] });
     expect(result.status).toBe(409);
     expect(result.data.errorCode).toBe("OPEN_JOBS_ASSIGNED");
-    expect(result.data.job_ids).toEqual(["job-1", "job-2"]);
-    expect(failure).toMatchObject({ kind: "open_jobs", message: ACCOUNT_DELETION_MESSAGES.openJobs, retryable: false });
-    expect(failure.jobs).toEqual([
-      { id: "job-1", title: "Service at Store A", scheduled_at: "2026-12-02T16:00:00.000Z" },
-      { id: "job-2" },
-    ]);
-  });
-  it("409 OPEN_JOBS_ASSIGNED also reads top-level job_ids and a jobs-only body", () => {
-    expect(parseAssignedOpenJobs({ data: { errorCode: "OPEN_JOBS_ASSIGNED", job_ids: ["a", "b"] } }).map((j) => j.id)).toEqual(["a", "b"]);
-    expect(parseAssignedOpenJobs({ data: { jobs: [{ id: "x", title: "X" }] } })).toEqual([{ id: "x", title: "X" }]);
-    expect(parseAssignedOpenJobs({ data: { error: { job_ids: ["z"] } } }).map((j) => j.id)).toEqual(["z"]);
-    expect(parseAssignedOpenJobs({ data: { job_ids: "solo" } })).toEqual([{ id: "solo" }]);
-    expect(parseAssignedOpenJobs({ data: { job_ids: [""], jobs: [null, true, { title: "no id" }] } })).toEqual([]);
+    expect(result.data.open_jobs_count).toBe(2);
+    expect(failure).toMatchObject({
+      kind: "open_jobs",
+      message: "You have 2 open jobs. Ask your admin to reassign them first.",
+      retryable: false,
+    });
+    expect(failure).not.toHaveProperty("jobs");
   });
   it("409 REAUTH_UNAVAILABLE: SSO message, company admin, no email", async () => {
     const { failure } = await run({ status: 409, json: contract.responses["409-sso"] });
@@ -288,30 +284,56 @@ describe("the password never reaches crash reporting", () => {
   });
 });
 
-describe("open-job labels and cache enrichment", () => {
-  const { enrichOpenJobsWithCache, labelOpenJob, isOpenAssignedJob, jobDetailHref } = require("../src/constants/accountDeletion");
-  it("labels a job with title, optional date, or the id", () => {
-    expect(labelOpenJob({ id: "j1", title: "Store A" })).toBe("Store A");
-    expect(labelOpenJob({ id: "j1" })).toBe("j1");
-    expect(labelOpenJob({ id: "j1", scheduled_at: "2026-12-02T16:00:00.000Z" })).toBe(new Date("2026-12-02T16:00:00.000Z").toLocaleString());
-    expect(labelOpenJob({ id: "j1", title: "Store A", scheduled_at: "2026-12-02T16:00:00.000Z" })).toBe(`Store A · ${new Date("2026-12-02T16:00:00.000Z").toLocaleString()}`);
+describe("open-jobs count copy", () => {
+  const msg = describeOpenJobsAssignedMessage;
+  it("open jobs only, including singular and plural", () => {
+    expect(msg({ error: { open_jobs_count: 1, recurring_series_count: 0 } })).toBe(
+      "You have 1 open job. Ask your admin to reassign them first.",
+    );
+    expect(msg({ open_jobs_count: 2, recurring_series_count: 0 })).toBe(
+      "You have 2 open jobs. Ask your admin to reassign them first.",
+    );
   });
-  it("fills missing title and date from the cached list, and leaves a complete job alone", () => {
-    const cached = [{ id: "j1", title: "From cache", scheduled_start: "2026-12-02T16:00:00.000Z" }];
-    expect(enrichOpenJobsWithCache([{ id: "j1" }], cached)).toEqual([
-      { id: "j1", title: "From cache", scheduled_at: "2026-12-02T16:00:00.000Z" },
-    ]);
-    expect(enrichOpenJobsWithCache([{ id: "j1", title: "Server title" }], cached)[0].title).toBe("Server title");
-    expect(enrichOpenJobsWithCache([{ id: "missing" }], cached)).toEqual([{ id: "missing" }]);
+  it("recurring series only, including singular and plural", () => {
+    expect(msg({ error: { open_jobs_count: 0, recurring_series_count: 1 } })).toBe(
+      "You have 1 recurring series. Ask your admin to reassign them first.",
+    );
+    expect(msg({ recurring_series_count: 3 })).toBe(
+      "You have 3 recurring series. Ask your admin to reassign them first.",
+    );
   });
-  it("treats pending/scheduled/in_progress as open, and completed/cancelled as not", () => {
-    expect(isOpenAssignedJob({ status: "scheduled" })).toBe(true);
-    expect(isOpenAssignedJob({ status: "in_progress" })).toBe(true);
-    expect(isOpenAssignedJob({ status: "completed" })).toBe(false);
-    expect(isOpenAssignedJob({ status: "cancelled" })).toBe(false);
-    expect(isOpenAssignedJob({})).toBe(true);
+  it("both counts", () => {
+    expect(msg(contract.responses["409-open-jobs-both"].error)).toBe(
+      "You have 2 open jobs and 1 recurring series. Ask your admin to reassign them first.",
+    );
   });
-  it("builds the existing job-detail route", () => {
-    expect(jobDetailHref("job-1")).toBe("/(tabs)/job/job-1");
+  it("both missing or zero uses the fallback, and omits a zero/missing part", () => {
+    expect(msg({})).toBe(ACCOUNT_DELETION_MESSAGES.openJobsFallback);
+    expect(msg({ open_jobs_count: 0, recurring_series_count: 0 })).toBe(
+      ACCOUNT_DELETION_MESSAGES.openJobsFallback,
+    );
+    expect(msg({ error: { code: "OPEN_JOBS_ASSIGNED" } })).toBe(
+      ACCOUNT_DELETION_MESSAGES.openJobsFallback,
+    );
+  });
+  it("reads counts hoisted from the error object by the API client", async () => {
+    const { result } = await (async () => {
+      const { api } = fakeApi(() => ({ status: 409, json: contract.responses["409-open-jobs-both"] }));
+      return { result: await api.deleteMyAccount({ password: "x", confirm: "DELETE" }) };
+    })();
+    expect(parseOpenJobsCounts(result.data)).toEqual({ openJobsCount: 2, recurringSeriesCount: 1 });
+  });
+});
+
+describe("deletion idempotency key (S3)", () => {
+  it("is a CSPRNG UUID, not derived from the user, and is 8-128 chars", () => {
+    const keys = new Set(Array.from({ length: 50 }, () => newDeletionIdempotencyKey()));
+    expect(keys.size).toBe(50);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    for (const k of keys) {
+      expect(k).toMatch(uuid);
+      expect(k.length).toBeGreaterThanOrEqual(8);
+      expect(k.length).toBeLessThanOrEqual(128);
+    }
   });
 });

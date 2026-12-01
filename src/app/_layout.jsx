@@ -10,6 +10,9 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/utils/queryClient";
 import { initCrashReporting, setCrashUser, wrapRoot } from "@/utils/crashReporting";
+import { resolvePendingDeletion } from "@/utils/pendingDeletion";
+import { wipeLocalData } from "@/utils/wipeLocalData";
+import { markWipeComplete } from "@/utils/wipeComplete";
 
 // No-op unless EXPO_PUBLIC_SENTRY_DSN is set.
 initCrashReporting();
@@ -30,11 +33,41 @@ function RootLayout() {
   }, [initiate]);
 
   useEffect(() => {
-    return apiClient.subscribeForcedSignOut(() => {
+    return apiClient.subscribeForcedSignOut(async () => {
       useAuthStore.getState().clearAuth();
+      const result = await resolvePendingDeletion({
+        probeRefresh: () => apiClient.probeRefresh(),
+        wipe: wipeLocalData,
+      });
+      if (result.action === "wiped") {
+        markWipeComplete();
+        router.replace({ pathname: "/account-deleted", params: { variant: "probably" } });
+        return;
+      }
       router.replace("/sign-in-required");
     });
   }, []);
+
+  // M1: if a deletion request was in flight when the app last closed, finish the
+  // local wipe once we know the session is gone.
+  useEffect(() => {
+    if (!isReady) return;
+    let cancelled = false;
+    (async () => {
+      const result = await resolvePendingDeletion({
+        probeRefresh: () => apiClient.probeRefresh(),
+        wipe: wipeLocalData,
+      });
+      if (cancelled) return;
+      if (result.action === "wiped") {
+        markWipeComplete();
+        router.replace({ pathname: "/account-deleted", params: { variant: "probably" } });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isReady]);
 
   useEffect(() => {
     setCrashUser(isAuthenticated ? user : null);

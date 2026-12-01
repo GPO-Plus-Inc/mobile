@@ -23,24 +23,26 @@ import { BRAND } from "@/constants/brand";
 import {
   ACCOUNT_DELETION_DELETED,
   ACCOUNT_DELETION_KEPT,
-  enrichOpenJobsWithCache,
-  jobDetailHref,
+  ACCOUNT_DELETION_KEPT_HEADING,
+  ACCOUNT_DELETION_KEPT_NOTE,
+  LOCATION_HISTORY_DISCLOSURE,
   keptForSetTime,
-  labelOpenJob,
 } from "@/constants/accountDeletion";
-import { loadCachedJobs, openJobsFromCache } from "@/utils/cachedJobs";
 import {
   ACCOUNT_DELETION_CONFIRM_WORD,
   ACCOUNT_DELETION_MESSAGES,
   accountDeletionCompletedAt,
   describeAccountDeletionFailure,
   describeAccountDeletionSuccess,
+  newDeletionIdempotencyKey,
   v1,
 } from "@/api/v1";
-import { newIdempotencyKey } from "@/api/client";
+import { apiClient } from "@/api";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useAuthStore } from "@/utils/auth/store";
 import { wipeLocalData } from "@/utils/wipeLocalData";
+import { markDeletionStarted } from "@/utils/pendingDeletion";
+import { markWipeComplete } from "@/utils/wipeComplete";
 
 export function isDeletionFormValid(password, confirmText) {
   return password.length > 0 && confirmText === ACCOUNT_DELETION_CONFIRM_WORD;
@@ -63,8 +65,6 @@ export default function DeleteAccountScreen() {
   const [confirmText, setConfirmText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
-  // Heads-up only, from the local job cache. The server is the source of truth.
-  const [cachedJobs, setCachedJobs] = useState([]);
 
   const submittingRef = useRef(false);
   // Set once the server confirmed the deletion: the wipe signs the user out, and the
@@ -85,19 +85,10 @@ export default function DeleteAccountScreen() {
     }
   }, [isReady, isAuthenticated]);
 
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const jobs = await loadCachedJobs();
-        if (mounted) setCachedJobs(jobs);
-      } catch {
-        if (mounted) setCachedJobs([]);
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
+  // S2: drop the password and typed DELETE when the screen unmounts.
+  useEffect(() => () => {
+    setPassword("");
+    setConfirmText("");
   }, []);
 
   // Hardware back is blocked while the request and the wipe run.
@@ -114,14 +105,16 @@ export default function DeleteAccountScreen() {
     submittingRef.current = true;
     setSubmitting(true);
     setError(null);
+    let completedAt = "";
+    let variant = null;
     try {
       // A key left over from an earlier attempt means that request's outcome is
       // unknown (network error, timeout or 5xx), so this is a RETRY with the same key.
       const isRetry = !!keyRef.current;
 
       // Must be online. On a fresh attempt, HEAD /v1/me also refreshes an expired
-      // access token first. Skipped on a retry: the server may already have revoked
-      // every session, and that probe would trigger the global sign-out.
+      // access token first (200 empty body if the token is already fresh, else 401).
+      // Skipped on a retry: the server may already have revoked every session.
       if (!isRetry) {
         let pre = null;
         try {
@@ -135,6 +128,8 @@ export default function DeleteAccountScreen() {
         }
         if (pre.status === 401) {
           setError({ kind: "session_ended", message: ACCOUNT_DELETION_MESSAGES.sessionEnded });
+          setPassword("");
+          setConfirmText("");
           return;
         }
         if (pre.status >= 500) {
@@ -143,56 +138,92 @@ export default function DeleteAccountScreen() {
         }
       }
 
-      if (!keyRef.current) keyRef.current = newIdempotencyKey();
-      const result = await v1.deleteMyAccount(
-        { password, confirm: ACCOUNT_DELETION_CONFIRM_WORD },
-        { idempotencyKey: keyRef.current, isRetry },
-      );
+      if (!keyRef.current) keyRef.current = newDeletionIdempotencyKey();
+      // M1: persist a non-secret marker before the request, so a lost response
+      // can still finish the local wipe on the next launch.
+      try {
+        await markDeletionStarted();
+      } catch {
+        // A marker failure must not block the request.
+      }
 
-      // variant: how the confirmation screen words it.
-      //   deleted | in_progress (202: server still purging) | probably (401 on a retry)
-      let variant = null;
+      const send = (retrying) =>
+        v1.deleteMyAccount(
+          { password, confirm: ACCOUNT_DELETION_CONFIRM_WORD },
+          { idempotencyKey: keyRef.current, isRetry: retrying },
+        );
+
+      let result = await send(isRetry);
+
+      // S1: a retry 401 might only mean the 15-minute access token expired. Probe
+      // refresh without signing out; if the session is still alive, re-send once
+      // with the same key. If refresh is also 401, the session was revoked and
+      // the account is probably gone.
+      if (!result.ok) {
+        const first = describeAccountDeletionFailure(result, { isRetry });
+        if (first.kind === "probably_done") {
+          const probe = await apiClient.probeRefresh();
+          if (probe?.ok) {
+            result = await send(true);
+          } else if (probe?.status !== 401 && probe?.status !== 403) {
+            setError({ kind: "offline", message: ACCOUNT_DELETION_MESSAGES.networkLost });
+            return;
+          }
+          // probe 401: fall through and classify the original 401 as probably done.
+        }
+      }
+
       if (result.ok) {
         variant = describeAccountDeletionSuccess(result);
       } else {
-        const failure = describeAccountDeletionFailure(result, { isRetry });
+        const failure = describeAccountDeletionFailure(result, { isRetry: !!keyRef.current && isRetry });
         if (failure.kind === "probably_done") {
           variant = "probably";
         } else {
-          if (!failure.retryable) keyRef.current = null;
+          if (!failure.retryable) {
+            keyRef.current = null;
+            // S2: clear secrets after every finished (non-retryable) outcome.
+            setPassword("");
+            setConfirmText("");
+          }
           setError({
             kind: failure.kind,
             message: failure.message + retryHint(failure.retryAfter),
-            jobs: failure.kind === "open_jobs"
-              ? enrichOpenJobsWithCache(failure.jobs || [], cachedJobs)
-              : undefined,
           });
-          if (failure.kind === "wrong_password") setPassword("");
           return;
         }
       }
 
-      // Success, accepted, or probably done: the sessions are gone, so wipe the device.
+      // Success, accepted, or probably done: wipe the device. Navigation runs in
+      // finally (QA N3) so a rejected wipe cannot leave the spinner hanging.
       deletedRef.current = true;
       setPassword("");
-      const completedAt = accountDeletionCompletedAt(result);
-      const wiped = await wipeLocalData();
-      if (!wiped.ok && typeof console !== "undefined") {
-        console.warn("Local wipe incomplete:", wiped.failed.join(", "));
-      }
-      // Drop the signed-in screens (and their sync hooks) from the stack, then
-      // replace what is left so the Android back button cannot return into the app.
+      setConfirmText("");
+      completedAt = accountDeletionCompletedAt(result);
       try {
-        router.dismissAll?.();
-      } catch {}
-      router.replace({ pathname: "/account-deleted", params: { completedAt, variant } });
+        const wiped = await wipeLocalData();
+        if (!wiped.ok && typeof console !== "undefined") {
+          console.warn("Local wipe incomplete:", wiped.failed.join(", "));
+        }
+      } catch (wipeError) {
+        if (typeof console !== "undefined") {
+          console.warn("Local wipe rejected:", wipeError?.message || wipeError);
+        }
+      }
+      markWipeComplete();
     } finally {
-      if (!deletedRef.current) {
+      if (deletedRef.current) {
+        try {
+          router.dismissAll?.();
+        } catch {}
+        router.replace({ pathname: "/account-deleted", params: { completedAt, variant } });
+      } else {
         submittingRef.current = false;
         setSubmitting(false);
       }
     }
-  }, [password, confirmText, cachedJobs]);
+  }, [password, confirmText]);
+
 
   const confirmDiscard = () => {
     Alert.alert(
@@ -206,9 +237,6 @@ export default function DeleteAccountScreen() {
   };
 
   const kept = keptForSetTime();
-  const cachedOpenJobs = openJobsFromCache(cachedJobs);
-  const blockedJobs = error?.kind === "open_jobs" ? error.jobs || [] : [];
-
 
   return (
     <KeyboardAvoidingView
@@ -244,17 +272,15 @@ export default function DeleteAccountScreen() {
           {ACCOUNT_DELETION_DELETED.map((t) => (
             <Text key={t} style={styles.bullet}>• {t}</Text>
           ))}
+          <Text style={styles.note}>{LOCATION_HISTORY_DISCLOSURE}</Text>
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Kept with the company</Text>
+          <Text style={styles.cardTitle}>{ACCOUNT_DELETION_KEPT_HEADING}</Text>
           {ACCOUNT_DELETION_KEPT.map((t) => (
             <Text key={t} style={styles.bullet}>• {t}</Text>
           ))}
-          <Text style={styles.note}>
-            Job records stay linked to an internal ID, not your name. Notes you wrote
-            are kept as they are.
-          </Text>
+          <Text style={styles.note}>{ACCOUNT_DELETION_KEPT_NOTE}</Text>
         </View>
 
         <View style={styles.card}>
@@ -273,28 +299,6 @@ export default function DeleteAccountScreen() {
           </View>
         )}
 
-        {cachedOpenJobs.length > 0 && (
-          <View style={styles.warn} testID="delete-account-open-jobs-hint">
-            <Text style={styles.warnTitle}>
-              You appear to have {cachedOpenJobs.length}{" "}
-              {cachedOpenJobs.length === 1 ? "open job" : "open jobs"} assigned
-            </Text>
-            <Text style={styles.warnText}>
-              Reassign them first. The server will block the deletion if any are still assigned.
-            </Text>
-            {cachedOpenJobs.map((job) => (
-              <Pressable
-                key={job.id}
-                onPress={() => router.push(jobDetailHref(job.id))}
-                accessibilityRole="link"
-                testID={`delete-account-hint-job-${job.id}`}
-                style={styles.jobRow}
-              >
-                <Text style={styles.jobRowText}>{labelOpenJob(job)}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
 
         {hasUnsynced && (
           <View style={styles.warn} testID="delete-account-unsynced">
@@ -329,8 +333,9 @@ export default function DeleteAccountScreen() {
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
-          autoComplete="current-password"
-          textContentType="password"
+          autoComplete="off"
+          textContentType="none"
+          importantForAutofill="no"
           editable={!submitting}
           placeholder="Current password"
           placeholderTextColor="#9CA3AF"
@@ -357,21 +362,6 @@ export default function DeleteAccountScreen() {
             <Text style={styles.error} accessibilityRole="alert" testID="delete-account-error">
               {error.message}
             </Text>
-            {blockedJobs.length > 0 && (
-              <View testID="delete-account-open-jobs">
-                {blockedJobs.map((job) => (
-                  <Pressable
-                    key={job.id}
-                    onPress={() => router.push(jobDetailHref(job.id))}
-                    accessibilityRole="link"
-                    testID={`delete-account-open-job-${job.id}`}
-                    style={styles.jobRow}
-                  >
-                    <Text style={styles.jobRowText}>{labelOpenJob(job)}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            )}
           </View>
         )}
 

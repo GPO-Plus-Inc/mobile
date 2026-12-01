@@ -38,17 +38,30 @@ module.exports = {
     // System accounts (e.g. the Zoho import user) can never be deleted.
     403: { error: { code: "SYSTEM_USER", message: "This account cannot be deleted" } },
     "409-last-admin": { error: { code: "LAST_ADMIN", message: "You are the only admin. Make someone else an admin first." } },
-    // Open jobs still assigned: nothing is deleted. job_ids is the documented list;
-    // jobs is optional and may carry a title and scheduled_at.
+    // Open jobs / recurring series still assigned (Pending, Assigned or In Progress).
+    // Counts only; no job ids. Nothing is deleted.
     "409-open-jobs": {
       error: {
         code: "OPEN_JOBS_ASSIGNED",
-        message: "Reassign your open jobs first",
-        job_ids: ["job-1", "job-2"],
-        jobs: [
-          { id: "job-1", title: "Service at Store A", scheduled_at: "2026-12-02T16:00:00.000Z" },
-          { id: "job-2" },
-        ],
+        message: "You have 2 open jobs. Ask your admin to reassign them first.",
+        open_jobs_count: 2,
+        recurring_series_count: 0,
+      },
+    },
+    "409-open-jobs-both": {
+      error: {
+        code: "OPEN_JOBS_ASSIGNED",
+        message: "You have 2 open jobs and 1 recurring series. Ask your admin to reassign them first.",
+        open_jobs_count: 2,
+        recurring_series_count: 1,
+      },
+    },
+    "409-open-jobs-series": {
+      error: {
+        code: "OPEN_JOBS_ASSIGNED",
+        message: "You have 3 recurring series. Ask your admin to reassign them first.",
+        open_jobs_count: 0,
+        recurring_series_count: 3,
       },
     },
     // SSO / no usable password hash.

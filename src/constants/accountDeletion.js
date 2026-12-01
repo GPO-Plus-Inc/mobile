@@ -4,10 +4,12 @@
 // following Prism's proposal. Counsel has NOT confirmed them yet. This is the ONLY
 // place the periods live; change them here and the screens and tests follow.
 //
-// Copy follows Bryan's Dec 1 answers: work records stay linked to an opaque
-// internal ID (not the person's name); notes the person wrote are NOT scrubbed;
-// location and GPS history ARE deleted with the account. Do not mention a web
-// deletion page or any URL, and do not invent a privacy-contact email.
+// Copy follows Bryan's Dec 1 answers and Security M3: work records are
+// pseudonymized (linked to an internal ID, not the person's name), not anonymous;
+// notes the person wrote are kept as written and may include names they typed;
+// location and GPS history ARE deleted with the account. Active users' location
+// history has no expiry. Do not mention a web deletion page or any URL, and do
+// not invent a privacy-contact email.
 //
 // TODO(privacy contact): the privacy contact email is undecided. Do not add an
 // address, placeholder or "contact us" line to the deletion copy until Bryan
@@ -35,13 +37,22 @@ export const ACCOUNT_DELETION_DELETED = Object.freeze([
   "Your active sessions on every device",
 ]);
 
-// Kept with the company. Do not say "your name is removed" in a way that
-// implies notes were scrubbed: notes stay as written (Bryan, Dec 1).
+// Section heading used on the explanation and confirmation screens (Security M3).
+export const ACCOUNT_DELETION_KEPT_HEADING = "Kept under an internal ID, not your name";
+
+// Kept records are pseudonymized, not anonymous. Do not say "your name is removed"
+// in a way that implies notes were scrubbed: notes stay as written (Bryan, Dec 1).
 export const ACCOUNT_DELETION_KEPT = Object.freeze([
   "Completed job records, linked to an internal ID, not your name",
   "Customer signatures and job photos, linked to an internal ID, not your name",
-  "Notes you wrote on jobs stay with the company's job records",
+  "Notes you wrote on jobs are kept as written and may include names you typed",
 ]);
+
+export const ACCOUNT_DELETION_KEPT_NOTE =
+  "These records are pseudonymized (linked to an internal ID, not your name), not anonymous. Notes you wrote are kept as written and may include names you typed.";
+
+export const LOCATION_HISTORY_DISCLOSURE =
+  "While your account is active, your location history has no expiry. It is deleted when your account is deleted.";
 
 // Alias kept so older imports still work; prefer ACCOUNT_DELETION_KEPT.
 export const ACCOUNT_DELETION_KEPT_ANONYMIZED = ACCOUNT_DELETION_KEPT;

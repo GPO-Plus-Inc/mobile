@@ -1,9 +1,10 @@
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
+const mockSecureStore = new Map();
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
-  getItemAsync: jest.fn(async () => null),
-  setItemAsync: jest.fn(async () => {}),
-  deleteItemAsync: jest.fn(async () => {}),
+  getItemAsync: jest.fn(async (k) => (mockSecureStore.has(k) ? mockSecureStore.get(k) : null)),
+  setItemAsync: jest.fn(async (k, v) => { mockSecureStore.set(k, v); }),
+  deleteItemAsync: jest.fn(async (k) => { mockSecureStore.delete(k); }),
 }));
 jest.mock("expo-location", () => ({
   hasStartedLocationUpdatesAsync: jest.fn(async () => true),
@@ -40,6 +41,7 @@ const queue = [
 let spies;
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockSecureStore.clear();
   await AsyncStorage.clear();
   await AsyncStorage.multiSet([
     ["offlineSync_pendingOperations", JSON.stringify(queue)],
@@ -164,5 +166,77 @@ describe("wipeLocalData: best-effort on partial failure", () => {
     spies.crumbs.mockImplementation(() => { throw new Error("x"); });
     useAuthStore.setState({ clearAuth: () => { throw new Error("x"); } });
     await expect(wipeLocalData()).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe("collectQueuedFileUris: F2 traversal and encoded dots", () => {
+  const dirs = [CACHE, "file:///data/user/0/app/files/"];
+  it("rejects '..', encoded %2e%2e, and a URI equal to the root itself", () => {
+    expect(collectQueuedFileUris([{ data: { uri: `${CACHE}../../../../../storage/emulated/0/DCIM/mine.jpg` } }], dirs)).toEqual([]);
+    expect(collectQueuedFileUris([{ data: { uri: `${CACHE}%2e%2e/%2e%2e/DCIM/mine.jpg` } }], dirs)).toEqual([]);
+    expect(collectQueuedFileUris([{ data: { uri: `${CACHE}%2E%2E/secret.jpg` } }], dirs)).toEqual([]);
+    expect(collectQueuedFileUris([{ data: { uri: CACHE } }], dirs)).toEqual([]);
+    expect(collectQueuedFileUris([{ data: { uri: `${CACHE}` } }], dirs)).toEqual([]);
+    expect(collectQueuedFileUris([{ data: { uri: `${CACHE}ImageManipulator/ok.jpg` } }], dirs)).toEqual([`${CACHE}ImageManipulator/ok.jpg`]);
+  });
+});
+
+describe("wipeLocalData: M2 gate, S6 push token, S5 marker", () => {
+  const { isLocalWipeInProgress, endLocalWipe } = require("../src/utils/wipeGate");
+  const { PENDING_DELETION_KEY, markDeletionStarted, readDeletionMarker } = require("../src/utils/pendingDeletion");
+  const { PUSH_TOKEN_STORAGE_KEY, deleteRegisteredPushToken } = require("../src/utils/pushToken");
+
+  afterEach(() => endLocalWipe());
+
+  it("M2: a hook persistOps/cacheData during the wipe does not rewrite storage", async () => {
+    const React = require("react");
+    const renderer = require("react-test-renderer");
+    const { useOfflineSync } = require("../src/hooks/useOfflineSync");
+    let api;
+    function Probe() {
+      api = useOfflineSync();
+      return null;
+    }
+    let tree;
+    await renderer.act(async () => {
+      tree = renderer.create(React.createElement(Probe));
+    });
+    const wipePromise = wipeLocalData();
+    await renderer.act(async () => {
+      await api.cacheData("jobs", { sneaky: true });
+      await api.queueOperation({ type: "api_call", endpoint: "/v1/x", data: {} });
+    });
+    await wipePromise;
+    expect(isLocalWipeInProgress()).toBe(true);
+    expect(await AsyncStorage.getItem("offlineSync_pendingOperations")).toBeNull();
+    expect(await AsyncStorage.getItem("offlineSync_cachedData_jobs")).toBeNull();
+    renderer.act(() => tree.unmount());
+    endLocalWipe();
+  });
+
+  it("S6: skips the push-token DELETE when none is registered, and calls it before tokens are wiped when one is", async () => {
+    const order = [];
+    const { v1 } = require("../src/api/v1");
+    jest.spyOn(v1, "deletePushToken").mockImplementation(async () => { order.push("push"); });
+    spies.wipeTokens.mockImplementation(async () => { order.push("tokens"); });
+    await wipeLocalData();
+    expect(v1.deletePushToken).not.toHaveBeenCalled();
+    await AsyncStorage.setItem(PUSH_TOKEN_STORAGE_KEY, "ExponentPushToken[x]");
+    await AsyncStorage.setItem("offlineSync_pendingOperations", JSON.stringify(queue));
+    order.length = 0;
+    await wipeLocalData();
+    expect(order).toEqual(["push", "tokens"]);
+    expect(await AsyncStorage.getItem(PUSH_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+
+  it("S5: keeps the marker with failed step names when secureStoreTokens or asyncStorage fail, otherwise clears it", async () => {
+    await markDeletionStarted();
+    spies.wipeTokens.mockRejectedValueOnce(new Error("keystore locked"));
+    await wipeLocalData();
+    const failed = await readDeletionMarker();
+    expect(failed.failedSteps).toEqual(expect.arrayContaining(["secureStoreTokens"]));
+    spies.wipeTokens.mockResolvedValue();
+    await wipeLocalData();
+    expect(await readDeletionMarker()).toBeNull();
   });
 });

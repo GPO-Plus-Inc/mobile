@@ -7,6 +7,7 @@ import { v1 } from "@/api/v1";
 import { createOperation, ensureKeys, processQueue } from "@/api/offlineQueue";
 import { apiClient } from "@/api";
 import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
+import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
 
 export function useOfflineSync() {
   const [isOnline, setIsOnline] = useState(true);
@@ -31,7 +32,19 @@ export function useOfflineSync() {
     loadPendingOperations();
     loadLastSyncTime();
 
+    const stopWrites = onLocalWipeBegin(() => {
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      if (connectivityCheckRef.current) {
+        clearInterval(connectivityCheckRef.current);
+        connectivityCheckRef.current = null;
+      }
+    });
+
     return () => {
+      stopWrites();
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
       }
@@ -78,6 +91,7 @@ export function useOfflineSync() {
   };
 
   const persistOps = async (ops) => {
+    if (isLocalWipeInProgress()) return;
     opsRef.current = ops;
     setPendingOperations(ops);
     await AsyncStorage.setItem(
@@ -132,6 +146,7 @@ export function useOfflineSync() {
 
   // Store data locally for offline access
   const cacheData = async (key, data) => {
+    if (isLocalWipeInProgress()) return;
     try {
       const cacheKey = `${STORAGE_KEYS.CACHED_DATA}_${key}`;
       await AsyncStorage.setItem(
@@ -178,6 +193,7 @@ export function useOfflineSync() {
   // and other 4xx are dropped; 429, 5xx and network errors back off and retry
   // with the same Idempotency-Key.
   const syncWhenOnline = async () => {
+    if (isLocalWipeInProgress()) return;
     if (
       !onlineRef.current ||
       syncingRef.current ||
@@ -195,8 +211,10 @@ export function useOfflineSync() {
         api: v1,
         deps: syncDeps,
       });
+      if (isLocalWipeInProgress()) return;
       await persistOps(remaining);
 
+      if (isLocalWipeInProgress()) return;
       const now = new Date();
       setLastSyncTime(now);
       await AsyncStorage.setItem(
