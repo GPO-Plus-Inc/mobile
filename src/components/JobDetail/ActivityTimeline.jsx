@@ -178,10 +178,7 @@ export function ActivityTimeline({
                       marginBottom: idx === metadataEntries.length - 1 ? 0 : 2,
                     }}
                   >
-                    {key}:{" "}
-                    {typeof value === "object"
-                      ? JSON.stringify(value)
-                      : String(value)}
+                    {key}: {String(value)}
                   </Text>
                 ))}
               </View>

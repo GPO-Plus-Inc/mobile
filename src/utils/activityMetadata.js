@@ -44,8 +44,16 @@ export function isHiddenActivityMetadataKey(key) {
   return k.startsWith("zoho") || HIDDEN_KEYS.has(k);
 }
 
-// Returns a new object with only allowlisted, non-hidden keys (null/undefined
-// values dropped). Returns {} for null, non-object or array input.
+// Only primitive values render: strings, booleans and finite numbers. Objects,
+// arrays, functions, symbols, bigints, null, undefined, NaN and +/-Infinity
+// are dropped, so nested Zoho/billing data under an allowed key never shows.
+export function isRenderableActivityMetadataValue(value) {
+  if (typeof value === "string" || typeof value === "boolean") return true;
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+// Returns a new object with only allowlisted, non-hidden keys whose values are
+// renderable primitives. Returns {} for null, non-object or array input.
 export function filterActivityMetadata(metadata) {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
     return {};
@@ -53,7 +61,7 @@ export function filterActivityMetadata(metadata) {
   const out = {};
   for (const [key, value] of Object.entries(metadata)) {
     if (!ALLOWED.has(key) || isHiddenActivityMetadataKey(key)) continue;
-    if (value === null || value === undefined) continue;
+    if (!isRenderableActivityMetadataValue(value)) continue;
     out[key] = value;
   }
   return out;

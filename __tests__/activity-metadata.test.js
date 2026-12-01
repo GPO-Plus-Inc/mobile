@@ -9,6 +9,7 @@ const {
   ACTIVITY_METADATA_KEYS,
   filterActivityMetadata,
   isHiddenActivityMetadataKey,
+  isRenderableActivityMetadataValue,
 } = require("../src/utils/activityMetadata");
 
 const HIDDEN = {
@@ -62,6 +63,35 @@ describe("filterActivityMetadata", () => {
   });
 });
 
+describe("primitive-only values (QA F1)", () => {
+  it("keeps strings, booleans and finite numbers, including 0, false and empty string", () => {
+    const input = { recipient: "", quantity: 0, action: false, itemName: "Widget", documentNumber: -1.5 };
+    expect(filterActivityMetadata(input)).toEqual(input);
+  });
+
+  it("drops objects, arrays, functions, symbols, bigints, NaN and Infinity", () => {
+    const out = filterActivityMetadata({
+      recipient: { name: "Shop", zoho_id: "z-1" },
+      itemName: ["a", { grand_total: 5 }],
+      method: () => "x",
+      action: Symbol("s"),
+      quantity: NaN,
+      documentNumber: Infinity,
+      toStatus: -Infinity,
+      fromStatus: BigInt(1),
+      photoType: new Date(0),
+      signerName: "Pat",
+    });
+    expect(out).toEqual({ signerName: "Pat" });
+  });
+
+  it("isRenderableActivityMetadataValue", () => {
+    for (const v of ["", "x", 0, 1.5, -3, true, false]) expect(isRenderableActivityMetadataValue(v)).toBe(true);
+    for (const v of [null, undefined, NaN, Infinity, -Infinity, {}, [], () => 1, Symbol("s"), BigInt(2), new String("s"), new Number(1)])
+      expect(isRenderableActivityMetadataValue(v)).toBe(false);
+  });
+});
+
 describe("ActivityTimeline renders filtered metadata only", () => {
   const { ActivityTimeline } = require("../src/components/JobDetail/ActivityTimeline");
 
@@ -97,11 +127,11 @@ describe("ActivityTimeline renders filtered metadata only", () => {
   }
 
   it("shows allowlisted keys and hides Zoho/billing/unknown keys", () => {
-    const text = renderTimeline({ ...HIDDEN, itemName: "Widget", mystery: "secret-value" });
+    const text = renderTimeline({ ...HIDDEN, itemName: "Widget", mystery: "secret-value", recipient: { zoho_id: "nested-z", grand_total: 1234.5 } });
     expect(text).toContain("Did a thing");
     expect(text).toContain("itemName");
     expect(text).toContain("Widget");
-    for (const k of [...Object.keys(HIDDEN), "mystery", "secret-value", "z-123", "zw1", "1234.5", "billed"]) {
+    for (const k of [...Object.keys(HIDDEN), "mystery", "secret-value", "z-123", "zw1", "1234.5", "billed", "nested-z", "{"]) {
       expect(text).not.toContain(k);
     }
   });
