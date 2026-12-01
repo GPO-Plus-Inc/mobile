@@ -45,6 +45,8 @@ export default function SettingsScreen() {
     isOnline,
     isSyncing,
     syncError,
+    syncNotice,
+    dismissSyncNotice,
     lastSyncTime,
     pendingCount,
     forceSync,
@@ -133,6 +135,8 @@ export default function SettingsScreen() {
           isOnline={isOnline}
           isSyncing={isSyncing}
           syncError={syncError}
+          syncNotice={syncNotice}
+          onDismissNotice={dismissSyncNotice}
           lastSyncTime={lastSyncTime}
           pendingCount={pendingCount}
           onForceSync={forceSync}

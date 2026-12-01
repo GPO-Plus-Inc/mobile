@@ -14,6 +14,8 @@ export function OfflineSyncStatus({
   isOnline,
   isSyncing,
   syncError,
+  syncNotice,
+  onDismissNotice,
   lastSyncTime,
   pendingCount,
   onForceSync,
@@ -123,6 +125,28 @@ export function OfflineSyncStatus({
         </View>
         <View style={{ alignItems: "center" }}>{getStatusIcon()}</View>
       </View>
+
+      {/* One-time info notice (not an error) */}
+      {!!syncNotice && (
+        <View
+          testID="sync-notice"
+          style={{
+            backgroundColor: "#EFF6FF",
+            borderColor: "#93C5FD",
+            borderWidth: 1,
+            borderRadius: 8,
+            padding: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Text style={{ color: "#1E3A8A", fontSize: 12 }}>{syncNotice}</Text>
+          {!!onDismissNotice && (
+            <TouchableOpacity testID="sync-notice-dismiss" onPress={onDismissNotice}>
+              <Text style={{ color: "#1D4ED8", fontSize: 12, marginTop: 6, fontWeight: "600" }}>Dismiss</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
 
       {/* Error Display */}
       {syncError && (

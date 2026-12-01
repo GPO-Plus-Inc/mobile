@@ -280,7 +280,13 @@ export async function processQueue({
   const list = [];
   for (const op of all) {
     if (ownerMatches(op.owner, session)) list.push(op);
-    else dropped.push({ op, reason: OWNER_MISMATCH });
+    // ownerless: queued by an older app version (no usable owner). Never true for another user's op.
+    else dropped.push({ op, reason: OWNER_MISMATCH, ownerless: !ownerFromProfile(op?.owner) });
+  }
+  const ownerlessCount = dropped.filter((d) => d.ownerless).length;
+  if (ownerlessCount > 0 && typeof __DEV__ !== "undefined" && __DEV__) {
+    // Dev-only, count only: no ids, types, data or user information.
+    console.log(`[offlineQueue] dropped ${ownerlessCount} ownerless queued op(s) from before owner binding`);
   }
   if (dropped.length > 0) {
     const types = [...new Set(dropped.map((d) => String(d.op?.type || "unknown")))];

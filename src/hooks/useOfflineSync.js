@@ -16,7 +16,13 @@ import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
 import { apiClient } from "@/api";
 import { getApiBaseUrl } from "@/api/config";
-import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
+import {
+  OFFLINE_STORAGE_KEYS,
+  clearOfflineStorage,
+  armLegacyQueueNotice,
+  readLegacyQueueNotice,
+  dismissLegacyQueueNotice,
+} from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
 
 // F2: identity of the signed-in user, from the session profile (/v1/me).
@@ -43,6 +49,8 @@ export function useOfflineSync() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [pendingOperations, setPendingOperations] = useState([]);
   const [syncError, setSyncError] = useState(null);
+  // M1: one-time, non-blocking info notice (not an error).
+  const [syncNotice, setSyncNotice] = useState(null);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
   const syncTimeoutRef = useRef(null);
@@ -60,6 +68,10 @@ export function useOfflineSync() {
     startConnectivityMonitoring();
     loadPendingOperations();
     loadLastSyncTime();
+    // M1: show a pending one-time notice (older-version queue cleared) on this instance too.
+    readLegacyQueueNotice().then((text) => {
+      if (text) setSyncNotice(text);
+    });
 
     const stopWrites = onLocalWipeBegin(() => {
       if (syncTimeoutRef.current) {
@@ -272,6 +284,10 @@ export function useOfflineSync() {
       const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
       if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
       const rejected = dropped.filter((d) => d.reason !== OWNER_MISMATCH);
+      if (foreign.some((d) => d.ownerless)) {
+        await armLegacyQueueNotice();
+        setSyncNotice(await readLegacyQueueNotice());
+      }
 
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       const now = new Date();
@@ -403,6 +419,11 @@ export function useOfflineSync() {
     isOnline,
     isSyncing,
     syncError,
+    syncNotice,
+    dismissSyncNotice: async () => {
+      setSyncNotice(null);
+      await dismissLegacyQueueNotice();
+    },
     lastSyncTime,
     pendingOperations,
     pendingCount: pendingOperations.length,
