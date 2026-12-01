@@ -1,0 +1,472 @@
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+  deleteItemAsync: jest.fn(async () => {}),
+}));
+jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-router", () => ({
+  router: { replace: jest.fn(), push: jest.fn(), back: jest.fn(), dismissAll: jest.fn() },
+  useLocalSearchParams: jest.fn(() => ({})),
+}));
+const mockSync = { isOnline: true, isSyncing: false, pendingCount: 0, syncError: null, forceSync: jest.fn() };
+jest.mock("../src/hooks/useOfflineSync", () => ({ useOfflineSync: () => mockSync }));
+jest.mock("../src/utils/wipeLocalData", () => ({ wipeLocalData: jest.fn(async () => ({ ok: true, steps: {}, failed: [] })) }));
+jest.mock("../src/api/v1", () => {
+  const actual = jest.requireActual("../src/api/v1");
+  return { ...actual, v1: { headMe: jest.fn(), deleteMyAccount: jest.fn() } };
+});
+
+import React from "react";
+import renderer, { act } from "react-test-renderer";
+import { Alert, BackHandler } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { v1, ACCOUNT_DELETION_MESSAGES } from "../src/api/v1";
+import { wipeLocalData } from "../src/utils/wipeLocalData";
+import { useAuthStore } from "../src/utils/auth/store";
+import { ACCOUNT_DELETION_RETENTION } from "../src/constants/accountDeletion";
+import { BRAND } from "../src/constants/brand";
+import DeleteAccountScreen, { isDeletionFormValid } from "../src/app/account/delete";
+import AccountDeletedScreen, { VARIANT_COPY, pickVariant, formatCompletedAt } from "../src/app/account-deleted";
+
+const contract = require("../__fixtures__/account-deletion-contract");
+const PASSWORD = "Sup3r-secret-pw!";
+
+const res = (status, data = {}, extra = {}) => ({ ok: status >= 200 && status < 300, status, data, ...extra });
+const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+const host = (tree, id) => tree.root.findAll((n) => n.props && n.props.testID === id && typeof n.type === "string")[0];
+const comp = (tree, id, prop) => tree.root.findAll((n) => n.props && n.props.testID === id && typeof n.props[prop] === "function")[0];
+const exists = (tree, id) => Boolean(host(tree, id));
+function allText(tree) {
+  const out = [];
+  const walk = (n) => {
+    if (typeof n === "string") return void out.push(n);
+    if (n && n.children) n.children.forEach(walk);
+  };
+  walk(tree.toJSON());
+  return out.join("");
+}
+
+let tree;
+let logs;
+function mount(Screen = DeleteAccountScreen) {
+  act(() => { tree = renderer.create(React.createElement(Screen)); });
+  return tree;
+}
+const type = (id, value) => act(() => { comp(tree, id, "onChangeText").props.onChangeText(value); });
+const press = async (id) => { await act(async () => { await comp(tree, id, "onPress").props.onPress(); }); await flush(); };
+const fill = () => { type("delete-account-password", PASSWORD); type("delete-account-confirm", "DELETE"); };
+const submitDisabled = () => comp(tree, "delete-account-submit", "onPress").props.disabled === true;
+const shownError = () => {
+  const node = tree.root.findAll((n) => n.props && n.props.testID === "delete-account-error" && typeof n.type === "string")[0];
+  if (!node) return null;
+  const parts = [];
+  const walk = (n) => { if (typeof n === "string") parts.push(n); else if (n.children) n.children.forEach(walk); };
+  node.children.forEach(walk);
+  return parts.join("");
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  Object.assign(mockSync, { isOnline: true, isSyncing: false, pendingCount: 0, syncError: null });
+  v1.headMe.mockResolvedValue(res(200));
+  v1.deleteMyAccount.mockResolvedValue(res(200, contract.responses[200]));
+  wipeLocalData.mockResolvedValue({ ok: true, steps: {}, failed: [] });
+  useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "u1", role: "technician" } });
+  logs = [];
+  for (const m of ["log", "info", "warn", "error", "debug"]) jest.spyOn(console, m).mockImplementation((...a) => logs.push(a));
+});
+afterEach(() => {
+  if (tree) act(() => tree.unmount());
+  tree = null;
+  jest.restoreAllMocks();
+});
+
+describe("delete account screen: content and gating", () => {
+  it("explains what is deleted, kept anonymized, and kept for a set time (from the constant)", () => {
+    mount();
+    const t = allText(tree);
+    expect(t).toMatch(/immediately/);
+    expect(t).toMatch(/can't be undone/);
+    expect(t).toMatch(/location and GPS history/i);
+    expect(t).toMatch(/Completed job records/);
+    expect(t).toMatch(/Customer signatures and job photos/);
+    expect(t).toMatch(/with your name removed/);
+    for (const k of ["payrollTimeRecords", "inventoryLedger", "deletionRecord"]) {
+      expect(t).toContain(`${ACCOUNT_DELETION_RETENTION[k].label}: ${ACCOUNT_DELETION_RETENTION[k].period}`);
+    }
+  });
+  it("shows no email address and no URL in the copy", () => {
+    mount();
+    expect(allText(tree)).not.toMatch(/@|https?:\/\/|\.com|\.ai/);
+  });
+  it("password is a secure field", () => {
+    mount();
+    expect(comp(tree, "delete-account-password", "onChangeText").props.secureTextEntry).toBe(true);
+  });
+  it("the delete button stays disabled until a password and exactly DELETE are entered", () => {
+    mount();
+    expect(submitDisabled()).toBe(true);
+    type("delete-account-password", PASSWORD);
+    expect(submitDisabled()).toBe(true);
+    type("delete-account-confirm", "delete");
+    expect(submitDisabled()).toBe(true);
+    type("delete-account-confirm", "DELETE ");
+    expect(submitDisabled()).toBe(true);
+    type("delete-account-confirm", "DELETE");
+    expect(submitDisabled()).toBe(false);
+    type("delete-account-password", "");
+    expect(submitDisabled()).toBe(true);
+    expect(isDeletionFormValid("a", "DELETE")).toBe(true);
+    expect(isDeletionFormValid("", "DELETE")).toBe(false);
+  });
+  it("is disabled and explains it when offline", () => {
+    mockSync.isOnline = false;
+    mount();
+    fill();
+    expect(exists(tree, "delete-account-offline")).toBe(true);
+    expect(allText(tree)).toContain(ACCOUNT_DELETION_MESSAGES.offline);
+    expect(submitDisabled()).toBe(true);
+  });
+  it("an unauthenticated visitor is sent to sign-in", () => {
+    useAuthStore.setState({ isReady: true, isAuthenticated: false, user: null });
+    mount();
+    expect(router.replace).toHaveBeenCalledWith("/sign-in");
+  });
+  it("hardware back is blocked only while the request runs", async () => {
+    const handlers = [];
+    jest.spyOn(BackHandler, "addEventListener").mockImplementation((e, h) => { handlers.push(h); return { remove: jest.fn() }; });
+    let release;
+    v1.deleteMyAccount.mockReturnValue(new Promise((r) => { release = r; }));
+    mount();
+    expect(handlers[0]()).toBe(false);
+    fill();
+    act(() => { comp(tree, "delete-account-submit", "onPress").props.onPress(); });
+    await flush();
+    expect(handlers[0]()).toBe(true);
+    await act(async () => { release(res(500)); });
+  });
+});
+
+describe("delete account screen: success paths", () => {
+  it("200: online probe, request, then the full wipe, then the confirmation via replace", async () => {
+    const order = [];
+    v1.headMe.mockImplementation(async () => { order.push("head"); return res(200); });
+    v1.deleteMyAccount.mockImplementation(async () => { order.push("delete"); return res(200, contract.responses[200]); });
+    wipeLocalData.mockImplementation(async () => { order.push("wipe"); return { ok: true, steps: {}, failed: [] }; });
+    router.dismissAll.mockImplementation(() => order.push("dismissAll"));
+    router.replace.mockImplementation(() => order.push("replace"));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(order).toEqual(["head", "delete", "wipe", "dismissAll", "replace"]);
+    expect(v1.deleteMyAccount).toHaveBeenCalledWith(
+      { password: PASSWORD, confirm: "DELETE" },
+      { idempotencyKey: expect.stringMatching(/^.{8,128}$/), isRetry: false },
+    );
+    expect(router.replace).toHaveBeenCalledWith({
+      pathname: "/account-deleted",
+      params: { completedAt: contract.responses[200].completed_at, variant: "deleted" },
+    });
+  });
+  it("202 deletion_in_progress is a success: wipe and the in-progress confirmation", async () => {
+    v1.deleteMyAccount.mockResolvedValue(res(202, contract.responses[202]));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith({ pathname: "/account-deleted", params: { completedAt: "", variant: "in_progress" } });
+  });
+  it("still navigates when the wipe is incomplete (best-effort)", async () => {
+    wipeLocalData.mockResolvedValue({ ok: false, steps: {}, failed: ["queuedFiles"] });
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(router.replace).toHaveBeenCalled();
+  });
+  it("blocks a double submit and shows a loading state", async () => {
+    let release;
+    v1.deleteMyAccount.mockReturnValue(new Promise((r) => { release = r; }));
+    mount();
+    fill();
+    act(() => { comp(tree, "delete-account-submit", "onPress").props.onPress(); });
+    act(() => { comp(tree, "delete-account-submit", "onPress").props.onPress(); });
+    await flush();
+    expect(exists(tree, "delete-account-loading")).toBe(true);
+    expect(submitDisabled()).toBe(true);
+    expect(v1.deleteMyAccount).toHaveBeenCalledTimes(1);
+    await act(async () => { release(res(200, contract.responses[200])); });
+    await flush();
+    expect(v1.deleteMyAccount).toHaveBeenCalledTimes(1);
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("delete account screen: error messages", () => {
+  const failWith = async (response) => {
+    v1.deleteMyAccount.mockResolvedValue(response);
+    mount();
+    fill();
+    await press("delete-account-submit");
+  };
+  it("422 REAUTH_FAILED: password incorrect, inline, nothing wiped, can retry with a new key", async () => {
+    await failWith(res(422, { error: "Incorrect password", errorCode: "REAUTH_FAILED", errorDetails: [] }));
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.wrongPassword);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalledWith(expect.objectContaining({ pathname: "/account-deleted" }));
+    expect(comp(tree, "delete-account-password", "onChangeText").props.value).toBe("");
+    type("delete-account-password", "second-try");
+    expect(submitDisabled()).toBe(false);
+    v1.deleteMyAccount.mockResolvedValue(res(200, contract.responses[200]));
+    await press("delete-account-submit");
+    const [first, second] = v1.deleteMyAccount.mock.calls;
+    expect(second[1].isRetry).toBe(false);
+    expect(second[1].idempotencyKey).not.toBe(first[1].idempotencyKey);
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+  });
+  it("409 LAST_ADMIN", async () => {
+    await failWith(res(409, { error: "x", errorCode: "LAST_ADMIN" }));
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.lastAdmin);
+    expect(shownError()).toMatch(/Make someone else an admin first/);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+  });
+  it("409 REAUTH_UNAVAILABLE (SSO): not available in the app yet, ask the company admin, no email", async () => {
+    await failWith(res(409, { error: "x", errorCode: "REAUTH_UNAVAILABLE" }));
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.ssoUnavailable);
+    expect(shownError()).not.toMatch(/@/);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+  });
+  it("429: too many attempts, with the wait time", async () => {
+    await failWith(res(429, { error: "x", errorCode: "RATE_LIMITED" }, { retryAfter: 300 }));
+    expect(shownError()).toContain(ACCOUNT_DELETION_MESSAGES.tooManyAttempts);
+    expect(shownError()).toMatch(/about 5 min/);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+  });
+  it("403 SYSTEM_USER", async () => {
+    await failWith(res(403, { error: "x", errorCode: "SYSTEM_USER" }));
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.systemUser);
+  });
+  it("offline before sending: nothing is sent", async () => {
+    v1.headMe.mockRejectedValue(new TypeError("Network request failed"));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.offline);
+    expect(v1.deleteMyAccount).not.toHaveBeenCalled();
+    expect(wipeLocalData).not.toHaveBeenCalled();
+  });
+  it("401 on a fresh attempt is the session-expired path: no wipe, no 'deleted' screen", async () => {
+    await failWith(res(401, { error: "Sign in required", errorCode: "UNAUTHENTICATED" }));
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.sessionEnded);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalledWith(expect.objectContaining({ pathname: "/account-deleted" }));
+  });
+  it("the sign-in probe failing with 401 or 5xx never sends the deletion", async () => {
+    v1.headMe.mockResolvedValue(res(401));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.sessionEnded);
+    v1.headMe.mockResolvedValue(res(503));
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.server);
+    expect(v1.deleteMyAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("delete account screen: retries and 'probably done'", () => {
+  it("network failure then retry reuses the same key, skips the probe, and succeeds", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(0, { error: "Network error", errorCode: "NETWORK" }));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.networkLost);
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    v1.deleteMyAccount.mockResolvedValueOnce(res(200, contract.responses[200]));
+    await press("delete-account-submit");
+    const [first, second] = v1.deleteMyAccount.mock.calls;
+    expect(first[1]).toMatchObject({ isRetry: false });
+    expect(second[1]).toEqual({ idempotencyKey: first[1].idempotencyKey, isRetry: true });
+    expect(v1.headMe).toHaveBeenCalledTimes(1);
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+  });
+  it("5xx then retry reuses the key too", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(500, { error: "x" }));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.server);
+    v1.deleteMyAccount.mockResolvedValueOnce(res(202, contract.responses[202]));
+    await press("delete-account-submit");
+    const [first, second] = v1.deleteMyAccount.mock.calls;
+    expect(second[1].idempotencyKey).toBe(first[1].idempotencyKey);
+    expect(router.replace).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ variant: "in_progress" }) }));
+  });
+  it("401 on a RETRY after a network failure: wipe locally and show the 'probably deleted' confirmation", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(0, { error: "Network error", errorCode: "NETWORK" }));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    v1.deleteMyAccount.mockResolvedValueOnce(res(401, { error: "Sign in required", errorCode: "UNAUTHENTICATED" }));
+    await press("delete-account-submit");
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith({ pathname: "/account-deleted", params: { completedAt: "", variant: "probably" } });
+    expect(v1.deleteMyAccount.mock.calls[1][1].isRetry).toBe(true);
+  });
+  it("401 after a timeout on the first attempt is handled the same way", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(0, { error: "Network error", errorCode: "NETWORK" }));
+    v1.deleteMyAccount.mockResolvedValueOnce(res(401, {}));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    await press("delete-account-submit");
+    expect(router.replace).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ variant: "probably" }) }));
+  });
+  it("after a real answer (wrong password) a later 401 is NOT 'probably done'", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(422, { error: "x", errorCode: "REAUTH_FAILED" }));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    type("delete-account-password", PASSWORD);
+    v1.deleteMyAccount.mockResolvedValueOnce(res(401, { error: "Sign in required", errorCode: "UNAUTHENTICATED" }));
+    await press("delete-account-submit");
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    expect(shownError()).toBe(ACCOUNT_DELETION_MESSAGES.sessionEnded);
+  });
+});
+
+describe("delete account screen: unsynced offline work", () => {
+  it("with unsynced items: the delete button is blocked, Upload now syncs, discard needs a second confirmation", async () => {
+    mockSync.pendingCount = 3;
+    mount();
+    fill();
+    expect(exists(tree, "delete-account-unsynced")).toBe(true);
+    expect(allText(tree)).toMatch(/3 items haven't uploaded yet/);
+    expect(submitDisabled()).toBe(true);
+    await press("delete-account-upload-now");
+    expect(mockSync.forceSync).toHaveBeenCalledTimes(1);
+    expect(allText(tree)).toMatch(/Discard 3 items and delete/);
+    const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    await press("delete-account-discard");
+    expect(v1.deleteMyAccount).not.toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    const [title, message, buttons] = alertSpy.mock.calls[0];
+    expect(title).toMatch(/Discard 3 unsent items/);
+    expect(message).toMatch(/permanently lost/);
+    expect(buttons.map((b) => b.text)).toEqual(["Go back", "Discard and delete"]);
+    await act(async () => { await buttons[1].onPress(); });
+    await flush();
+    expect(v1.deleteMyAccount).toHaveBeenCalledTimes(1);
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+  });
+  it("the discard button needs a valid form, and 'Go back' deletes nothing", async () => {
+    mockSync.pendingCount = 1;
+    mount();
+    expect(comp(tree, "delete-account-discard", "onPress").props.disabled).toBe(true);
+    fill();
+    expect(comp(tree, "delete-account-discard", "onPress").props.disabled).toBe(false);
+    expect(allText(tree)).toMatch(/Discard 1 item and delete/);
+  });
+  it("without unsynced items there is no upload or discard UI", () => {
+    mount();
+    expect(exists(tree, "delete-account-unsynced")).toBe(false);
+    expect(exists(tree, "delete-account-discard")).toBe(false);
+  });
+});
+
+describe("the password never leaks", () => {
+  it("is only in the request body argument: not in logs, the key, or any error text", async () => {
+    v1.deleteMyAccount.mockResolvedValueOnce(res(0, { error: "Network error" }));
+    mount();
+    fill();
+    await press("delete-account-submit");
+    v1.deleteMyAccount.mockResolvedValueOnce(res(422, { error: "x", errorCode: "REAUTH_FAILED" }));
+    type("delete-account-password", PASSWORD);
+    await press("delete-account-submit");
+    type("delete-account-password", PASSWORD);
+    v1.deleteMyAccount.mockResolvedValueOnce(res(200, contract.responses[200]));
+    await press("delete-account-submit");
+    for (const [body, opts] of v1.deleteMyAccount.mock.calls) {
+      expect(JSON.stringify(opts)).not.toContain(PASSWORD);
+      expect(Object.keys(body).sort()).toEqual(["confirm", "password"]);
+    }
+    expect(JSON.stringify(logs)).not.toContain(PASSWORD);
+    expect(JSON.stringify(router.replace.mock.calls)).not.toContain(PASSWORD);
+    expect(allText(tree)).not.toContain(PASSWORD);
+  });
+});
+
+describe("account-deleted screen", () => {
+  const withParams = (params) => useLocalSearchParams.mockReturnValue(params);
+  it("default: 'Your account has been deleted' with a button to sign in", () => {
+    withParams({});
+    mount(AccountDeletedScreen);
+    expect(allText(tree)).toContain("Your account has been deleted");
+    act(() => { comp(tree, "account-deleted-sign-in", "onPress").props.onPress(); });
+    expect(router.replace).toHaveBeenCalledWith("/sign-in");
+  });
+  it("in progress: 'Your account deletion is being completed', still irreversible", () => {
+    withParams({ variant: "in_progress" });
+    mount(AccountDeletedScreen);
+    const t = allText(tree);
+    expect(t).toContain("Your account deletion is being completed");
+    expect(t).toMatch(/can't be undone/);
+  });
+  it("probably: says if they can still sign in the deletion didn't finish", () => {
+    withParams({ variant: "probably" });
+    mount(AccountDeletedScreen);
+    const t = allText(tree);
+    expect(t).toMatch(/If you can still sign in, the deletion didn't finish/);
+    expect(t).toMatch(/try again/);
+    expect(t).not.toMatch(/@/);
+  });
+  it("shows what is still kept from the retention constant, and the completion time", () => {
+    withParams({ completedAt: "2026-12-01T20:00:00.000Z" });
+    mount(AccountDeletedScreen);
+    const t = allText(tree);
+    expect(t).toContain(`${ACCOUNT_DELETION_RETENTION.deletionRecord.label}: ${ACCOUNT_DELETION_RETENTION.deletionRecord.period}`);
+    expect(t).toMatch(/Deleted on /);
+    expect(formatCompletedAt("nope")).toBeNull();
+  });
+  it("unknown variants fall back to deleted", () => {
+    expect(pickVariant("weird")).toBe("deleted");
+    expect(pickVariant(["probably"])).toBe("probably");
+    expect(Object.keys(VARIANT_COPY).sort()).toEqual(["deleted", "in_progress", "probably"]);
+  });
+  it("the Android hardware back button is swallowed and cleaned up on unmount", () => {
+    const handlers = [];
+    const remove = jest.fn();
+    jest.spyOn(BackHandler, "addEventListener").mockImplementation((e, h) => { handlers.push({ e, h }); return { remove }; });
+    withParams({});
+    mount(AccountDeletedScreen);
+    expect(handlers[0].e).toBe("hardwareBackPress");
+    expect(handlers[0].h()).toBe(true);
+    act(() => tree.unmount());
+    tree = null;
+    expect(remove).toHaveBeenCalled();
+  });
+});
+
+describe("settings row and layout wiring (source)", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const read = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
+  it("Delete account sits under Sign Out, destructive, for every role", () => {
+    const src = read("src/app/(tabs)/settings.jsx");
+    const row = src.slice(src.indexOf("Sign Out"));
+    expect(row).toMatch(/testID="settings-delete-account"/);
+    expect(row.indexOf("settings-delete-account")).toBeGreaterThan(0);
+    expect(src).toMatch(/router\.push\("\/account\/delete"\)/);
+    expect(src).toMatch(/color: BRAND\.accent/);
+    const deleteRow = src.slice(src.indexOf("settings-delete-account") - 200, src.indexOf("Delete account\n"));
+    expect(deleteRow).not.toMatch(/isAdmin|\.role|permission|&&/i);
+    expect(BRAND.accent).toBe("#DC2626");
+  });
+  it("the final screen is not redirected to sign-in by the root layout", () => {
+    const src = read("src/app/_layout.jsx");
+    expect(src).toMatch(/AUTH_SCREENS = new Set\(\[[^\]]*"account-deleted"/);
+    expect(src).toMatch(/name="account\/delete"/);
+    expect(src).toMatch(/name="account-deleted"[\s\S]*gestureEnabled: false/);
+  });
+});
