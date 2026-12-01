@@ -164,8 +164,12 @@ export function isApiEnvironmentLocked() {
 }
 
 export function isStageToggleAllowed() {
+  // Static property access so Metro inlines the value in `expo export`.
+  // `process.env[STAGE_TOGGLE_FLAG]` is a computed access and is left as
+  // a runtime lookup, which is empty in the static web bundle.
   return (
-    String(process.env[STAGE_TOGGLE_FLAG] || "").trim() === STAGE_TOGGLE_FLAG_VALUE
+    String(process.env.EXPO_PUBLIC_ALLOW_STAGE_TOGGLE || "").trim() ===
+    STAGE_TOGGLE_FLAG_VALUE
   );
 }
 
