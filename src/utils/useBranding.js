@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { v1 } from "@/api/v1";
+import { BRAND } from "@/constants/brand";
 
 const STORAGE_KEY = "branding:v1";
 
@@ -47,8 +48,8 @@ export default function useBranding() {
   });
 
   const data = query.data || cached || {};
-  const accent = data?.accent_color || "#DC2626"; // fallback only if nothing cached/fetched
-  const header = data?.header_color || "#1f2937";
+  const accent = data?.accent_color || BRAND.accent; // fallback only if nothing cached/fetched
+  const header = data?.header_color || BRAND.header;
 
   const clearBranding = async () => {
     try {

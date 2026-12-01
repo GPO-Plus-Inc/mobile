@@ -52,7 +52,8 @@ function normKey(k) {
   return String(k).toLowerCase().replace(/[-_.\s]/g, "");
 }
 
-const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9\-._~+/=]+/gi;
+// Only credential-like values (16+ chars) so prose such as "Token refresh failed" survives (R2-2).
+const BEARER_RE = /\b(Bearer|Basic|Token)\s+(?=[A-Za-z0-9\-._~+/=]{16,})[A-Za-z0-9\-._~+/=]+/gi;
 const JWT_RE = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
@@ -174,11 +175,20 @@ export function scrubEvent(event) {
   return e;
 }
 
+const TOUCH_ALLOW_KEYS = new Set(["name"]);
+
 export function scrubBreadcrumb(crumb) {
   if (!crumb || typeof crumb !== "object") return crumb;
   const b = { ...crumb };
   if (typeof b.message === "string") b.message = scrubString(b.message);
-  if (b.data) b.data = scrubValue(b.data);
+  if (b.data && b.category === "touch") {
+    // Touch breadcrumbs carry component display names in data.path[].name (R2-1).
+    const { path, ...rest } = b.data;
+    b.data = scrubValue(rest, 0, TOUCH_ALLOW_KEYS);
+    if (Array.isArray(path)) b.data.path = path.map((el) => scrubValue(el, 1, TOUCH_ALLOW_KEYS));
+  } else if (b.data) {
+    b.data = scrubValue(b.data);
+  }
   return b;
 }
 
