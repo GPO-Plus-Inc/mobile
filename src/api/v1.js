@@ -4,6 +4,12 @@
 // data.error (message string), data.errorCode, data.errorDetails.
 import { apiClient, isAuthRequiredError } from "./index";
 import { newIdempotencyKey } from "./client";
+import { putUpload } from "./uploadPut";
+import {
+  validatePhoto,
+  validateSignature,
+  normalizePhotoType,
+} from "@/utils/uploadRules";
 
 const WORK_ACTIONS = {
   clock_in: "/v1/clock-in",
@@ -14,20 +20,55 @@ const WORK_ACTIONS = {
   end_break: "/v1/break/end",
 };
 
+// Contract v1.2.1 rejects unknown request fields (400), so every body is built
+// from the spec's field list only. Undefined/null values are dropped.
+export const BODY_FIELDS = {
+  workPoint: ["latitude", "longitude", "accuracy"],
+  location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
+  activity: ["activityType", "description", "metadata", "durationSeconds", "locationData"],
+  lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
+  checklistItem: ["id", "type", "title", "required", "is_completed"],
+};
+export function pickFields(obj, keys) {
+  const out = {};
+  for (const k of keys) {
+    if (obj && obj[k] !== undefined && obj[k] !== null) out[k] = obj[k];
+  }
+  return out;
+}
+
+function dayRange(from, to) {
+  const q = new URLSearchParams();
+  if (from) q.set("from", from);
+  if (to) q.set("to", to);
+  const str = q.toString();
+  return str ? `?${str}` : "";
+}
+
 const jid = (id) => encodeURIComponent(String(id));
 
+// Error shapes: the single v1.2.6 envelope
+// { error: { code, message, details: [{ code, path, message? }] } }
+// (a top-level success:false / code / message may repeat it and is ignored), a
+// plain string `error`, or the older { message, errors } body. Always yields
+// data.error (message string), data.errorCode and data.errorDetails.
 export function normalizeError(data) {
-  if (
-    data &&
-    typeof data === "object" &&
-    data.error &&
-    typeof data.error === "object"
-  ) {
+  if (!data || typeof data !== "object") return data;
+  if (data.error && typeof data.error === "object") {
     return {
       ...data,
       error: data.error.message || data.error.code || "Request failed",
       errorCode: data.error.code,
-      errorDetails: data.error.details || [],
+      errorDetails: Array.isArray(data.error.details) ? data.error.details : [],
+    };
+  }
+  if (typeof data.error === "string") return data;
+  if (data.success === false && typeof data.message === "string") {
+    return {
+      ...data,
+      error: data.message,
+      errorCode: data.code,
+      errorDetails: Array.isArray(data.errors) ? data.errors : [],
     };
   }
   return data;
@@ -44,6 +85,9 @@ export function adaptJob(job) {
     .join(" ");
   return {
     ...job,
+    // actual_start/actual_end are null on older jobs; keep them null, never undefined.
+    actual_start: job.actual_start ?? null,
+    actual_end: job.actual_end ?? null,
     job_address: job.job_address ?? job.address ?? loc.address ?? null,
     job_city: job.job_city ?? job.city ?? loc.city ?? null,
     job_state: job.job_state ?? job.state ?? loc.state ?? null,
@@ -196,7 +240,11 @@ export function createV1Api(
     workAction(action, point) {
       const path = WORK_ACTIONS[action];
       if (!path) throw new Error(`Unknown work action: ${action}`);
-      return call(path, { method: "POST", body: point || undefined });
+      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : undefined;
+      return call(path, {
+        method: "POST",
+        body: body && Object.keys(body).length ? body : undefined,
+      });
     },
 
     // --- jobs
@@ -230,6 +278,10 @@ export function createV1Api(
           timeEntry: d.time_entry || null,
           lineItems: d.line_items || [],
           proof: d.proof || null,
+          // v1.2.4/1.2.5 optional extras (web fields); absent on older servers.
+          timeline: d.timeline || [],
+          timelineComplete: d.timeline_complete ?? null,
+          statusLabel: d.status_label ?? null,
         },
       };
     },
@@ -256,7 +308,7 @@ export function createV1Api(
     async timerAction(jobId, action, notes = "", opts = {}) {
       const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`, {
         method: "POST",
-        body: { action, notes },
+        body: { action, ...(notes ? { notes } : {}) },
         ...opts,
       });
       return {
@@ -286,24 +338,43 @@ export function createV1Api(
       return r;
     },
     listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),
-    createAttachment: (jobId, { file_url, caption, purpose }, opts = {}) =>
+    // v1.2: send storage_key from the presign grant (file_url is still accepted).
+    createAttachment: (
+      jobId,
+      { storage_key, file_url, caption, purpose },
+      opts = {},
+    ) =>
       call(`/v1/jobs/${jid(jobId)}/attachments`, {
         ...opts,
         method: "POST",
         body: {
-          file_url,
+          ...(storage_key ? { storage_key } : { file_url }),
           file_type: "image",
           ...(caption ? { caption } : {}),
           ...(purpose ? { purpose } : {}),
         },
       }),
     listSignatures: (jobId) => call(`/v1/jobs/${jid(jobId)}/signatures`),
-    createSignature: (jobId, { signature_url, signer_name }, opts = {}) =>
+    // v1.2: storage_key replaces signature_url; signer_name is optional; kind is
+    // job_completion (default) or proof_of_delivery.
+    createSignature: (
+      jobId,
+      { storage_key, signature_url, signer_name, kind },
+      opts = {},
+    ) =>
       call(`/v1/jobs/${jid(jobId)}/signatures`, {
         method: "POST",
-        body: { signature_url, signer_name },
+        body: {
+          ...(storage_key ? { storage_key } : { signature_url }),
+          ...(signer_name ? { signer_name } : {}),
+          ...(kind ? { kind } : {}),
+        },
         ...opts,
       }),
+    // v1.2 read-only helpers for the DSD delivery flow (no UI yet).
+    getProof: (jobId) => call(`/v1/jobs/${jid(jobId)}/proof`),
+    listDeliveryLines: (jobId) =>
+      call(`/v1/jobs/${jid(jobId)}/delivery-lines`),
     presignUpload: (jobId, { contentType, byteSize, purpose }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/uploads`, {
         ...opts,
@@ -315,8 +386,15 @@ export function createV1Api(
     async uploadJobFile(
       jobId,
       { blob, contentType, purpose },
-      putImpl = (...a) => fetch(...a),
+      putImpl = putUpload,
     ) {
+      // Reject locally before any request (v1.2 limits).
+      const bad =
+        purpose === "signature"
+          ? validateSignature({ size: blob.size, contentType })
+          : validatePhoto({ size: blob.size, contentType });
+      if (bad) return { ok: false, error: bad };
+      if (purpose !== "signature") contentType = normalizePhotoType(contentType);
       const grant = await api.presignUpload(jobId, {
         contentType,
         byteSize: blob.size,
@@ -324,23 +402,47 @@ export function createV1Api(
       });
       if (!grant.ok)
         return { ok: false, error: grant.data.error || "Upload was refused" };
-      const { upload_url, method = "PUT", headers = {}, file_url } = grant.data;
+      const {
+        upload_url,
+        method = "PUT",
+        headers = {},
+        file_url,
+        storage_key,
+      } = grant.data;
       const put = await putImpl(upload_url, { method, headers, body: blob });
-      if (!put.ok) return { ok: false, error: `Upload failed [${put.status}]` };
-      return { ok: true, url: file_url };
+      if (!put.ok) {
+        // Show the server's message (for example "Signatures must be PNG.").
+        let message;
+        try {
+          const j = JSON.parse(await put.text());
+          message = j?.error?.message || (typeof j?.error === "string" ? j.error : undefined);
+        } catch {}
+        return {
+          ok: false,
+          status: put.status,
+          error: message || `Upload failed [${put.status}]`,
+        };
+      }
+      return { ok: true, url: file_url, storageKey: storage_key };
     },
+
+    // --- time entries (v1.2.4). from/to are org-local days (max 31, default last 7).
+    getJobTimeEntries: (jobId, { from, to } = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/time-entries${dayRange(from, to)}`),
+    getUserTimeEntries: (userId, { from, to } = {}) =>
+      call(`/v1/users/${jid(userId)}/time-entries${dayRange(from, to)}`),
 
     // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
     postLocation(point, opts = {}) {
-      const body = Object.fromEntries(
-        Object.entries(point).filter(([, v]) => v !== null && v !== undefined),
-      );
+      const body = pickFields(point, BODY_FIELDS.location);
       return call("/v1/location", { method: "POST", body, ...opts });
     },
     postLocationBatch: (points, opts = {}) =>
       call("/v1/location-batches", {
         method: "POST",
-        body: { points },
+        body: {
+          points: (points || []).map((p) => pickFields(p, BODY_FIELDS.location)),
+        },
         ...opts,
       }),
 
@@ -366,7 +468,7 @@ export function createV1Api(
     async createActivity(jobId, body, opts = {}) {
       const r = await call(`/v1/jobs/${jid(jobId)}/activity-log`, {
         method: "POST",
-        body,
+        body: pickFields(body, BODY_FIELDS.activity),
         ...opts,
       });
       if (r.ok && r.data.activity) {
@@ -387,7 +489,7 @@ export function createV1Api(
     createDocument: (jobId, kind, note = "", opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/${kind}`, {
         method: "POST",
-        body: { note },
+        body: note ? { note } : {},
         ...opts,
       }),
     headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),
@@ -409,11 +511,16 @@ export function createV1Api(
       return r;
     },
     createLineItem: (jobId, body) =>
-      call(`/v1/jobs/${jid(jobId)}/line-items`, { method: "POST", body }),
+      call(`/v1/jobs/${jid(jobId)}/line-items`, {
+        method: "POST",
+        body: pickFields(body, BODY_FIELDS.lineItemCreate),
+      }),
     createLineItemsBulk: (jobId, items) =>
       call(`/v1/jobs/${jid(jobId)}/line-items/bulk`, {
         method: "POST",
-        body: { items },
+        body: {
+          items: (items || []).map((i) => pickFields(i, BODY_FIELDS.lineItemCreate)),
+        },
       }),
     updateLineItem: (jobId, { lineItemId, quantity, description }) =>
       call(`/v1/jobs/${jid(jobId)}/line-items`, {

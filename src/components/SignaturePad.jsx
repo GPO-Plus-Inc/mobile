@@ -1,16 +1,40 @@
 import React, { useState, useRef, useCallback } from "react";
 import { View, Text, TouchableOpacity, Dimensions } from "react-native";
 import { PanGestureHandler, State } from "react-native-gesture-handler";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Path, Rect } from "react-native-svg";
+import { pngDataUrlFromBase64 } from "@/utils/uploadRules";
 
 const { width: screenWidth } = Dimensions.get("window");
 const SIGNATURE_WIDTH = screenWidth - 40;
 const SIGNATURE_HEIGHT = 200;
+// Export at 2x for a crisp but small PNG (well under the 1 MB v1.2 limit).
+const EXPORT_SCALE = 2;
+
+function svgToPng(svg) {
+  return new Promise((resolve, reject) => {
+    if (!svg || typeof svg.toDataURL !== "function")
+      return reject(new Error("Signature export is not available"));
+    svg.toDataURL(
+      (b64) => {
+        try {
+          resolve(pngDataUrlFromBase64(b64).dataUrl);
+        } catch (e) {
+          reject(e);
+        }
+      },
+      {
+        width: SIGNATURE_WIDTH * EXPORT_SCALE,
+        height: SIGNATURE_HEIGHT * EXPORT_SCALE,
+      },
+    );
+  });
+}
 
 export default function SignaturePad({ onSignatureComplete, onClear }) {
   const [paths, setPaths] = useState([]);
   const [currentPath, setCurrentPath] = useState("");
   const pathIdRef = useRef(0);
+  const svgRef = useRef(null);
 
   const onGestureEvent = useCallback((event) => {
     const { x, y } = event.nativeEvent;
@@ -61,26 +85,8 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
     }
 
     try {
-      // Include both completed paths and current path if it exists
-      const allPathsToSave = [...paths];
-      if (currentPath && currentPath !== "") {
-        allPathsToSave.push({ id: "current", data: currentPath });
-      }
-
-      const svgContent = `
-        <svg width="${SIGNATURE_WIDTH}" height="${SIGNATURE_HEIGHT}" viewBox="0 0 ${SIGNATURE_WIDTH} ${SIGNATURE_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
-          <rect width="100%" height="100%" fill="white"/>
-          ${allPathsToSave
-            .map(
-              (path) =>
-                `<path d="${path.data}" stroke="#000" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`,
-            )
-            .join("")}
-        </svg>
-      `;
-
-      const base64 = btoa(unescape(encodeURIComponent(svgContent)));
-      const dataUrl = `data:image/svg+xml;base64,${base64}`;
+      // The Svg already draws the in-progress path; export it, then convert to export a real PNG.
+      const dataUrl = await svgToPng(svgRef.current);
 
       onSignatureComplete?.(dataUrl);
       return dataUrl;
@@ -115,10 +121,20 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
         >
           <View style={{ width: "100%", height: "100%" }}>
             <Svg
+              ref={svgRef}
               width={SIGNATURE_WIDTH}
               height={SIGNATURE_HEIGHT}
               style={{ position: "absolute" }}
             >
+              {/* White background so the PNG is not transparent-on-black */}
+              <Rect
+                x={0}
+                y={0}
+                width={SIGNATURE_WIDTH}
+                height={SIGNATURE_HEIGHT}
+                fill="#FFFFFF"
+              />
+
               {/* Render completed paths */}
               {paths.map((path) => (
                 <Path

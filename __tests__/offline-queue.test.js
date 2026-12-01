@@ -238,7 +238,7 @@ describe("offline queue: replay routes and bodies", () => {
     expect(calls.map((c) => c.path)).toEqual(["/v1/jobs/j1/uploads", "/v1/jobs/j1/attachments"]);
     expect(calls[1].key).toBe(op.idempotencyKey);
     expect(calls[0].key).toBe(`${op.idempotencyKey}:u0`);
-    expect(calls[1].body).toEqual({ file_url: "https://s.example/f.jpg", file_type: "image", caption: "before photo", purpose: "before" });
+    expect(calls[1].body).toEqual({ storage_key: "k", file_type: "image", caption: "before photo", purpose: "before" });
     expect(puts[0].init.headers.Authorization).toBeUndefined();
   });
 

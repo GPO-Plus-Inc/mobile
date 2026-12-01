@@ -171,18 +171,18 @@ describe("v1 hooks wire format", () => {
       puts.push({ url, init });
       return { ok: true, status: 200 };
     });
-    expect(up).toEqual({ ok: true, url: "https://store.example/file.jpg" });
+    expect(up).toEqual({ ok: true, url: "https://store.example/file.jpg", storageKey: "k" });
     expect(calls[0].body).toEqual({ content_type: "image/jpeg", byte_size: 1234, purpose: "before" });
     expect(puts[0].url).toBe("https://store.example/put");
     expect(puts[0].init.headers.Authorization).toBeUndefined();
-    await api.createAttachment("j1", { file_url: up.url, caption: "before photo", purpose: "before" });
-    expect(calls[1]).toMatchObject({ path: "/v1/jobs/j1/attachments", body: { file_url: up.url, file_type: "image", caption: "before photo", purpose: "before" } });
+    await api.createAttachment("j1", { storage_key: up.storageKey, caption: "before photo", purpose: "before" });
+    expect(calls[1]).toMatchObject({ path: "/v1/jobs/j1/attachments", body: { storage_key: "k", file_type: "image", caption: "before photo", purpose: "before" } });
   });
 
   it("upload stops when the presign is refused", async () => {
     const { request } = fakeRequest(() => ({ status: 413, json: { error: { code: "PAYLOAD_TOO_LARGE", message: "Photos must be 10 MB or smaller." } } }));
     const put = jest.fn();
-    const up = await createV1Api(request).uploadJobFile("j1", { blob: { size: 99999999 }, contentType: "image/jpeg", purpose: "after" }, put);
+    const up = await createV1Api(request).uploadJobFile("j1", { blob: { size: 5_000_000 }, contentType: "image/jpeg", purpose: "after" }, put);
     expect(up).toEqual({ ok: false, error: "Photos must be 10 MB or smaller." });
     expect(put).not.toHaveBeenCalled();
   });

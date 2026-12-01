@@ -10,6 +10,7 @@ import {
 } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
+import MissingImage, { hasImageUrl } from "@/components/MissingImage";
 
 export function ServiceReportViewer({
   visible,
@@ -382,16 +383,25 @@ export function ServiceReportViewer({
                     backgroundColor: "#FEFEFE",
                   }}
                 >
-                  <Image
-                    source={{ uri: signature.signature_url }}
-                    style={{
-                      width: "100%",
-                      height: 120,
-                      borderRadius: 4,
-                    }}
-                    contentFit="contain"
-                    transition={200}
-                  />
+                  {hasImageUrl(signature.signature_url) ? (
+                    <Image
+                      source={{ uri: signature.signature_url }}
+                      style={{
+                        width: "100%",
+                        height: 120,
+                        borderRadius: 4,
+                      }}
+                      contentFit="contain"
+                      transition={200}
+                    />
+                  ) : (
+                    <MissingImage
+                      width="100%"
+                      height={120}
+                      label="Signature image unavailable"
+                      style={{ marginRight: 0 }}
+                    />
+                  )}
                 </View>
 
                 {/* Signature Details */}
