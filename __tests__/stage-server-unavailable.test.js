@@ -20,6 +20,7 @@ describe("stage server unavailable (fail closed)", () => {
   });
 
   function load() {
+    process.env.EXPO_PUBLIC_ALLOW_STAGE_TOGGLE = "1";
     const { createApiClient, STAGE_SERVER_UNAVAILABLE_MESSAGE } = require("../src/api/client");
     const env = require("../src/api/environments");
     env.resetApiEnvironmentForTests();
