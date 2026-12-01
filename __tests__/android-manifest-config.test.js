@@ -63,3 +63,16 @@ describe("expo-camera removed (QA N3)", () => {
     expect(picker.microphonePermission).toBe(false);
   });
 });
+
+describe("legacy external storage is blocked (Security 8)", () => {
+  test("READ/WRITE_EXTERNAL_STORAGE are in blockedPermissions and never declared", () => {
+    for (const p of ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]) {
+      expect(app.android.blockedPermissions).toContain(p);
+      expect(app.android.permissions).not.toContain(p);
+    }
+  });
+  test("no code requires media-library or storage permission APIs", () => {
+    expect(pkg.dependencies).not.toHaveProperty("expo-media-library");
+    expect(importsOf("expo-media-library")).toEqual([]);
+  });
+});
