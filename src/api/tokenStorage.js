@@ -10,7 +10,11 @@ function secureStoreOptions() {
   return accessibility != null ? { keychainAccessible: accessibility } : {};
 }
 
-function createSecureStoreAdapter(store = SecureStore) {
+// Every SecureStore key a full wipe must delete. Add further token keys here (or pass
+// `extraWipeKeys`) and wipe() covers them; tests pin the list.
+const WIPE_KEYS = [ACCESS_KEY, REFRESH_KEY];
+
+function createSecureStoreAdapter(store = SecureStore, { extraWipeKeys = [] } = {}) {
   const options = secureStoreOptions();
   return {
     async getAccessToken() {
@@ -33,7 +37,7 @@ function createSecureStoreAdapter(store = SecureStore) {
       // must not leave the refresh token behind. Rethrow the first error after
       // both have been attempted.
       let firstError;
-      for (const key of [ACCESS_KEY, REFRESH_KEY]) {
+      for (const key of [...new Set([...WIPE_KEYS, ...extraWipeKeys])]) {
         try {
           await store.deleteItemAsync(key, options);
         } catch (error) {
@@ -50,4 +54,4 @@ function createSecureStoreAdapter(store = SecureStore) {
 }
 
 export const tokenStorage = createSecureStoreAdapter();
-export { createSecureStoreAdapter, ACCESS_KEY, REFRESH_KEY };
+export { createSecureStoreAdapter, ACCESS_KEY, REFRESH_KEY, WIPE_KEYS };

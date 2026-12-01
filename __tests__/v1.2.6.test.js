@@ -13,7 +13,7 @@ jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({
 import React from "react";
 import renderer, { act } from "react-test-renderer";
 import { createV1Api, normalizeError, adaptJob } from "../src/api/v1";
-import { classify, createOperation, processQueue } from "../src/api/offlineQueue";
+import { classify, createOperation, processQueue } from "../__fixtures__/ownedQueue";
 import { parseOrgTimezone } from "../src/api/session";
 import { validatePhoto } from "../src/utils/uploadRules";
 import MissingImage, { hasImageUrl } from "../src/components/MissingImage";

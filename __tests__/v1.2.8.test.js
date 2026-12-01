@@ -6,7 +6,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("lucide-react-native", () => new Proxy({}, { get: (_, n) => (n === "__esModule" ? false : () => null) }));
 import { createV1Api } from "../src/api/v1";
-import { classify, createOperation, processQueue, executeOperation } from "../src/api/offlineQueue";
+import { classify, createOperation, processQueue, executeOperation } from "../__fixtures__/ownedQueue";
 
 function fakeApi(responder = () => ({ json: {} })) {
   const calls = [];

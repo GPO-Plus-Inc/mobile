@@ -54,6 +54,9 @@ export function createApiClient({
   storage = defaultTokenStorage,
   getBaseUrl = getApiBaseUrl,
   onForcedSignOut,
+  // F2: clears cached jobs and the offline queue on sign-out. Defaults to the real
+  // cleanup; tests inject a fake. Never allowed to block or fail a sign-out.
+  clearUserData,
 } = {}) {
   let refreshInFlight = null;
   let signedOut = false;
@@ -123,6 +126,19 @@ export function createApiClient({
     }
   }
 
+  async function runClearUserData() {
+    try {
+      if (typeof clearUserData === "function") {
+        await clearUserData();
+      } else {
+        const { clearUserDataOnSignOut } = require("@/utils/signOutCleanup");
+        await clearUserDataOnSignOut();
+      }
+    } catch {
+      // Replay is still protected by the owner check on queued ops.
+    }
+  }
+
   async function wipeSession() {
     signedOut = true;
     refreshInFlight = null;
@@ -154,6 +170,9 @@ export function createApiClient({
       }
       if (pending?.action !== "wiped") {
         await wipeSession();
+        // F2: forced sign-out clears the cached jobs and queue too (kept while a
+        // deletion is pending or deferred; wiped already cleared everything).
+        await runClearUserData();
       }
       await notifyForcedSignOut(pending);
     }
@@ -313,6 +332,8 @@ export function createApiClient({
       await logoutOnServer({ allowRefresh: true });
     } finally {
       await wipeSession();
+      // F2: normal sign-out clears the cached jobs and offline queue.
+      await runClearUserData();
     }
   }
 

@@ -85,10 +85,16 @@ async function clearImageCaches() {
 // Reads the queue first, deletes the files, then the storage step clears the queue.
 // Per-file failures are collected and reported as one failed step after all
 // files were tried.
-async function deleteQueuedFiles() {
+export async function deleteQueuedFiles() {
   const raw = await AsyncStorage.getItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS);
   if (!raw) return;
-  const ops = JSON.parse(raw);
+  await deleteFilesForOps(JSON.parse(raw));
+}
+
+// Deletes the app-owned local files (queued photos) that the given queued ops
+// reference. Used by the full wipe, by sign-out cleanup, and when replay drops an
+// op that belongs to another user. Gallery and content:// URIs are never touched.
+export async function deleteFilesForOps(ops) {
   const uris = collectQueuedFileUris(ops, [
     FileSystem.cacheDirectory,
     FileSystem.documentDirectory,
