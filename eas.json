@@ -1,30 +1,46 @@
 {
-	"cli": {
-		"version": ">= 15.0.15",
-		"appVersionSource": "remote"
-	},
-	"build": {
-		"development": {
-			"developmentClient": true,
-			"distribution": "internal",
-			"env": {
-				"SENTRY_DISABLE_AUTO_UPLOAD": "true"
-			}
-		},
-		"preview": {
-			"distribution": "internal",
-			"env": {
-				"SENTRY_DISABLE_AUTO_UPLOAD": "true"
-			}
-		},
-		"production": {
-			"autoIncrement": true,
-			"env": {
-				"SENTRY_DISABLE_AUTO_UPLOAD": "true"
-			}
-		}
-	},
-	"submit": {
-		"production": {}
-	}
+  "cli": {
+    "version": ">= 15.0.15",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "credentialsSource": "remote",
+      "env": {
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "credentialsSource": "remote",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
+        "EXPO_PUBLIC_API_BASE_URL": "https://stage.prismplus.ai/api/v1"
+      }
+    },
+    "production": {
+      "credentialsSource": "remote",
+      "autoIncrement": "versionCode",
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
+        "EXPO_PUBLIC_API_BASE_URL": "https://api.prismplus.ai/v1"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
+    }
+  }
 }
