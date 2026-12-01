@@ -261,9 +261,13 @@ export function createApiClient({
     const url = resolveApiUrl(path, getBaseUrl());
     const skipAuth = isAuthPath(url);
 
+    // noRefreshOn401 is ours, not a fetch option: the caller wants the raw 401 with
+    // no refresh, retry or forced sign-out (a retried account deletion, where the
+    // server has already revoked every session, so a 401 means "probably done").
+    const { noRefreshOn401, ...fetchInit } = init;
     const send = async (accessToken) => {
-      const headers = mergeHeaders(init.headers, skipAuth ? null : accessToken);
-      return fetchFn(url, { ...init, headers });
+      const headers = mergeHeaders(fetchInit.headers, skipAuth ? null : accessToken);
+      return fetchFn(url, { ...fetchInit, headers });
     };
 
     if (skipAuth) {
@@ -277,7 +281,7 @@ export function createApiClient({
     let accessToken = await storage.getAccessToken();
     let response = await send(accessToken);
 
-    if (response.status !== 401) {
+    if (response.status !== 401 || noRefreshOn401) {
       return response;
     }
 

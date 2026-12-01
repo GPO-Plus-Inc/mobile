@@ -3,6 +3,7 @@ import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -271,7 +272,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
       // Start background location task
       backgroundLocationTask.current = await Location.startLocationUpdatesAsync(
-        "background-location-task",
+        BACKGROUND_LOCATION_TASK,
         {
           accuracy: config.background.accuracy,
           timeInterval: config.background.timeInterval,
@@ -297,7 +298,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
 
       if (backgroundLocationTask.current) {
-        await Location.stopLocationUpdatesAsync("background-location-task");
+        await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
         backgroundLocationTask.current = null;
       }
 
@@ -328,7 +329,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         locationSubscription.current.remove();
       }
       if (backgroundLocationTask.current) {
-        Location.stopLocationUpdatesAsync("background-location-task").catch(
+        Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(
           console.error,
         );
       }
