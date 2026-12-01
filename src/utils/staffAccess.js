@@ -43,7 +43,10 @@ const DEFAULT_TABS_BY_ROLE = {
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
 };
 
-const SAFE_DEFAULT_TABS = ["home", "jobs", "settings"];
+// Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
+// unknown or inactive role string (for example "Inactive", "pending") shows no
+// tabs and routes to /sign-in-required. The server still authorizes every call;
+// this gate only decides what the UI shows.
 
 export function normalizeRole(role) {
   if (role && typeof role === "object") {
@@ -54,7 +57,10 @@ export function normalizeRole(role) {
   }
   const raw = String(role).trim().toLowerCase();
   const spaced = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-  return ROLE_ALIASES[raw] || ROLE_ALIASES[spaced] || spaced;
+  const own = (k) => Object.prototype.hasOwnProperty.call(ROLE_ALIASES, k);
+  if (own(raw)) return ROLE_ALIASES[raw];
+  if (own(spaced)) return ROLE_ALIASES[spaced];
+  return spaced;
 }
 
 export function isCustomerRole(role) {
@@ -66,7 +72,7 @@ export function isStaffRole(role) {
   if (!normalized || normalized === "customer") {
     return false;
   }
-  return Boolean(ROLE_ALIASES[normalized] || DEFAULT_TABS_BY_ROLE[normalized] || normalized);
+  return Object.prototype.hasOwnProperty.call(DEFAULT_TABS_BY_ROLE, normalized);
 }
 
 function permissionList(permissions) {
@@ -108,7 +114,7 @@ export function getVisibleStaffTabs({
   }
 
   const normalized = normalizeRole(role);
-  const base = DEFAULT_TABS_BY_ROLE[normalized] || SAFE_DEFAULT_TABS;
+  const base = DEFAULT_TABS_BY_ROLE[normalized];
   for (const name of base) {
     visible[name] = true;
   }
