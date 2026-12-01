@@ -109,17 +109,49 @@ describe("getVisibleStaffTabs", () => {
     expect(admin.schedule).toBe(false);
   });
 
-  it("uses a safe tab set for an unknown staff role", () => {
-    const tabs = getVisibleStaffTabs({ role: "field supervisor" });
-    expect(tabs).toMatchObject({
-      home: true,
-      jobs: true,
-      settings: true,
-      photos: false,
-      sales: false,
-      scanner: false,
-      schedule: false,
-    });
-    expect(isStaffRole("field supervisor")).toBe(true);
+  it("fails closed for an unknown staff role: no tabs, not staff (#5 / F8)", () => {
+    const tabs = getVisibleStaffTabs({ role: "field supervisor", permissions: ["sales.read", "photos.read", "dsd.load"], dsdEnabled: true });
+    expect(Object.values(tabs).every((v) => v === false)).toBe(true);
+    expect(isStaffRole("field supervisor")).toBe(false);
+    expect(getDefaultStaffHref(tabs)).toBe("/sign-in-required");
+  });
+});
+
+describe("role UI gate fails closed (#5 / F8)", () => {
+  const allHidden = (tabs) => Object.values(tabs).every((v) => v === false);
+  const BAD = [
+    "Inactive", "pending", "disabled", "unknown", "Manager", "staff", "user", "guest", "root", "superadmin",
+    "administrator2", "technician2", "constructor", "__proto__", "toString", "hasOwnProperty",
+    " ", "", null, undefined, 0, 7, true, false, [], ["admin"], {}, { name: "Inactive" }, { name: "" }, { role: null },
+  ];
+  test.each(BAD.map((r) => [JSON.stringify(r) ?? String(r), r]))(
+    "role %s is not staff and shows no tabs, even with every permission and dsd on",
+    (_label, role) => {
+      expect(isStaffRole(role)).toBe(false);
+      const tabs = getVisibleStaffTabs({ role, permissions: ["sales", "photos", "dsd", "scanner", "schedule", "admin"], dsdEnabled: true });
+      expect(allHidden(tabs)).toBe(true);
+      expect(getDefaultStaffHref(tabs)).toBe("/sign-in-required");
+    }
+  );
+  test("missing args show nothing", () => {
+    expect(allHidden(getVisibleStaffTabs())).toBe(true);
+    expect(allHidden(getVisibleStaffTabs({ permissions: ["sales"], dsdEnabled: true }))).toBe(true);
+  });
+  test("normalizeRole never returns a non-string for prototype keys", () => {
+    for (const k of ["constructor", "__proto__", "toString"]) expect(typeof normalizeRole(k)).toBe("string");
+  });
+  test("every known role and alias stays staff, and Schedule stays off", () => {
+    const known = ["Technician", "tech", "DSD Driver", "dsd", "dsd-driver", "dsd_driver", "Sales Manager", "sales",
+      "Office Dispatcher", "dispatcher", "office_dispatcher", "Admin", "administrator", " Admin ", { name: "Admin" }];
+    for (const role of known) {
+      expect(isStaffRole(role)).toBe(true);
+      const t = getVisibleStaffTabs({ role, dsdEnabled: true, permissions: ["schedule.read"] });
+      expect(t.home && t.jobs && t.settings).toBe(true);
+      expect(t.schedule).toBe(false);
+    }
+  });
+  test("customer is still not staff", () => {
+    expect(isStaffRole("Customer")).toBe(false);
+    expect(allHidden(getVisibleStaffTabs({ role: "Customer" }))).toBe(true);
   });
 });
