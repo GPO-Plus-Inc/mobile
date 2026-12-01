@@ -33,8 +33,16 @@ function RootLayout() {
   }, [initiate]);
 
   useEffect(() => {
-    return apiClient.subscribeForcedSignOut(async () => {
+    return apiClient.subscribeForcedSignOut(async (pending) => {
       useAuthStore.getState().clearAuth();
+      // forceSignOut already resolved the marker while the refresh token
+      // still existed. Trust that result. A second resolve after the token
+      // wipe must not treat a missing refresh token as proof of deletion.
+      if (pending?.action === "wiped") {
+        markWipeComplete();
+        router.replace({ pathname: "/account-deleted", params: { variant: "probably" } });
+        return;
+      }
       const result = await resolvePendingDeletion({
         probeRefresh: () => apiClient.probeRefresh(),
         wipe: wipeLocalData,

@@ -9,6 +9,7 @@ import {
   Zap,
   ZapOff,
 } from "lucide-react-native";
+import { LOCATION_HISTORY_DISCLOSURE } from "@/constants/accountDeletion";
 
 export function LocationControl({
   isTracking,
@@ -148,6 +149,10 @@ export function LocationControl({
         </View>
       )}
 
+      <Text style={{ color: "#6B7280", fontSize: 13, marginBottom: 12, lineHeight: 18 }}>
+        {LOCATION_HISTORY_DISCLOSURE}
+      </Text>
+
       {/* Permission Status */}
       {!hasPermission && (
         <View
@@ -162,9 +167,6 @@ export function LocationControl({
         >
           <Text style={{ color: "#92400E", fontSize: 14, marginBottom: 8 }}>
             Location permission required for GPS tracking
-          </Text>
-          <Text style={{ color: "#92400E", fontSize: 13, marginBottom: 8 }}>
-            While your account is active, your location history has no expiry. It is deleted when your account is deleted.
           </Text>
           <TouchableOpacity
             onPress={onRequestPermissions}

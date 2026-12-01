@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
 import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 function intersect(a, b) {
   if (!Array.isArray(a) && !Array.isArray(b)) return [];
@@ -97,6 +98,7 @@ export function useJobs(user) {
       const hasMore = !!data?.hasMore;
       // persist
       try {
+        if (isLocalWipeInProgress()) return { jobs: baseJobs, hasMore };
         await AsyncStorage.setItem(
           storageKey,
           JSON.stringify({ jobs: baseJobs, hasMore }),

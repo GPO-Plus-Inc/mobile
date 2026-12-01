@@ -3,6 +3,7 @@ import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
 import { Alert } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
@@ -48,6 +49,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     try {
       const updatedSettings = { ...locationSettings, ...newSettings };
       setLocationSettings(updatedSettings);
+      if (isLocalWipeInProgress()) return;
       await AsyncStorage.setItem(
         "locationSettings",
         JSON.stringify(updatedSettings),

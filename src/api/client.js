@@ -68,10 +68,10 @@ export function createApiClient({
     return () => forcedSignOutListeners.delete(listener);
   }
 
-  async function notifyForcedSignOut() {
+  async function notifyForcedSignOut(detail) {
     for (const listener of [...forcedSignOutListeners]) {
       try {
-        await listener();
+        await listener(detail);
       } catch {
         // Listeners must not block wipe / sign-out.
       }
@@ -130,6 +130,7 @@ export function createApiClient({
   }
 
   async function forceSignOut() {
+    let pending = { action: "none" };
     try {
       await logoutOnServer({ allowRefresh: false });
     } finally {
@@ -139,8 +140,22 @@ export function createApiClient({
       } catch {
         // best-effort
       }
-      await wipeSession();
-      await notifyForcedSignOut();
+      // M6-1 (b): resolve any in-flight deletion BEFORE deleting tokens, so a
+      // 401 from our own wipe is never treated as proof of deletion.
+      try {
+        const { resolvePendingDeletion } = require("@/utils/pendingDeletion");
+        const { wipeLocalData } = require("@/utils/wipeLocalData");
+        pending = await resolvePendingDeletion({
+          probeRefresh,
+          wipe: wipeLocalData,
+        });
+      } catch {
+        pending = { action: "unknown" };
+      }
+      if (pending?.action !== "wiped") {
+        await wipeSession();
+      }
+      await notifyForcedSignOut(pending);
     }
     throw new AuthRequiredError();
   }
@@ -156,7 +171,7 @@ export function createApiClient({
     } catch {
       refreshToken = null;
     }
-    if (!refreshToken) return { ok: false, status: 401 };
+    if (!refreshToken) return { ok: false, status: 401, noRefreshToken: true };
     try {
       const url = resolveApiUrl(AUTH_REFRESH_PATH, getBaseUrl());
       const headers = new Headers({

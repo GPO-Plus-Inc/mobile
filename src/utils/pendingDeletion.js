@@ -16,6 +16,24 @@ const options = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+// In-memory only: a deletion POST is still being classified. A 401 on that
+// request may force sign-out before the screen can clear the marker; that
+// must not be treated as "probably deleted". Survives no process death, so a
+// lost 200 still wipes on the next launch.
+let deletionAttemptInFlight = false;
+
+export function beginDeletionAttempt() {
+  deletionAttemptInFlight = true;
+}
+
+export function endDeletionAttempt() {
+  deletionAttemptInFlight = false;
+}
+
+export function isDeletionAttemptInFlight() {
+  return deletionAttemptInFlight;
+}
+
 export async function markDeletionStarted() {
   const existing = await readDeletionMarker();
   const payload = {
@@ -81,12 +99,24 @@ export async function resolvePendingDeletion({
   } catch {
     probe = { ok: false, status: 0 };
   }
+  // M6-1 (b): a 401 caused by our own token deletion (no refresh token
+  // left to probe) is not proof the account was deleted. Clear the marker
+  // and do not wipe unsynced work.
+  if (probe?.noRefreshToken) {
+    await clearDeletionMarker();
+    return { action: "cleared" };
+  }
   if (probe?.ok) {
     await clearDeletionMarker();
     endLocalWipe();
     return { action: "cleared" };
   }
   if (probe?.status === 401 || probe?.status === 403) {
+    if (deletionAttemptInFlight) {
+      // Fresh deletion 401: the screen will treat this as session-ended and
+      // drop the marker. Do not wipe unsynced work.
+      return { action: "deferred" };
+    }
     if (typeof wipe === "function") {
       try {
         await wipe();

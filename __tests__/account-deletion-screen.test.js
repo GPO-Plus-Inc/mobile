@@ -108,6 +108,10 @@ describe("delete account screen: content and gating", () => {
     expect(t).toMatch(/immediately/);
     expect(t).toMatch(/can't be undone/);
     expect(t).toMatch(/location and GPS history/i);
+    expect(t).toMatch(/Your account profile/);
+    expect(t).toMatch(/Your account and sign-in/);
+    expect(t).toMatch(/active sessions on every device/);
+    expect(t).not.toMatch(/Your personal information/);
     expect(t).toContain(ACCOUNT_DELETION_KEPT_HEADING);
     expect(t).toMatch(/Completed job records, linked to an internal ID, not your name/);
     expect(t).toMatch(/Customer signatures and job photos, linked to an internal ID, not your name/);
@@ -498,6 +502,63 @@ describe("delete account screen: open jobs assigned", () => {
     expect(second[1].isRetry).toBe(false);
     expect(second[1].idempotencyKey).not.toBe(first[1].idempotencyKey);
     expect(wipeLocalData).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("M6-1: leftover marker after a definitive failure must not false-wipe", () => {
+  const markerAfter = async () => SecureStore.getItemAsync(PENDING_DELETION_KEY);
+
+  const failThenExpire = async (response) => {
+    v1.deleteMyAccount.mockResolvedValue(response);
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    expect(await markerAfter()).toBeNull();
+    const { resolvePendingDeletion } = require("../src/utils/pendingDeletion");
+    const wipe = jest.fn(async () => {});
+    const result = await resolvePendingDeletion({
+      probeRefresh: async () => ({ ok: false, status: 401, noRefreshToken: true }),
+      wipe,
+    });
+    expect(wipe).not.toHaveBeenCalled();
+    expect(result.action).toBe("none");
+    expect(router.replace).not.toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: "/account-deleted", params: expect.objectContaining({ variant: "probably" }) }),
+    );
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  };
+
+  it("422 typo'd password, then a session expiry: no wipe, no likely-deleted screen, marker cleared", async () => {
+    await failThenExpire(res(422, { error: "Incorrect password", errorCode: "REAUTH_FAILED", errorDetails: [] }));
+  });
+  it("409 OPEN_JOBS_ASSIGNED, then a session expiry: no wipe", async () => {
+    await failThenExpire(res(409, { error: "x", errorCode: "OPEN_JOBS_ASSIGNED", open_jobs_count: 2 }));
+  });
+  it("409 LAST_ADMIN, then a session expiry: no wipe", async () => {
+    await failThenExpire(res(409, { error: "x", errorCode: "LAST_ADMIN" }));
+  });
+  it("403 SYSTEM_USER, then a session expiry: no wipe", async () => {
+    await failThenExpire(res(403, { error: "x", errorCode: "SYSTEM_USER" }));
+  });
+  it("429, then a session expiry: no wipe", async () => {
+    await failThenExpire(res(429, { error: "x", errorCode: "RATE_LIMITED" }, { retryAfter: 60 }));
+  });
+  it("a real unknown outcome followed by a refresh 401 still wipes", async () => {
+    v1.deleteMyAccount
+      .mockResolvedValueOnce(res(0, { error: "Network error", errorCode: "NETWORK" }))
+      .mockResolvedValueOnce(res(401, { error: "Sign in required", errorCode: "UNAUTHENTICATED" }));
+    apiClient.probeRefresh.mockResolvedValue({ ok: false, status: 401 });
+    mount();
+    fill();
+    await press("delete-account-submit");
+    expect(await markerAfter()).toBeTruthy();
+    expect(wipeLocalData).not.toHaveBeenCalled();
+    await press("delete-account-submit");
+    expect(wipeLocalData).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith(
+      expect.objectContaining({ pathname: "/account-deleted", params: expect.objectContaining({ variant: "probably" }) }),
+    );
   });
 });
 

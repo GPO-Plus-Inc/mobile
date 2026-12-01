@@ -41,7 +41,7 @@ import { apiClient } from "@/api";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { useAuthStore } from "@/utils/auth/store";
 import { wipeLocalData } from "@/utils/wipeLocalData";
-import { markDeletionStarted } from "@/utils/pendingDeletion";
+import { markDeletionStarted, clearDeletionMarker, beginDeletionAttempt, endDeletionAttempt } from "@/utils/pendingDeletion";
 import { markWipeComplete } from "@/utils/wipeComplete";
 
 export function isDeletionFormValid(password, confirmText) {
@@ -52,6 +52,17 @@ function retryHint(retryAfter) {
   return typeof retryAfter === "number" && retryAfter > 0
     ? ` Try again in about ${Math.max(1, Math.ceil(retryAfter / 60))} min.`
     : "";
+}
+
+// M6-1: drop the pending-deletion marker after a definitive (non-retryable)
+// failure so a later ordinary sign-out cannot be mistaken for a successful
+// deletion. Keep it only while the outcome is unknown (network / timeout / 5xx).
+async function dropDeletionMarker() {
+  try {
+    await clearDeletionMarker();
+  } catch {
+    // best-effort
+  }
 }
 
 export default function DeleteAccountScreen() {
@@ -130,6 +141,7 @@ export default function DeleteAccountScreen() {
           setError({ kind: "session_ended", message: ACCOUNT_DELETION_MESSAGES.sessionEnded });
           setPassword("");
           setConfirmText("");
+          await dropDeletionMarker();
           return;
         }
         if (pre.status >= 500) {
@@ -146,6 +158,7 @@ export default function DeleteAccountScreen() {
       } catch {
         // A marker failure must not block the request.
       }
+      beginDeletionAttempt();
 
       const send = (retrying) =>
         v1.deleteMyAccount(
@@ -185,6 +198,8 @@ export default function DeleteAccountScreen() {
             // S2: clear secrets after every finished (non-retryable) outcome.
             setPassword("");
             setConfirmText("");
+            // M6-1 (a): 400, 403, 409, 422, 429, fresh 401.
+            await dropDeletionMarker();
           }
           setError({
             kind: failure.kind,
@@ -212,6 +227,7 @@ export default function DeleteAccountScreen() {
       }
       markWipeComplete();
     } finally {
+      endDeletionAttempt();
       if (deletedRef.current) {
         try {
           router.dismissAll?.();
@@ -433,16 +449,6 @@ const styles = StyleSheet.create({
     color: "#111827",
   },
   error: { color: BRAND.accent, fontSize: 14, marginTop: 12, lineHeight: 20 },
-  jobRow: {
-    backgroundColor: "#fff",
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: "#F3F4F6",
-  },
-  jobRowText: { fontSize: 15, color: "#111827", fontWeight: "600" },
   deleteButton: {
     backgroundColor: BRAND.accent,
     borderRadius: 10,

@@ -72,3 +72,63 @@ describe("pending deletion marker (M1)", () => {
     expect(result).toEqual({ action: "none" });
   });
 });
+
+describe("M6-1: a 401 caused by our own token deletion is not proof of deletion", () => {
+  it("clears the marker and does not wipe when the probe reports no refresh token", async () => {
+    await markDeletionStarted();
+    const wipe = jest.fn(async () => {});
+    const result = await resolvePendingDeletion({
+      probeRefresh: async () => ({ ok: false, status: 401, noRefreshToken: true }),
+      wipe,
+    });
+    expect(wipe).not.toHaveBeenCalled();
+    expect(result).toEqual({ action: "cleared" });
+    expect(await readDeletionMarker()).toBeNull();
+  });
+
+  it("if a marker is planted and forceSignOut has already deleted tokens, the device is not wiped", async () => {
+    await markDeletionStarted();
+    const wipe = jest.fn(async () => {});
+    // Same situation as layout previously saw: tokens already gone, probe 401
+    // with noRefreshToken (probeRefresh's no-token path).
+    const result = await resolvePendingDeletion({
+      probeRefresh: async () => ({ ok: false, status: 401, noRefreshToken: true }),
+      wipe,
+    });
+    expect(wipe).not.toHaveBeenCalled();
+    expect(result.action).not.toBe("wiped");
+    expect(await readDeletionMarker()).toBeNull();
+  });
+
+  it("a leftover marker plus a real refresh 401 (token still present) still wipes", async () => {
+    await markDeletionStarted();
+    const wipe = jest.fn(async () => {
+      await clearDeletionMarker();
+    });
+    const result = await resolvePendingDeletion({
+      probeRefresh: async () => ({ ok: false, status: 401 }),
+      wipe,
+    });
+    expect(wipe).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ action: "wiped" });
+  });
+});
+
+describe("M6-1: an in-flight deletion 401 must not false-wipe", () => {
+  const { beginDeletionAttempt, endDeletionAttempt } = require("../src/utils/pendingDeletion");
+
+  afterEach(() => endDeletionAttempt());
+
+  it("defers when a deletion POST is still being classified", async () => {
+    await markDeletionStarted();
+    beginDeletionAttempt();
+    const wipe = jest.fn(async () => {});
+    const result = await resolvePendingDeletion({
+      probeRefresh: async () => ({ ok: false, status: 401 }),
+      wipe,
+    });
+    expect(wipe).not.toHaveBeenCalled();
+    expect(result).toEqual({ action: "deferred" });
+    expect(await readDeletionMarker()).not.toBeNull();
+  });
+});

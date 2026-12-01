@@ -326,14 +326,45 @@ describe("open-jobs count copy", () => {
 });
 
 describe("deletion idempotency key (S3)", () => {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   it("is a CSPRNG UUID, not derived from the user, and is 8-128 chars", () => {
     const keys = new Set(Array.from({ length: 50 }, () => newDeletionIdempotencyKey()));
     expect(keys.size).toBe(50);
-    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     for (const k of keys) {
       expect(k).toMatch(uuid);
       expect(k.length).toBeGreaterThanOrEqual(8);
       expect(k.length).toBeLessThanOrEqual(128);
+    }
+  });
+  it("falls back to crypto.getRandomValues when randomUUID is missing, and never uses Math.random", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../src/api/v1.js"), "utf8");
+    const fn = src.slice(src.indexOf("export function newDeletionIdempotencyKey"), src.indexOf("export const ACCOUNT_DELETION_MESSAGES"));
+    expect(fn).not.toMatch(/Math\.random/);
+    const original = globalThis.crypto;
+    const getRandomValues = jest.fn((bytes) => {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 17 + 3) & 0xff;
+      return bytes;
+    });
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: { getRandomValues },
+    });
+    try {
+      const key = newDeletionIdempotencyKey();
+      expect(getRandomValues).toHaveBeenCalled();
+      expect(key).toMatch(uuid);
+      expect(key.charAt(14)).toBe("4");
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value: original });
+    }
+  });
+  it("throws if neither crypto.randomUUID nor crypto.getRandomValues exists", () => {
+    const original = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+    try {
+      expect(() => newDeletionIdempotencyKey()).toThrow(/CSPRNG unavailable/);
+    } finally {
+      Object.defineProperty(globalThis, "crypto", { configurable: true, value: original });
     }
   });
 });

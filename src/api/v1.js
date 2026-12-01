@@ -322,15 +322,25 @@ export const ACCOUNT_DELETION_TIMEOUT_MS = 30000;
 
 // S3: CSPRNG UUID for a deletion attempt. The shared newIdempotencyKey() is left
 // unchanged (other endpoints and QA still use its prism-<time>-<random> shape).
+function uuidFromGetRandomValues(cryptoObj) {
+  if (typeof cryptoObj?.getRandomValues !== "function") return null;
+  const bytes = new Uint8Array(16);
+  cryptoObj.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function newDeletionIdempotencyKey() {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID();
   }
-  // Last-resort only: WebCrypto is available in Expo and in Jest.
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
-  });
+  const fromValues = uuidFromGetRandomValues(globalThis.crypto);
+  if (fromValues) return fromValues;
+  throw new Error(
+    "CSPRNG unavailable: crypto.randomUUID and crypto.getRandomValues are missing",
+  );
 }
 
 export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
@@ -425,50 +435,6 @@ export function describeOpenJobsAssignedMessage(data) {
     return `You have ${parts[0]} and ${parts[1]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
   }
   return `You have ${parts[0]}. ${ACCOUNT_DELETION_MESSAGES.openJobsAsk}`;
-}
-
-function asJobList(value) {
-  if (Array.isArray(value)) return value;
-  if (value && typeof value === "object" && !Array.isArray(value)) return [value];
-  if (typeof value === "string" || typeof value === "number") return [value];
-  return [];
-}
-
-function addOpenJob(map, item) {
-  if (item == null) return;
-  if (typeof item === "string" || typeof item === "number") {
-    const id = String(item).trim();
-    if (!id) return;
-    if (!map.has(id)) map.set(id, { id });
-    return;
-  }
-  if (typeof item !== "object") return;
-  const rawId = item.id ?? item.job_id ?? item.jobId;
-  if (rawId == null || rawId === "") return;
-  const id = String(rawId).trim();
-  if (!id) return;
-  const existing = map.get(id) || { id };
-  const title = item.title ?? item.name ?? item.job_title;
-  const scheduled =
-    item.scheduled_at ?? item.scheduled_start ?? item.scheduledStart ?? item.scheduled_for;
-  map.set(id, {
-    ...existing,
-    ...(typeof title === "string" && title.trim() ? { title: title.trim() } : {}),
-    ...(typeof scheduled === "string" && scheduled.trim()
-      ? { scheduled_at: scheduled.trim() }
-      : {}),
-  });
-}
-
-export function parseAssignedOpenJobs(result) {
-  const data = result?.data && typeof result.data === "object" ? result.data : {};
-  const rawError = data.error && typeof data.error === "object" ? data.error : {};
-  const map = new Map();
-  for (const item of asJobList(data.jobs ?? rawError.jobs)) addOpenJob(map, item);
-  for (const item of asJobList(data.job_ids ?? rawError.job_ids ?? data.jobIds ?? rawError.jobIds)) {
-    addOpenJob(map, item);
-  }
-  return [...map.values()];
 }
 
 export function describeAccountDeletionFailure(result, { isRetry = false } = {}) {
