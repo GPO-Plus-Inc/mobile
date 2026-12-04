@@ -27,10 +27,6 @@ const ROLE_ALIASES = {
   sales: "sales manager",
   sales_manager: "sales manager",
   "sales-manager": "sales manager",
-  "office dispatcher": "office dispatcher",
-  dispatcher: "office dispatcher",
-  "office_dispatcher": "office dispatcher",
-  "office-dispatcher": "office dispatcher",
   admin: "admin",
   administrator: "admin",
 };
@@ -50,7 +46,9 @@ const DEFAULT_TABS_BY_ROLE = {
   "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
   // Legacy roles, view-only since Dec 4 (QA Low; see roleCapabilities.js LEGACY_VIEW_ONLY).
   "sales manager": ["home", "jobs", "settings"],
-  "office dispatcher": ["home", "jobs", "settings"],
+  // "Office Dispatcher" / "dispatcher" are NOT API roles (the manual's "Office dispatcher" is the seed
+  // Dispatch Manager). Since Dec 4 they have no entry here, so they fail closed to the lockout screen like
+  // any unknown role. They are never mapped to Dispatch Manager (exact-match rule).
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
   // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
   dispatchManager: ["home", "jobs", "settings"],
@@ -61,7 +59,7 @@ const DEFAULT_TABS_BY_ROLE = {
 // strings (photos.*, dsd.*, scanner.*, sales.*) never ADD a tab for them, because those tabs only lead to
 // writes the role may not make (see roleCapabilities.js; a test keeps the two lists in step).
 export const VIEW_ONLY_ROLES = Object.freeze(
-  new Set(["dispatchManager", "billingManager", "sales manager", "office dispatcher"]),
+  new Set(["dispatchManager", "billingManager", "sales manager"]),
 );
 
 // Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,

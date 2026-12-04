@@ -49,11 +49,10 @@ const BILLING_MANAGER = freeze({ ...none(), viewJobs: true });
 // authorizes field actions for them:
 //  - Sales Manager is an API seed role with job.view (+ client/estimate/account) but NO job.update(.assigned),
 //    attendance.clock or tracking.report, so every field write, clock-in and GPS call would be 403.
-//  - Office Dispatcher (and "dispatcher" spellings) is NOT an API seed role; the manual's "Office dispatcher"
-//    is the seed "Dispatch Manager". A custom role with that name has unknown keys, so it gets nothing beyond
-//    viewing. It does NOT inherit Dispatch Manager's company list / unassigned Start (exact-match rule).
-// Kept as staff (not locked out) so existing users keep Settings, Sign out and Delete account.
-// Product call for Bryan: flagged in ROLE-MATRIX.md.
+//    Kept as staff (Home, Jobs, Settings) so existing users keep Sign out and Delete account.
+// Office Dispatcher ("dispatcher" spellings) is NOT an API seed role (the manual's "Office dispatcher" is the
+// seed Dispatch Manager), so it has no entry here: unknown role -> no capabilities -> lockout screen
+// (Grokbot ruling, Dec 4). Never mapped to Dispatch Manager.
 const LEGACY_VIEW_ONLY = freeze({ ...none(), viewJobs: true });
 // FIELD (technician / DSD) deliberately has startUnassignedJobs=false and listCompanyJobs=false.
 
@@ -66,7 +65,6 @@ export const ROLE_CAPABILITIES = freeze({
   // a decision says otherwise (flagged in ROLE-MATRIX.md).
   admin: freeze({ ...all(), listCompanyJobs: false }),
   "sales manager": LEGACY_VIEW_ONLY,
-  "office dispatcher": LEGACY_VIEW_ONLY,
 });
 
 const NO_CAPABILITIES = freeze(none());

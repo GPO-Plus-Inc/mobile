@@ -32,11 +32,11 @@ always "assigned to the caller"), contract `openapi.yaml` (`x-permission`). Code
 | `dispatch manager`, `DISPATCH MANAGER`, `Dispatch  Manager` (2 spaces), `Dispatch Manager2`, `Dispatch`, `DispatchManager`, `Dispatch_Manager`, `Billing Mgr`, NBSP / zero-width / BOM / Cyrillic look-alikes, ... | locked out (fail closed) |
 
 No case folding, no inner-whitespace collapsing, no Unicode normalisation, no substring/prefix, no fallback.
-(Technician, DSD Driver, Admin, Sales Manager, Dispatcher/Office Dispatcher keep their existing name matching;
-Sales Manager and Office Dispatcher are view-only since Dec 4, see gap 7.)
+(Technician, DSD Driver, Admin and Sales Manager keep their existing name matching; Sales Manager is view-only
+since Dec 4. Office Dispatcher / "dispatcher" are no longer recognised and get the lockout screen. See gap 7.)
 
-**View-only roles and tabs (Dec 4, QA Low / Security R3):** Dispatch Manager, Billing Manager, Sales Manager and Office
-Dispatcher get exactly Home / Jobs / Settings. `/v1/me` permission strings (`photos*`, `dsd*`, `scanner*`, `sales*`)
+**View-only roles and tabs (Dec 4, QA Low / Security R3):** Dispatch Manager, Billing Manager and Sales Manager get
+exactly Home / Jobs / Settings. `/v1/me` permission strings (`photos*`, `dsd*`, `scanner*`, `sales*`)
 never add a Photos, Scanner or Sales tab for them (`VIEW_ONLY_ROLES` in staffAccess.js; a test keeps it in step with
 the capability matrix).
 
@@ -143,15 +143,14 @@ E. **Overlap with PR #25 (d2ca576, unmerged).** #25 owns assignee-only Start for
    role name. If the API changes a seed role (e.g. gives Dispatch `attendance.clock`) the app stays view-only until
    updated; if a custom role reuses a name, the matrix may be wider than its keys. Follow-up: intersect the matrix
    with `/v1/me` permissions.
-7. **Legacy roles: now VIEW-ONLY (Dec 4, QA Low; product call for Bryan).** Before, both resolved to full field actions.
-   - **Sales Manager** is an API seed role with `job.view` (plus client/estimate/account) and **no** `job.update(.assigned)`,
-     `attendance.clock` or `tracking.report`, so every field write, clock-in and GPS call would be 403.
-   - **Office Dispatcher** (`dispatcher`, `office_dispatcher`, ...) is **not** an API seed role; the manual's
-     "Office dispatcher" is the seed **Dispatch Manager**. A custom role with that name has unknown keys.
-   - Choice: fail closed to **view-only** (the Billing Manager matrix: assigned list, view jobs, no actions; tabs
-     Home/Jobs/Settings; no permission-based tabs), rather than lockout. Both stay staff, so existing users keep
-     Settings, Sign out and in-app Delete account, and the QA 0024 Settings tests still hold. Office Dispatcher does
-     **not** inherit Dispatch Manager's company list or unassigned Start (that stays exact-match `Dispatch Manager`).
-   - Alternative if Bryan prefers: lockout screen for both (remove them from `DEFAULT_TABS_BY_ROLE`).
+7. **Legacy roles (Dec 4, Grokbot ruling):** before, both legacy roles had full field actions.
+   - **Sales Manager: VIEW-ONLY** (the Billing Manager matrix: assigned list, view jobs, no actions; tabs Home/Jobs/Settings;
+     no permission-based tabs). It is an API seed role with `job.view` (plus client/estimate/account) and **no**
+     `job.update(.assigned)`, `attendance.clock` or `tracking.report`, so this matches what the server allows. It stays
+     staff, so its users keep Settings, Sign out and in-app Delete account.
+   - **Office Dispatcher** (`Office Dispatcher`, `dispatcher`, `office_dispatcher`, `office-dispatcher`, ...): **LOCKED OUT**.
+     It is **not** an API role; the manual's "Office dispatcher" is the seed **Dispatch Manager**. The explicit alias and
+     matrix entry are removed, so it fails closed like any unknown role, to the lockout screen with Sign out and Delete
+     account. It is **never** mapped to Dispatch Manager, which stays exact-match `Dispatch Manager`.
 8. Role name casing: the allowlist is exact-case. If the API renames a role or changes its case, those users are
    locked out (fail closed) until the app is updated.
