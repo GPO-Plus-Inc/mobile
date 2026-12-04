@@ -164,7 +164,7 @@ export default function JobDetailScreen() {
     job,
     fetchJobDetail,
     officeStart
-      ? { isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
+      ? { officeStart: true, isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
       : {
           startTimer,
           stopTimer,

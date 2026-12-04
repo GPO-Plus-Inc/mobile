@@ -43,6 +43,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     onClockInRequired,
     isOnline,
     queueChecklistUpdate,
+    officeStart, // Admin / Dispatch Manager starting an UNASSIGNED job: no clock-in gate, no timer (#29)
     onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
   } = controls;
 
@@ -53,7 +54,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
       // Require clock-in before starting a job. The state comes from GET /v1/work-sessions
       // (isClockedIn). Only an explicit isClockedIn === false is "Clock In Required"; a missing or
       // malformed answer (route not served, offline, error) is unknown, not clocked out.
-      if (newStatus === "in_progress") {
+      if (newStatus === "in_progress" && !officeStart) {
         // Fail closed: only an explicit "in" starts a job. Callers that pass just the boolean
         // map true -> in, false -> out; anything else is unknown, never clocked in.
         const clock =
@@ -113,6 +114,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           try {
             await fetchJobDetail();
           } catch {}
+          if (refetchWorkStatus) refetchWorkStatus();
           return;
         }
 

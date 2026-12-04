@@ -38,7 +38,8 @@ import {
 import { isNotClockedInResult, CLOCK_IN_PROMPT } from "../src/utils/clockInPrompt";
 import { useJobActions } from "../src/hooks/useJobActions";
 import { useOfflineSync } from "../src/hooks/useOfflineSync";
-import { createOperation, processQueue, notClockedInDrops } from "../src/api/offlineQueue";
+import { createOperation, processQueue, notClockedInDrops } from "../__fixtures__/ownedQueue"; // #29: replay needs a bound session; the fixture binds one
+import { useAuthStore } from "../src/utils/auth/store";
 import { OFFLINE_STORAGE_KEYS } from "../src/api/offlineStorage";
 
 const SESSION = {
@@ -237,6 +238,8 @@ describe("a queued Start that replays and gets 409 NOT_CLOCKED_IN is dropped, on
     const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
     v1.updateJobStatus.mockReset();
     v1.updateJobStatus.mockResolvedValue(nc);
+    // #29 owner binding: the op is owned by the signed-in user, so it replays.
+    useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "u-test", organizationId: "o-test", role: "technician" } });
     const op = createOperation({ type: "job_status", data: { jobId: "j1", status: "in_progress" } });
     await AsyncStorage.setItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS, JSON.stringify([op]));
     const ref = {};

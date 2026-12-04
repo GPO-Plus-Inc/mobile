@@ -177,7 +177,7 @@ describe("Start refused by the server (#44): message, refetch, no retry, nothing
   });
   afterEach(() => alertSpy.mockRestore());
 
-  async function start(response, controls = {}) {
+  async function start(response, controls = { officeStart: true }) {
     v1.updateJobStatus.mockResolvedValue(response);
     const fetchJobDetail = jest.fn(async () => {});
     let api;
@@ -204,12 +204,12 @@ describe("Start refused by the server (#44): message, refetch, no retry, nothing
     expect(fetchJobDetail).toHaveBeenCalledTimes(1);
     expect(alertSpy.mock.calls[0][1]).toMatch(/no longer be started/);
   });
-  test("office start (no clock-in controls) sends the PUT without a clock-in gate and starts no timer", async () => {
+  test("office start (officeStart: no clock-in controls) sends the PUT without a clock-in gate and starts no timer", async () => {
     const startTimer = jest.fn();
     v1.updateJobStatus.mockResolvedValue({ ok: true, status: 200, data: {} });
     const fetchJobDetail = jest.fn(async () => {});
     let api;
-    function Probe() { api = useJobActions({ id: "j1", status: "pending", assignee_ids: [] }, fetchJobDetail, {}); return null; }
+    function Probe() { api = useJobActions({ id: "j1", status: "pending", assignee_ids: [] }, fetchJobDetail, { officeStart: true }); return null; }
     await act(async () => { renderer.create(React.createElement(Probe)); });
     await act(async () => { await api.updateJobStatus("in_progress"); });
     expect(v1.updateJobStatus).toHaveBeenCalledWith("j1", expect.objectContaining({ status: "in_progress" }));
