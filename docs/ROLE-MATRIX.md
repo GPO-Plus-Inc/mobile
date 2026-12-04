@@ -3,6 +3,18 @@
 Bryan's decision (Dec 1): **Dispatch Manager** and **Billing Manager** may use the Technician app. Each has an
 explicit allowlist entry and its own matrix. Unknown roles still get the lockout screen (Sign out + Delete account).
 
+**Final rules (Bryan, Dec 4) — these replace the earlier "Dispatch Manager is view-only, assigned jobs only" default:**
+
+- **Dispatch Manager** sees **all company jobs** in the app, **read-only** (every edit happens in the web admin). The
+  **only** action open to them is **Start on UNASSIGNED jobs** (no assignees).
+- **Admin** may also **Start unassigned jobs**, in addition to what Admin already has. Admin's job *list* is unchanged
+  (assigned-only; see decision A below).
+- **Billing Manager**: only jobs assigned to them, view-only, unchanged.
+- **Technician / DSD Driver**: Start/Restart stays assignee-only (that logic belongs to PR #25, d2ca576, unmerged).
+- The API logs who started each job, so the app does no client-side logging of it.
+- **Fail closed**: unknown/missing role, missing user id, or missing assignee data means no Start. A job counts as
+  unassigned only when assignee data is present **and empty**. Role names are exact match; look-alikes stay locked out.
+
 Rule: **the app never offers an action the API would reject for that role.** Where the API is ambiguous, the
 app is **view-only** and the question is flagged below. The server still authorizes every call.
 
@@ -29,6 +41,7 @@ No case folding, no inner-whitespace collapsing, no Unicode normalisation, no su
 | Technician | job.view.assigned, job.update.assigned, attendance.clock, tracking.report |
 | DSD Driver | Technician's + inventory.view.scoped, stock.load/deliver/return |
 | Dispatch Manager | job.view, job.create, job.assign, job.update, account.view, client.view, inventory.view, web.access |
+| Admin | all keys (org-wide job.view / job.update, attendance.clock, tracking.report) |
 | Billing Manager | invoice.view/create/update, account.view, job.view, estimate.view, web.access |
 
 ## Tabs
@@ -46,8 +59,10 @@ No case folding, no inner-whitespace collapsing, no Unicode normalisation, no su
 
 | Action (API call) | Technician | DSD Driver | Dispatch Manager | Billing Manager |
 |---|---|---|---|---|
-| View jobs: GET /v1/jobs, /v1/jobs/:id, checklist, attachments, signatures, activity | yes | yes | **yes** (see gap 1) | **yes** (see gap 1) |
-| Start / pause job: PUT /v1/jobs/:id | yes | yes | **no** (gap 2) | no (API 403) |
+| Job list: which jobs | assigned to me | assigned to me | **ALL company jobs** (`scope=company`, API dependency, gap 1) | assigned to me |
+| View jobs: GET /v1/jobs, /v1/jobs/:id, checklist, attachments, signatures, activity | yes | yes | **yes** | **yes** (assigned only) |
+| Start job on an **unassigned** job: PUT /v1/jobs/:id in_progress | no | no | **yes** (office start: no clock-in, no personal timer) | no |
+| Start / pause / restart job (assigned) | yes (assignee-only: #25) | yes (assignee-only: #25) | **no** | no (API 403) |
 | Complete job: POST /v1/jobs/:id/complete | yes | yes | **no** (gap 2) | no (API 403) |
 | Checklist edit: PUT /v1/jobs/:id/checklist | yes | yes | **no** (gap 2) | no (API 403) |
 | Photos: POST uploads / attachments | yes | yes | **no** (gap 2) | no (API 403) |
@@ -63,15 +78,41 @@ No case folding, no inner-whitespace collapsing, no Unicode normalisation, no su
 "no (API 403)": the API would reject the call, so the app never offers it.
 "**no** (gap n)": the API would accept it, but the app is view-only on purpose, see the gap.
 
+Admin: all actions as before, plus Start on an unassigned job (office start, no clock-in/timer). Admin's Start on
+assigned jobs is unchanged by this PR (see #25).
+
+## API dependencies for the final rules (flagged; the app is written to fail safe until they ship)
+
+A. **Org-wide job list.** Contract 39fac62c / API `GET /v1/jobs` returns only jobs assigned to the caller and has no
+   org-wide query. The client asks for `GET /v1/jobs?scope=company&date=all&limit&offset` from **one function**,
+   `v1.listCompanyJobs` (src/api/v1.js), only for Dispatch Manager. **`scope=company` is our proposed contract, not an
+   existing one.** If the API answers 400/422 the app falls back to the assigned-only list (never anything wider); any
+   other failure is shown as a failure. Needs API work: honour a company scope for `job.view` (full key) holders.
+B. **Assignee data on jobs.** JobSummary / JobDetail carry no assignee fields. The app reads `assignee_ids` (array of
+   ids) or `assignees` (array of ids or `{id}`). Until the API returns one of them, every job has *unknown* assignees,
+   so Dispatch Manager and Admin get **no** Start button (fail closed). The shape (`assignee_ids` vs `assignees`) is
+   our proposal; change `jobAssigneeIds` if the API picks another.
+C. **Office Start on an unassigned job.** `PUT /v1/jobs/:id {status:"in_progress"}` by a full-key `job.update` holder is
+   believed to skip the clock-in requirement (only assigned-only callers need it), and the API logs the actor. The
+   assignee-resolution path (`timeEntries.onJobTransition` on an unassigned job) was not exercised; API/QA should
+   confirm it accepts an unassigned start without side effects.
+D. **Decision: Admin's list scope.** Admin has org-wide `job.view` but its list stays assigned-only here (the rules gave
+   company-wide list to Dispatch Manager only). One line flips it: `listCompanyJobs: true` for `admin` in
+   `ROLE_CAPABILITIES` (and the test).
+E. **Overlap with PR #25 (d2ca576, unmerged).** #25 owns assignee-only Start for technicians/DSD. 7e0ae47 has no
+   assignee-based Start gating, so this branch adds a small role helper (`jobAssigneeIds`, `isUnassignedJob`,
+   `canStartJob` in `roleCapabilities.js`) and uses it only for the unassigned-start path; technician/DSD behavior is
+   unchanged here. #25's follow-up should call `canStartJob` for the assignee side instead of copying this logic.
+
 ## API gaps and ambiguities (decisions needed)
 
 1. **No org-wide job list for mobile.** `GET /v1/jobs` always filters `assignedTechnician = caller` even for
    `job.view` (full) holders, and Dispatch Manager is only allowed to pick Technician / DSD Driver as assignees
-   (`usersByRoleScope`). So a Dispatch or Billing Manager's Jobs list will normally be empty; `GET /v1/jobs/:id`
-   is org-wide if they ever have an id. If they should browse all jobs, the API needs an org-wide list for full-key
-   holders (then the app adds an "All jobs" view).
+   (`usersByRoleScope`). **Superseded by the final rule + API dependency A**: Dispatch Manager's list is company-wide
+   once the API supports it; until then it falls back to assigned-only (normally empty). Billing stays assigned-only.
 2. **Dispatch Manager job writes are ambiguous.** `job.update` is org-wide on the server, so the API would accept
-   PUT status / checklist / complete / uploads / notes on any job. Defaulted to view-only because a status change on
+   PUT status / checklist / complete / uploads / notes on any job. Final rule: view-only except Start on unassigned
+   jobs. Reasons for view-only: a status change on
    someone else's job calls `timeEntries.onJobTransition` for the **assignee** (moves the technician's work segment),
    completion proof is meant for the assignee, and no product decision lists dispatch field work in the app.
    If Bryan wants Dispatch to act from the phone, API should state the intended rule (assigned-only or any job) and

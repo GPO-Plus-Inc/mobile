@@ -45,11 +45,14 @@ import {
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
+import { canStartJob, isUnassignedJob } from "@/utils/roleCapabilities";
+import { useAuthStore } from "@/utils/auth/store";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
   const { role } = useViewMode();
   const caps = useRoleCapabilities();
+  const me = useAuthStore((s) => s.user);
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
@@ -125,10 +128,17 @@ export default function JobDetailScreen() {
     timeData,
   } = useTimeTracking(id);
 
+  // Office start (Dispatch Manager / Admin on an UNASSIGNED job): no clock-in and no personal timer,
+  // the server does not require them for an office start and logs who started the job.
+  const officeStart =
+    isUnassignedJob(job) && canStartJob({ role: me?.role, job, userId: me?.id });
+
   const { updating, updateJobStatus, toggleChecklistItem } = useJobActions(
     job,
     fetchJobDetail,
-    { startTimer, stopTimer, isClockedIn }, // pass clock-in state
+    officeStart
+      ? {} // no clock-in gate, no timer
+      : { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
@@ -216,10 +226,16 @@ export default function JobDetailScreen() {
   const statusActions = useMemo(() => {
     if (!job) return [];
     // Only offer the status actions this role's API permissions allow (view-only roles get none).
-    return getStatusActions(job, checklist, updateJobStatus).filter((a) =>
-      a.label === "Complete Job" ? caps.completeJob : caps.startPauseJob,
-    );
-  }, [job, checklist, updateJobStatus, caps.completeJob, caps.startPauseJob]);
+    // Dispatch Manager / Admin: Start (only) on an UNASSIGNED job. canStartJob fails closed when the
+    // role, user id or assignee data is missing. Roles with startPauseJob keep today's behaviour
+    // (their list is assigned-only); #25 (d2ca576) owns the assignee-only Start for those roles.
+    const startUnassigned = officeStart;
+    return getStatusActions(job, checklist, updateJobStatus).filter((a) => {
+      if (a.label === "Complete Job") return caps.completeJob;
+      if (caps.startPauseJob) return true;
+      return a.label === "Start Job" && startUnassigned;
+    });
+  }, [job, checklist, updateJobStatus, caps.completeJob, caps.startPauseJob, officeStart]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);

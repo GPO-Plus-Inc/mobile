@@ -61,19 +61,25 @@ describe("role matrix (tabs and actions)", () => {
   const NONE = Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, false]));
   const tabsOf = (role) => Object.entries(getVisibleStaffTabs({ role, dsdEnabled: true })).filter(([, v]) => v).map(([k]) => k).sort();
 
+  // Final rules (Bryan, Dec 4): only Dispatch Manager lists every company job; only Dispatch Manager and
+  // Admin may Start unassigned jobs. Technicians / DSD keep assignee-only (no unassigned start, no company list).
+  const FIELD_CAPS = { ...ALL, listCompanyJobs: false, startUnassignedJobs: false };
   test("Technician: field actions, clock and GPS", () => {
-    expect(getRoleCapabilities("Technician")).toEqual(ALL);
+    expect(getRoleCapabilities("Technician")).toEqual(FIELD_CAPS);
     expect(tabsOf("Technician")).toEqual(["home", "jobs", "photos", "settings"]);
   });
   test("DSD Driver: field actions, clock and GPS, plus Scanner when the dsd flag is on", () => {
-    expect(getRoleCapabilities("DSD Driver")).toEqual(ALL);
+    expect(getRoleCapabilities("DSD Driver")).toEqual(FIELD_CAPS);
     expect(tabsOf("DSD Driver")).toEqual(["home", "jobs", "photos", "scanner", "settings"]);
   });
-  test("Dispatch Manager: view jobs only; no job writes, photos, signature, notes, notify, clock-in or GPS", () => {
-    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true });
+  test("Dispatch Manager: sees ALL company jobs read-only; the only action is Start on unassigned jobs", () => {
+    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true, listCompanyJobs: true, startUnassignedJobs: true });
     expect(tabsOf("Dispatch Manager")).toEqual(["home", "jobs", "settings"]);
   });
-  test("Billing Manager: view jobs only; no job writes, photos, signature, notes, notify, clock-in or GPS", () => {
+  test("Admin keeps everything it had, plus Start on unassigned jobs; its list stays assigned-only", () => {
+    expect(getRoleCapabilities("Admin")).toEqual({ ...ALL, listCompanyJobs: false });
+  });
+  test("Billing Manager: assigned-only list, view-only; no job writes, photos, signature, notes, notify, clock-in or GPS", () => {
     expect(getRoleCapabilities("Billing Manager")).toEqual({ ...NONE, viewJobs: true });
     expect(tabsOf("Billing Manager")).toEqual(["home", "jobs", "settings"]);
   });
@@ -98,6 +104,7 @@ const SEED = {
   technician: ["job.view.assigned", "job.update.assigned", "attendance.clock", "tracking.report"],
   "dsd driver": ["job.view.assigned", "job.update.assigned", "inventory.view.scoped", "stock.load", "stock.deliver", "stock.return", "attendance.clock", "tracking.report"],
   dispatchManager: ["job.view", "job.create", "job.assign", "job.update", "account.view", "client.view", "inventory.view", "web.access"],
+  admin: ["job.view", "job.update", "attendance.clock", "tracking.report"],
   billingManager: ["invoice.view", "invoice.create", "invoice.update", "account.view", "job.view", "estimate.view", "web.access"],
 };
 const ROUTE_KEYS = {
@@ -110,6 +117,8 @@ const ROUTE_KEYS = {
   addNotes: ["job.update", "job.update.assigned"],
   editLineItems: ["job.update", "job.update.assigned"],
   notifyOnWay: ["job.update", "job.update.assigned"],
+  listCompanyJobs: ["job.view"], // full key only: assigned-only roles may not list company jobs
+  startUnassignedJobs: ["job.update"], // full key only: an unassigned job is outside .assigned scope
   clockInOut: ["attendance.clock"],
   gpsTracking: ["tracking.report"],
 };
@@ -126,10 +135,12 @@ describe("the app never offers an action the API would reject (seed permissions)
       }
     });
   }
-  test("Dispatch Manager has job.update on the server but is view-only here by decision (flagged in ROLE-MATRIX.md)", () => {
+  test("Dispatch Manager has job.update on the server but offers only Start on unassigned jobs (final rule)", () => {
     expect(SEED.dispatchManager).toContain("job.update");
     expect(SEED.dispatchManager).not.toContain("attendance.clock");
     expect(SEED.dispatchManager).not.toContain("tracking.report");
+    const on = Object.entries(ROLE_CAPABILITIES.dispatchManager).filter(([, v]) => v).map(([k]) => k).sort();
+    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs"]);
     expect(ROLE_CAPABILITIES.dispatchManager.startPauseJob).toBe(false);
   });
   test("Billing Manager has no job.update, attendance.clock or tracking.report on the server", () => {
@@ -166,7 +177,9 @@ describe("view-only UI", () => {
   });
   test("job detail, home, tabs layout and settings are wired to the matrix", () => {
     const job = read("src/app/(tabs)/job/[id].jsx");
-    expect(job).toMatch(/caps\.completeJob : caps\.startPauseJob/);
+    expect(job).toMatch(/caps\.completeJob/);
+    expect(job).toMatch(/canStartJob\(\{ role: me\?\.role, job, userId: me\?\.id \}\)/);
+    expect(job).toMatch(/isUnassignedJob\(job\)/);
     expect(job).toMatch(/canCapture=\{caps\.uploadPhotos\}/);
     expect(job).toMatch(/canCapture=\{caps\.captureSignature\}/);
     expect(job).toMatch(/readOnly=\{!caps\.editChecklist\}/);

@@ -8,6 +8,17 @@ import { getSessionEpoch } from "@/utils/sessionReset";
 import { jobCacheKey } from "@/api/offlineStorage";
 import { apiOrigin } from "@/api/offlineQueue";
 import { getApiBaseUrl } from "@/api/config";
+import { getRoleCapabilities } from "@/utils/roleCapabilities";
+
+// Roles that list EVERY company job (Dispatch Manager) use the company scope; if the API has not shipped it
+// (400/422) we fall back to the assigned-only list, never to something wider.
+export async function fetchJobsPage({ companyScope, role, limit, offset }) {
+  if (companyScope) {
+    const r = await v1.listCompanyJobs({ date: "all", limit, offset });
+    if (r.ok || !(r.status === 400 || r.status === 422)) return r;
+  }
+  return v1.listJobs({ date: "today", limit, offset, role });
+}
 
 function intersect(a, b) {
   if (!Array.isArray(a) && !Array.isArray(b)) return [];
@@ -22,6 +33,7 @@ function intersect(a, b) {
 export function useJobs(user) {
   const queryClient = useQueryClient();
   const { role } = useViewMode(); // "technician" | "dsd" | ...
+  const companyScope = getRoleCapabilities(user?.role).listCompanyJobs === true;
 
   const [cached, setCached] = useState({ jobs: [], hasMore: false });
   const [extraPages, setExtraPages] = useState([]); // appended jobs from load more
@@ -35,10 +47,10 @@ export function useJobs(user) {
       userId: user?.id,
       orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
       origin,
-      role,
-      date: "today",
+      role: companyScope ? `${role}:company` : role,
+      date: companyScope ? "all" : "today",
     });
-  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role]);
+  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role, companyScope]);
 
   // Preload cached list for instant paint
   useEffect(() => {
@@ -86,7 +98,7 @@ export function useJobs(user) {
   const LIMIT = 25;
 
   const query = useQuery({
-    queryKey: ["jobs", user?.id || null, role, "today"],
+    queryKey: ["jobs", user?.id || null, role, companyScope ? "company" : "today"],
     enabled: !!user,
     staleTime: 60_000, // 1 min
     initialData: cached.jobs.length
@@ -94,11 +106,11 @@ export function useJobs(user) {
       : undefined,
     queryFn: async () => {
       const epoch = getSessionEpoch();
-      const { ok, data, status } = await v1.listJobs({
-        date: "today",
+      const { ok, data, status } = await fetchJobsPage({
+        companyScope,
+        role,
         limit: LIMIT,
         offset: 0,
-        role,
       });
       if (!ok) {
         throw new Error(`Failed to load jobs [${status}]`);
@@ -134,11 +146,11 @@ export function useJobs(user) {
       setLoadingMore(true);
       const currentCount =
         baseJobs.length + extraPages.reduce((n, p) => n + p.length, 0);
-      const { ok, data } = await v1.listJobs({
-        date: "today",
+      const { ok, data } = await fetchJobsPage({
+        companyScope,
+        role,
         limit: LIMIT,
         offset: currentCount,
-        role,
       });
       if (!ok) return;
       const newPage = filterByType(data?.jobs || []);
@@ -146,7 +158,7 @@ export function useJobs(user) {
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, baseJobs.length, extraPages, role, filterByType]);
+  }, [loadingMore, baseJobs.length, extraPages, role, filterByType, companyScope]);
 
   const jobs = useMemo(() => {
     return [...(baseJobs || []), ...extraPages.flat()];

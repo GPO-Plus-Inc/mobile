@@ -595,6 +595,26 @@ export function createV1Api(
         };
       return r;
     },
+    // API DEPENDENCY (not in contract 39fac62c): GET /v1/jobs only lists jobs assigned to the caller and
+    // ignores/rejects other query params. This is the ONE place the "all company jobs" request lives:
+    // `scope=company`, honoured only for roles whose server permissions allow it (Dispatch Manager).
+    // If the API has not shipped it, the caller gets a 400/422 here and falls back to listJobs (assigned only).
+    async listCompanyJobs({ date = "all", limit = 25, offset = 0 } = {}) {
+      const q = new URLSearchParams({
+        scope: "company",
+        date,
+        limit: String(limit),
+        offset: String(offset),
+      });
+      const r = await call(`/v1/jobs?${q}`);
+      if (r.ok)
+        r.data = {
+          ...r.data,
+          jobs: (r.data.jobs || []).map(adaptJob),
+          hasMore: !!r.data.hasMore,
+        };
+      return r;
+    },
     async getJob(id) {
       const r = await call(`/v1/jobs/${jid(id)}`);
       if (!r.ok) return r;
