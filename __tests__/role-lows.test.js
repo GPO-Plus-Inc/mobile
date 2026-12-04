@@ -211,3 +211,26 @@ describe("item 5 (QA Low): company-list fallback is logged in dev and never leav
     h.unmount();
   });
 });
+
+describe("item 6 (Security G1): a prismplus://account/delete deep link can never start a deletion by itself", () => {
+  const fs = require("fs");
+  const path = require("path");
+  const src = fs.readFileSync(path.join(__dirname, "../src/app/account/delete.jsx"), "utf8");
+  test("the delete screen reads no route/deep-link params", () => {
+    expect(src).not.toMatch(/useLocalSearchParams|useGlobalSearchParams|useSearchParams|Linking\.getInitialURL|Linking\.addEventListener/);
+  });
+  test("submit is only wired to the in-screen Delete button or the in-screen discard confirmation, never called from an effect", () => {
+    const calls = src.match(/\bsubmit\(/g) || [];
+    expect(calls).toEqual([]); // never invoked directly
+    const refs = (src.match(/onPress[=:]\s*\{?\s*submit\b/g) || []).length;
+    expect(refs).toBe(2); // onPress={submit} on the button, onPress: submit in the confirm Alert
+  });
+  test("the request needs the in-screen password AND the typed confirm word", () => {
+    const { isDeletionFormValid } = require("../src/app/account/delete");
+    const { ACCOUNT_DELETION_CONFIRM_WORD } = require("../src/api/v1");
+    expect(isDeletionFormValid("", ACCOUNT_DELETION_CONFIRM_WORD)).toBe(false);
+    expect(isDeletionFormValid("pw", "")).toBe(false);
+    expect(isDeletionFormValid("pw", ACCOUNT_DELETION_CONFIRM_WORD.toLowerCase())).toBe(ACCOUNT_DELETION_CONFIRM_WORD === ACCOUNT_DELETION_CONFIRM_WORD.toLowerCase());
+    expect(isDeletionFormValid("pw", ACCOUNT_DELETION_CONFIRM_WORD)).toBe(true);
+  });
+});
