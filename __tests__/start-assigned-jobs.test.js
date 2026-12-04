@@ -34,7 +34,7 @@ const SESSION = {
   breaksToday: [],
 };
 
-const ME = { userId: "u1" };
+const ME = { userId: "u1", role: "Technician" };
 const job = (status) => ({ id: "j1", status, assigned_technician: { id: "u1", name: "Terry" } });
 
 describe("getStatusActions: Start for assigned jobs (QA H2)", () => {

@@ -264,13 +264,18 @@ export default function JobDetailScreen() {
   const statusActions = useMemo(() => {
     if (!job) return [];
     // Only offer the status actions this role's API permissions allow (view-only roles get none).
-    const startUnassigned = officeStart;
-    return getStatusActions(job, checklist, updateJobStatus, { userId: user?.id }).filter((a) => {
+    // Start Job is decided in getStatusActions by canStartJob (role, user id and assignee_ids; fails
+    // closed): assignees, plus Admin / Dispatch Manager on unassigned jobs. Complete needs
+    // completeJob; Pause and Restart need startPauseJob.
+    return getStatusActions(job, checklist, updateJobStatus, {
+      userId: me?.id ?? user?.id,
+      role: me?.role,
+    }).filter((a) => {
+      if (a.label === "Start Job") return true;
       if (a.label === "Complete Job") return caps.completeJob;
-      if (caps.startPauseJob) return true;
-      return a.label === "Start Job" && startUnassigned;
+      return caps.startPauseJob;
     });
-  }, [job, checklist, updateJobStatus, user?.id, caps.completeJob, caps.startPauseJob, officeStart]);
+  }, [job, checklist, updateJobStatus, me?.id, me?.role, user?.id, caps.completeJob, caps.startPauseJob]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);

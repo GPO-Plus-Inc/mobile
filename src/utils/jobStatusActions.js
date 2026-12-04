@@ -1,5 +1,10 @@
 import { Play, CheckCircle, Pause, RotateCcw } from "lucide-react-native";
 import { Alert } from "react-native";
+import {
+  canStartJob,
+  getRoleCapabilities,
+  jobAssigneeIds as assigneeIdsFromList,
+} from "@/utils/roleCapabilities";
 
 // Matches the server (completionProof.isChecklistComplete): sections never
 // gate, and only a real boolean required === false is optional. A missing
@@ -53,10 +58,42 @@ export function isJobAssignee(job, userId) {
   return ids.includes(String(userId));
 }
 
-export function getStatusActions(job, checklist, updateJobStatus, { userId } = {}) {
+// Is the signed-in user one of the job's assignees? Prefers the API #44 `assignee_ids` list when the
+// server sends it (a malformed list is "not an assignee"); otherwise the older shapes read by
+// isJobAssignee. Fails closed on a missing user id.
+export function isAssignedToUser(job, userId) {
+  if (job && job.assignee_ids !== undefined) {
+    const listed = assigneeIdsFromList(job);
+    if (listed === null) return false;
+    if (userId === undefined || userId === null || userId === "") return false;
+    return listed.includes(String(userId));
+  }
+  return isJobAssignee(job, userId);
+}
+
+// Whether "Start Job" is OFFERED on a pending/assigned/scheduled job. The role rules in
+// canStartJob (#29) decide whenever the job carries API #44's `assignee_ids`:
+//   - assignee + a role that may start/pause (technician, DSD driver, Admin): yes
+//   - NO assignees + Admin or Dispatch Manager: yes (office start; the API logs the actor)
+//   - anything else, including a missing role, user id or assignee data: no (fail closed)
+// Until API #44 is on the server there is no `assignee_ids`: Dispatch Manager and Admin then see no
+// Start on unassigned jobs and Dispatch stays on the assigned list. For those older responses the
+// previous assignee-only rule applies, and only to roles that may start/pause at all.
+export function canOfferStart(job, { userId, role } = {}) {
+  if (!job) return false;
+  // The #44 field is present (even if malformed or null): canStartJob decides and fails closed.
+  if (job.assignee_ids !== undefined) {
+    return canStartJob({ role, job, userId });
+  }
+  return getRoleCapabilities(role).startPauseJob === true && isJobAssignee(job, userId);
+}
+
+export function getStatusActions(job, checklist, updateJobStatus, { userId, role } = {}) {
   if (!job) return [];
   const status = normalizeJobStatus(job.status);
-  const assignee = isJobAssignee(job, userId);
+  const startable = canOfferStart(job, { userId, role });
+  // Restart (completed -> in_progress) is a start by the assignee, never an office start.
+  const assignee = isAssignedToUser(job, userId) && getRoleCapabilities(role).startPauseJob === true;
 
   // Add debugging to see what's happening
   console.log("Getting status actions for job status:", job.status);
@@ -67,7 +104,7 @@ export function getStatusActions(job, checklist, updateJobStatus, { userId } = {
     case "pending":
     case "assigned":
     case "scheduled":
-      if (!assignee) return [];
+      if (!startable) return [];
       return [
         {
           label: "Start Job",

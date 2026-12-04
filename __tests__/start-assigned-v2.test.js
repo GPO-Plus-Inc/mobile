@@ -46,7 +46,8 @@ const SESSION = {
   isClockedIn: true, lunchActive: false, breakActive: false,
   totalSecondsToday: 60, lunchSecondsToday: 0, restSecondsToday: 0, breaksToday: [],
 };
-const startLabel = (j, ctx) => getStatusActions(j, null, () => {}, ctx).map((a) => a.label);
+// Start visibility now also needs a role that may start (canStartJob, #29): default to a technician.
+const startLabel = (j, ctx) => getStatusActions(j, null, () => {}, { role: "Technician", ...ctx }).map((a) => a.label);
 
 describe("status is matched after trim + lowercase", () => {
   it.each(["Assigned", "ASSIGNED", "  assigned ", "Pending", "Scheduled"])("%j shows Start Job", (st) => {
@@ -65,7 +66,7 @@ describe("status is matched after trim + lowercase", () => {
   });
 });
 
-describe("Start is shown only to an assignee of the job (by user id, any role)", () => {
+describe("Start is shown only to an assignee of the job (by user id, for a role that may start)", () => {
   const j = { id: "j", status: "assigned", assigned_technician: { id: "tech-1", name: "Terry" } };
   it("the assignee sees Start Job", () => {
     expect(startLabel(j, { userId: "tech-1" })).toEqual(["Start Job"]);
@@ -74,7 +75,7 @@ describe("Start is shown only to an assignee of the job (by user id, any role)",
   it("a different technician does not", () => {
     expect(startLabel(j, { userId: "tech-2" })).toEqual([]);
   });
-  it("a DSD Driver who is not assigned does not (role is never consulted)", () => {
+  it("a DSD Driver who is not assigned does not", () => {
     expect(startLabel(j, { userId: "driver-9", role: "DSD Driver" })).toEqual([]);
   });
   it("a DSD Driver who IS the assignee does", () => {
