@@ -178,6 +178,20 @@ describe("backup and device-transfer rules exclude everything (Security N1)", ()
     expect(a["android:dataExtractionRules"]).toBe("@xml/secure_store_data_extraction_rules");
   });
 
+  test("manifest: the image-cropper library activity is forced to exported=false (once, even when run twice)", async () => {
+    const cfg = hardening(secureStore({ name: "t", slug: "t" }, {}));
+    const manifest = { manifest: { $: {}, application: [{ $: { "android:name": ".MainApplication" }, activity: [{ $: { "android:name": ".MainActivity", "android:exported": "true" } }] }] } };
+    const run = (m) => cfg.mods.android.manifest(stub(cfg, { modResults: m, modName: "manifest" }));
+    await run(manifest);
+    const out = await run(manifest);
+    const acts = out.modResults.manifest.application[0].activity;
+    const crop = acts.filter((x) => x.$["android:name"] === hardening.CROP_ACTIVITY);
+    expect(crop).toHaveLength(1);
+    expect(crop[0].$["android:exported"]).toBe("false");
+    expect(crop[0].$["tools:replace"]).toBe("android:exported");
+    expect(acts.find((x) => x.$["android:name"] === ".MainActivity").$["android:exported"]).toBe("true");
+  });
+
   test("overlay files are written under app/src/main/res/xml with the SecureStore resource names (overrides the library's)", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "prism-rules-"));
     try {

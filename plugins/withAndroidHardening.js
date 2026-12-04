@@ -47,6 +47,12 @@ const backupRulesXml = () =>
 const dataExtractionRulesXml = () =>
   `${HEADER}${NOTE}<data-extraction-rules>\n  <cloud-backup>\n${excludes("    ")}\n  </cloud-backup>\n  <device-transfer>\n${excludes("    ")}\n  </device-transfer>\n</data-extraction-rules>\n`;
 
+// 3. Gate A (manifest review): com.vanniktech:android-image-cropper (pulled in by expo-image-picker) declares
+//    com.canhub.cropper.CropImageActivity with android:exported="true" and no intent filter, so any app on the
+//    device could start it. The app only ever starts it explicitly from inside the process (and
+//    ExpoCropImageActivity is already exported=false), so force it to exported="false" with tools:replace.
+const CROP_ACTIVITY = "com.canhub.cropper.CropImageActivity";
+
 const withBackupManifest = (config) =>
   withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
@@ -57,6 +63,14 @@ const withBackupManifest = (config) =>
     app.$["android:fullBackupContent"] = `@xml/${BACKUP_RULES}`;
     app.$["android:dataExtractionRules"] = `@xml/${EXTRACTION_RULES}`;
     app.$["tools:replace"] = "android:allowBackup,android:fullBackupContent,android:dataExtractionRules";
+    app.activity = app.activity || [];
+    let crop = app.activity.find((a) => a.$ && a.$["android:name"] === CROP_ACTIVITY);
+    if (!crop) {
+      crop = { $: { "android:name": CROP_ACTIVITY } };
+      app.activity.push(crop);
+    }
+    crop.$["android:exported"] = "false";
+    crop.$["tools:replace"] = "android:exported";
     return cfg;
   });
 
@@ -78,3 +92,4 @@ module.exports = withAndroidHardening;
 module.exports.backupRulesXml = backupRulesXml;
 module.exports.dataExtractionRulesXml = dataExtractionRulesXml;
 module.exports.DOMAINS = DOMAINS;
+module.exports.CROP_ACTIVITY = CROP_ACTIVITY;
