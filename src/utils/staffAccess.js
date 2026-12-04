@@ -56,6 +56,11 @@ const DEFAULT_TABS_BY_ROLE = {
   billingManager: ["home", "jobs", "settings"],
 };
 
+// View-only roles (QA Low / Security R3): their tabs are exactly DEFAULT_TABS_BY_ROLE. /v1/me permission
+// strings (photos.*, dsd.*, scanner.*, sales.*) never ADD a tab for them, because those tabs only lead to
+// writes the role may not make (see roleCapabilities.js; a test keeps the two lists in step).
+export const VIEW_ONLY_ROLES = Object.freeze(new Set(["dispatchManager", "billingManager"]));
+
 // Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
 // unknown or inactive role string (for example "Inactive", "pending") shows no
 // tabs and routes to /sign-in-required. The server still authorizes every call;
@@ -136,13 +141,14 @@ export function getVisibleStaffTabs({
     visible[name] = true;
   }
 
-  if (hasPermission(permissions, ["sales"])) {
+  const permissionTabs = !VIEW_ONLY_ROLES.has(normalized);
+  if (permissionTabs && hasPermission(permissions, ["sales"])) {
     visible.sales = true;
   }
-  if (hasPermission(permissions, ["photos"])) {
+  if (permissionTabs && hasPermission(permissions, ["photos"])) {
     visible.photos = true;
   }
-  if (hasPermission(permissions, ["dsd", "scanner"])) {
+  if (permissionTabs && hasPermission(permissions, ["dsd", "scanner"])) {
     visible.scanner = true;
   }
 

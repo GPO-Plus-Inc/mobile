@@ -1,0 +1,43 @@
+// Role Lows (Dec 4): QA Lows + Security R1/R3/F1 on top of #29 (361b58a).
+import { getVisibleStaffTabs, VIEW_ONLY_ROLES, normalizeRole } from "../src/utils/staffAccess";
+import { getRoleCapabilities, ROLE_CAPABILITIES } from "../src/utils/roleCapabilities";
+
+const tabsOf = (role, permissions, dsdEnabled = true) =>
+  Object.entries(getVisibleStaffTabs({ role, permissions, dsdEnabled })).filter(([, v]) => v).map(([k]) => k).sort();
+
+const PERMISSION_TAB_STRINGS = [
+  "photos", "photos.upload", "PHOTOS.VIEW", "dsd", "dsd.view", "scanner", "scanner.use", "sales", "sales.view",
+  { name: "photos.upload" }, { key: "scanner" }, { permission: "dsd.stock" }, { code: "sales.view" },
+];
+
+describe("item 1 (QA Low / Security R3): permission strings never add Photos/Scanner/Sales tabs to view-only roles", () => {
+  test.each(["Dispatch Manager", "Billing Manager"])("%s keeps exactly Home / Jobs / Settings", (role) => {
+    expect(tabsOf(role, PERMISSION_TAB_STRINGS)).toEqual(["home", "jobs", "settings"]);
+    for (const p of PERMISSION_TAB_STRINGS) expect(tabsOf(role, [p])).toEqual(["home", "jobs", "settings"]);
+    expect(tabsOf(role, PERMISSION_TAB_STRINGS, false)).toEqual(["home", "jobs", "settings"]);
+  });
+  test("field roles still get the permission-based tabs as before", () => {
+    expect(tabsOf("Technician", ["dsd.view"])).toContain("scanner");
+    expect(tabsOf("Technician", ["scanner"])).toContain("scanner");
+    expect(tabsOf("Technician", ["dsd.view"], false)).not.toContain("scanner"); // dsd flag still required
+    expect(tabsOf("DSD Driver", [])).toContain("photos");
+  });
+  test("every view-only role really has no photo, DSD-like or write capability (lists stay in step)", () => {
+    for (const key of VIEW_ONLY_ROLES) {
+      const caps = ROLE_CAPABILITIES[key];
+      expect(caps).toBeDefined();
+      expect(caps.uploadPhotos).toBe(false);
+      expect(caps.editChecklist).toBe(false);
+      expect(caps.completeJob).toBe(false);
+      expect(caps.startPauseJob).toBe(false);
+    }
+    // and the other direction: any staff role without uploadPhotos is view-only for tabs
+    for (const [key, caps] of Object.entries(ROLE_CAPABILITIES)) {
+      if (!caps.uploadPhotos) expect(VIEW_ONLY_ROLES.has(key)).toBe(true);
+    }
+  });
+  test("normalisation used here is the same as getRoleCapabilities'", () => {
+    expect(normalizeRole("Dispatch Manager")).toBe("dispatchManager");
+    expect(getRoleCapabilities("Billing Manager").viewJobs).toBe(true);
+  });
+});
