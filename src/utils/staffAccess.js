@@ -48,8 +48,9 @@ const EXACT_ROLES = Object.freeze({
 const DEFAULT_TABS_BY_ROLE = {
   technician: ["home", "jobs", "photos", "settings"],
   "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
-  "sales manager": ["home", "jobs", "sales", "settings"],
-  "office dispatcher": ["home", "jobs", "photos", "sales", "settings"],
+  // Legacy roles, view-only since Dec 4 (QA Low; see roleCapabilities.js LEGACY_VIEW_ONLY).
+  "sales manager": ["home", "jobs", "settings"],
+  "office dispatcher": ["home", "jobs", "settings"],
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
   // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
   dispatchManager: ["home", "jobs", "settings"],
@@ -59,7 +60,9 @@ const DEFAULT_TABS_BY_ROLE = {
 // View-only roles (QA Low / Security R3): their tabs are exactly DEFAULT_TABS_BY_ROLE. /v1/me permission
 // strings (photos.*, dsd.*, scanner.*, sales.*) never ADD a tab for them, because those tabs only lead to
 // writes the role may not make (see roleCapabilities.js; a test keeps the two lists in step).
-export const VIEW_ONLY_ROLES = Object.freeze(new Set(["dispatchManager", "billingManager"]));
+export const VIEW_ONLY_ROLES = Object.freeze(
+  new Set(["dispatchManager", "billingManager", "sales manager", "office dispatcher"]),
+);
 
 // Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
 // unknown or inactive role string (for example "Inactive", "pending") shows no

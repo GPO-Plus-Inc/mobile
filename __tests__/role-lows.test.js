@@ -41,3 +41,25 @@ describe("item 1 (QA Low / Security R3): permission strings never add Photos/Sca
     expect(getRoleCapabilities("Billing Manager").viewJobs).toBe(true);
   });
 });
+
+describe("item 2 (QA Low): legacy Sales Manager / Office Dispatcher fail closed to view-only", () => {
+  const VIEW_ONLY = Object.fromEntries(Object.keys(ROLE_CAPABILITIES.technician).map((k) => [k, k === "viewJobs"]));
+  test.each(["Sales Manager", "sales", "sales_manager", "Office Dispatcher", "office_dispatcher", "Dispatcher", "dispatcher"])(
+    "%s: view jobs only, still staff (Settings / Sign out / Delete account), tabs Home/Jobs/Settings",
+    (role) => {
+      expect(getRoleCapabilities(role)).toEqual(VIEW_ONLY);
+      expect(tabsOf(role, PERMISSION_TAB_STRINGS)).toEqual(["home", "jobs", "settings"]);
+    },
+  );
+  test("legacy dispatcher spellings do NOT get Dispatch Manager's company list or unassigned Start", () => {
+    for (const r of ["Office Dispatcher", "dispatcher"]) {
+      expect(getRoleCapabilities(r).listCompanyJobs).toBe(false);
+      expect(getRoleCapabilities(r).startUnassignedJobs).toBe(false);
+    }
+  });
+  test("API seed: Sales Manager has job.view but no job.update(.assigned), attendance.clock or tracking.report", () => {
+    // copied read-only from API config/rolePermissions.js SALES_MANAGER (tree 36f7d674)
+    const SALES = ["client.view", "client.create", "client.update", "estimate.view", "estimate.create", "estimate.update", "account.view", "job.view"];
+    for (const k of ["job.update", "job.update.assigned", "attendance.clock", "tracking.report"]) expect(SALES).not.toContain(k);
+  });
+});

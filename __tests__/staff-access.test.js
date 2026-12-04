@@ -92,12 +92,12 @@ describe("getVisibleStaffTabs", () => {
     ).toBe(false);
   });
 
-  it("gives dispatchers and admins office tabs, with scanner still behind dsd", () => {
+  it("gives dispatchers (legacy, view-only since Dec 4: no Photos) and admins office tabs, with scanner still behind dsd", () => {
     const dispatcher = getVisibleStaffTabs({ role: "office dispatcher" });
     expect(dispatcher).toMatchObject({
       home: true,
       jobs: true,
-      photos: true,
+      photos: false,
       sales: false,
       settings: true,
       scanner: false,
