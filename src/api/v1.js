@@ -7,6 +7,9 @@ import { newIdempotencyKey } from "./client";
 import { getApiBaseUrl } from "./config";
 import { assertUrlAllowedForEnvironment, isAbsoluteHttpUrl, isSameApiOrigin } from "./environments";
 import { putUpload } from "./uploadPut";
+import { errorCodeOf } from "./errorCode";
+
+export { errorCodeOf };
 import {
   validatePhoto,
   validateSignature,
@@ -94,7 +97,11 @@ export function normalizeError(data) {
     if (out.open_jobs == null && data.error.open_jobs != null) out.open_jobs = data.error.open_jobs;
     return out;
   }
-  if (typeof data.error === "string") return data;
+  if (typeof data.error === "string") {
+    // { error: "message", code: "JOB_CLOSED" }: keep the code readable as errorCode too.
+    if (data.errorCode === undefined && typeof data.code === "string") return { ...data, errorCode: data.code };
+    return data;
+  }
   if (data.success === false && typeof data.message === "string") {
     return {
       ...data,
@@ -103,6 +110,8 @@ export function normalizeError(data) {
       errorDetails: Array.isArray(data.errors) ? data.errors : [],
     };
   }
+  // A bare { code, message } body is left as is (success bodies pass through here too);
+  // classifiers read it with errorCodeOf(), which checks errorCode, code and error.code.
   return data;
 }
 
@@ -146,7 +155,7 @@ export function adaptJob(job) {
 // with a friendly message. Returns { message, retryable }.
 export function describeFailure(result, what = "that") {
   const status = result?.status;
-  const code = result?.data?.errorCode;
+  const code = errorCodeOf(result);
   const server = result?.data?.error;
   if (
     status === 409 &&
@@ -300,7 +309,7 @@ const CHECKLIST_CLOSED_409 = new Set(["JOB_CLOSED", "JOB_CANCELLED"]);
 
 export function isChecklistJobClosed(result) {
   if (!result || result.ok) return false;
-  return result.status === 409 && CHECKLIST_CLOSED_409.has(result.data?.errorCode);
+  return result.status === 409 && CHECKLIST_CLOSED_409.has(errorCodeOf(result));
 }
 
 // 403 FORBIDDEN on a checklist write: the role is view-only here (Dispatch Manager).
@@ -316,7 +325,7 @@ export function isChecklistReadOnlyRefusal(result) {
 
 export function isChecklistWriteConflict(result) {
   if (!result || result.ok) return false;
-  const code = result.data?.errorCode;
+  const code = errorCodeOf(result);
   if (result.status === 400 && code === "CHECKLIST_REQUIRED_IMMUTABLE") return true;
   if (result.status === 409 && CHECKLIST_STALE_409.has(code)) return true;
   return false;
@@ -329,7 +338,7 @@ export function isJobClosedStatus(status) {
 }
 
 export function checklistConflictMessage(result) {
-  const code = result?.data?.errorCode;
+  const code = errorCodeOf(result);
   if (code === "CHECKLIST_REQUIRED_IMMUTABLE") {
     return "The checklist couldn't be saved because it didn't match the server. We've refreshed it. Please try again.";
   }
@@ -595,7 +604,7 @@ export function describeAccountDeletionFailure(result, { isRetry = false } = {})
   const m = ACCOUNT_DELETION_MESSAGES;
   if (result?.ok) return { kind: "ok", message: "", retryable: false };
   const status = result?.status;
-  const code = String(result?.data?.errorCode || result?.data?.code || "");
+  const code = String(errorCodeOf(result) || "");
   if (status === 0 || status == null) {
     return { kind: "offline", message: m.networkLost, retryable: true };
   }
@@ -825,10 +834,11 @@ export function createV1Api(
       // Technician route: PUT /v1/jobs/:jobId/checklist with
       // { items: [{ id, is_completed }] }. Idempotency-Key comes from call()
       // (or opts.idempotencyKey on queue replay).
+      // Fixed fields last: opts (idempotencyKey, signal) can never replace the method or body.
       const r = await call(`/v1/jobs/${jid(jobId)}/checklist`, {
+        ...opts,
         method: "PUT",
         body: checklistBody(items),
-        ...opts,
       });
       if (r.ok) {
         const payload = r.data && r.data.data !== undefined ? r.data.data : r.data;

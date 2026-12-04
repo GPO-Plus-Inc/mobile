@@ -7,6 +7,7 @@ import {
   checklistReadOnlyMessage,
   checklistItemServerId,
   toggleChecklistItemsById,
+  errorCodeOf,
 } from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
 
@@ -16,7 +17,7 @@ export function isFinalStartRefusal(response) {
   return (
     response.status === 403 ||
     (response.status === 409 &&
-      response.data?.errorCode === "INVALID_STATUS_TRANSITION")
+      errorCodeOf(response) === "INVALID_STATUS_TRANSITION")
   );
 }
 
@@ -95,7 +96,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             .map((d) => `• ${d.message}`)
             .join("\n");
           Alert.alert(
-            response.data?.errorCode === "PROOF_MISSING"
+            errorCodeOf(response) === "PROOF_MISSING"
               ? "Finish required steps"
               : "Error",
             [response.data?.error || "Failed to update job status", gaps]

@@ -440,7 +440,13 @@ export function useOfflineSync() {
   // snapshot so a pinned replay cannot apply a stale list after a newer one.
   const queueChecklistUpdate = async (data) => {
     try {
-      const newOperation = createOperation({ type: "checklist_update", data });
+      // F2 (#29): bind the op to the signed-in session, like queueOperation. No identity, no
+      // queueing: an unowned op would only be dropped on replay as an owner mismatch.
+      const owner = currentOwner();
+      if (!owner) {
+        throw new Error("Sign in before queueing offline work");
+      }
+      const newOperation = createOperation({ type: "checklist_update", data }, Date.now(), owner);
       await persistOps(coalesceChecklistOps(opsRef.current, newOperation));
       if (onlineRef.current) {
         syncWhenOnline();

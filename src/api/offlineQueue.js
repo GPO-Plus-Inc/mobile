@@ -5,6 +5,7 @@
 // queued and stored with the item. Every replay reuses it, so a replay after a
 // timeout, a 5xx or an app restart cannot double-apply.
 import { newIdempotencyKey } from "./client";
+import { errorCodeOf } from "./errorCode";
 import {
   validatePhoto,
   validateSignature,
@@ -271,7 +272,7 @@ export function coalesceChecklistOps(ops, incoming) {
 // is never retried, and the caller marks the job's checklist read-only.
 export async function onChecklistWriteDropped(api, op, result) {
   const status = result?.status;
-  const errorCode = result?.data?.errorCode || `http_${status}`;
+  const errorCode = errorCodeOf(result) || `http_${status}`;
   console.info("checklist_update dropped", { status, errorCode });
   const jobId = op?.data?.jobId;
   if (!jobId || typeof api?.getJob !== "function") return null;
@@ -369,7 +370,7 @@ export async function processQueue({
     } else if (verdict === "drop") {
       dropped.push({
         op,
-        reason: result.data?.errorCode || `http_${result.status}`,
+        reason: errorCodeOf(result) || `http_${result.status}`,
         status: result.status,
       });
       if (
