@@ -1,6 +1,6 @@
 // Role Lows (Dec 4): QA Lows + Security R1/R3/F1 on top of #29 (361b58a).
 import { getVisibleStaffTabs, VIEW_ONLY_ROLES, normalizeRole } from "../src/utils/staffAccess";
-import { getRoleCapabilities, ROLE_CAPABILITIES } from "../src/utils/roleCapabilities";
+import { getRoleCapabilities, ROLE_CAPABILITIES, canStartJob } from "../src/utils/roleCapabilities";
 
 const tabsOf = (role, permissions, dsdEnabled = true) =>
   Object.entries(getVisibleStaffTabs({ role, permissions, dsdEnabled })).filter(([, v]) => v).map(([k]) => k).sort();
@@ -61,5 +61,17 @@ describe("item 2 (QA Low): legacy Sales Manager / Office Dispatcher fail closed 
     // copied read-only from API config/rolePermissions.js SALES_MANAGER (tree 36f7d674)
     const SALES = ["client.view", "client.create", "client.update", "estimate.view", "estimate.create", "estimate.update", "account.view", "job.view"];
     for (const k of ["job.update", "job.update.assigned", "attendance.clock", "tracking.report"]) expect(SALES).not.toContain(k);
+  });
+});
+
+describe("item 3 (Security R1): unassigned Start requires a user id", () => {
+  const unassigned = { id: "j1", status: "pending", assignee_ids: [] };
+  test.each(["Dispatch Manager", "Admin"])("%s: no Start without a user id", (role) => {
+    for (const userId of [undefined, null, "", {}, []]) {
+      expect(canStartJob({ role, job: unassigned, userId })).toBe(false);
+    }
+    expect(canStartJob({ role, job: unassigned })).toBe(false);
+    expect(canStartJob({ role, job: unassigned, userId: "u1" })).toBe(true);
+    expect(canStartJob({ role, job: unassigned, userId: 42 })).toBe(true); // numeric ids are fine
   });
 });

@@ -121,7 +121,8 @@ export function canStartJob({ role, job, userId } = {}) {
   if (!OPEN_TO_START.has(status)) return false;
   const ids = jobAssigneeIds(job);
   if (ids === null) return false;
+  // Security R1: a missing user id fails closed on BOTH paths (unassigned and assignee).
+  if (userId === undefined || userId === null || userId === "" || typeof userId === "object") return false;
   if (ids.length === 0) return caps.startUnassignedJobs === true;
-  if (userId === undefined || userId === null || userId === "") return false;
   return caps.startPauseJob === true && ids.includes(String(userId));
 }
