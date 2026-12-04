@@ -5,6 +5,7 @@ import {
   getApiEnvironment,
   isProductionApiHost,
   isSameApiOrigin,
+  stripUrlControls,
 } from '../api/environments';
 
 // Bind the platform fetch at module load, before polyfills swap globalThis.fetch
@@ -40,7 +41,7 @@ const currentApiBase = () => {
 };
 
 const isAppApiURL = (url: string) => {
-  const trimmed = url.trim();
+  const trimmed = stripUrlControls(url);
   if (
     trimmed.startsWith('/api/') ||
     trimmed.startsWith('/v1/') ||
@@ -70,13 +71,16 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
   if (!url) {
     return originalFetch(input, init);
   }
-  if (isFileURL(url)) {
+  // QA F4: classify the URL the way the browser will parse it (leading/trailing C0 controls and spaces
+  // stripped, embedded tab/CR/LF removed), so "\u0001//api.prismplus.ai/..." is seen as production.
+  const clean = stripUrlControls(url);
+  if (isFileURL(clean)) {
     return originalFetch(input, init);
   }
   // Stage mode must never reach production, even via a raw fetch that
   // skipped the API client (absolute photo / upload / leftover URLs).
-  if (getApiEnvironment() === 'stage' && isProductionApiHost(url.trim())) {
-    assertUrlAllowedForEnvironment(url.trim());
+  if (getApiEnvironment() === 'stage' && isProductionApiHost(clean)) {
+    assertUrlAllowedForEnvironment(clean);
   }
   if (isAppApiURL(url)) {
     return apiClient.request(url, init);
