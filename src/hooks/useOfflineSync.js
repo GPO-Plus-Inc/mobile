@@ -3,7 +3,7 @@ import { putUpload } from "@/api/uploadPut";
 import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
-import { v1 } from "@/api/v1";
+import { v1, isChecklistReadOnlyRefusal } from "@/api/v1";
 import {
   createOperation,
   ensureKeys,
@@ -52,6 +52,9 @@ export function useOfflineSync() {
   const [syncError, setSyncError] = useState(null);
   // M1: one-time, non-blocking info notice (not an error).
   const [syncNotice, setSyncNotice] = useState(null);
+  // Jobs whose queued checklist write the server refused for good (409 JOB_CLOSED, or 403 for a
+  // view-only role). The op is already dropped; the job screen shows that checklist read-only.
+  const [readOnlyChecklistJobIds, setReadOnlyChecklistJobIds] = useState([]);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
   const syncTimeoutRef = useRef(null);
@@ -97,6 +100,7 @@ export function useOfflineSync() {
         setPendingOperations([]);
         setLastSyncTime(null);
         setSyncError(null);
+        setReadOnlyChecklistJobIds([]);
       }
     });
 
@@ -285,6 +289,23 @@ export function useOfflineSync() {
       const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
       if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
       const rejected = dropped.filter((d) => d.reason !== OWNER_MISMATCH);
+      const readOnlyJobs = rejected
+        .filter(
+          (d) =>
+            d.op?.type === "checklist_update" &&
+            d.op?.data?.jobId &&
+            isChecklistReadOnlyRefusal({
+              ok: false,
+              status: d.status,
+              data: { errorCode: d.reason },
+            }),
+        )
+        .map((d) => String(d.op.data.jobId));
+      if (readOnlyJobs.length > 0) {
+        setReadOnlyChecklistJobIds((prev) => [
+          ...new Set([...prev, ...readOnlyJobs]),
+        ]);
+      }
       if (foreign.some((d) => d.ownerless)) {
         await armLegacyQueueNotice();
         setSyncNotice(await readLegacyQueueNotice());
@@ -437,6 +458,7 @@ export function useOfflineSync() {
     isSyncing,
     syncError,
     syncNotice,
+    readOnlyChecklistJobIds,
     dismissSyncNotice: async () => {
       setSyncNotice(null);
       await dismissLegacyQueueNotice();

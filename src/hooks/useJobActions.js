@@ -1,6 +1,13 @@
 import { useState, useCallback } from "react";
 import { Alert } from "react-native";
-import { v1, putChecklistAndRecover, checklistConflictMessage, checklistItemServerId, toggleChecklistItemsById } from "@/api/v1";
+import {
+  v1,
+  putChecklistAndRecover,
+  checklistConflictMessage,
+  checklistReadOnlyMessage,
+  checklistItemServerId,
+  toggleChecklistItemsById,
+} from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
 
 // Start refusals that must not be retried or replayed (Prism API #44 planned contract).
@@ -21,8 +28,14 @@ export function startRefusalMessage(response) {
 
 export function useJobActions(job, fetchJobDetail, controls = {}) {
   const [updating, setUpdating] = useState(false);
-  const { startTimer, stopTimer, isClockedIn, isOnline, queueChecklistUpdate } =
-    controls;
+  const {
+    startTimer,
+    stopTimer,
+    isClockedIn,
+    isOnline,
+    queueChecklistUpdate,
+    onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
+  } = controls;
 
   const updateJobStatus = useCallback(
     async (newStatus) => {
@@ -174,7 +187,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     }
 
     try {
-      const { result, conflict, refreshed } = await putChecklistAndRecover(
+      const { result, conflict, closed, forbidden, refreshed } = await putChecklistAndRecover(
         v1,
         jobId,
         updatedItems,
@@ -182,6 +195,14 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
 
       if (result.ok) {
         setChecklist(result.data?.items ? result.data : nextChecklist);
+        return;
+      }
+      // #44 v3: 409 JOB_CLOSED (Completed/Cancelled job) or 403 (view-only role) is final.
+      // Refetch (closed only), show the checklist read-only, no retry, nothing queued.
+      if (closed || forbidden) {
+        if (closed) await applyFresh(refreshed);
+        if (typeof onChecklistReadOnly === "function") onChecklistReadOnly({ closed, forbidden });
+        Alert.alert("Checklist is read-only", checklistReadOnlyMessage(result));
         return;
       }
       if (conflict) {

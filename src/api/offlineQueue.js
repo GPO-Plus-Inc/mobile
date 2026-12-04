@@ -267,6 +267,8 @@ export function coalesceChecklistOps(ops, incoming) {
 }
 
 // Best-effort refetch + a PII-free log after a stale checklist replay is dropped.
+// 409 JOB_CLOSED and 403 (view-only role) are dropped like any other refusal: the op
+// is never retried, and the caller marks the job's checklist read-only.
 export async function onChecklistWriteDropped(api, op, result) {
   const status = result?.status;
   const errorCode = result?.data?.errorCode || `http_${status}`;
@@ -372,7 +374,7 @@ export async function processQueue({
       });
       if (
         op.type === "checklist_update" &&
-        (result.status === 400 || result.status === 409)
+        (result.status === 400 || result.status === 409 || result.status === 403)
       ) {
         await onChecklistWriteDropped(api, op, result);
       }

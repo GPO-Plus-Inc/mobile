@@ -292,12 +292,40 @@ const CHECKLIST_STALE_409 = new Set([
   "COMPLETION_CONFLICT",
 ]);
 
+// Prism API #44 v3 (1.2.11): PUT /v1/jobs/{id}/checklist on a Completed or Cancelled job is
+// 409 JOB_CLOSED for every body. It replaces 409 JOB_CANCELLED and 422
+// COMPLETION_REQUIREMENTS_UNMET (Completed un-tick). JOB_CANCELLED is still read as the same
+// thing so an older server behaves the same. Final: refetch, read-only, never retried or replayed.
+const CHECKLIST_CLOSED_409 = new Set(["JOB_CLOSED", "JOB_CANCELLED"]);
+
+export function isChecklistJobClosed(result) {
+  if (!result || result.ok) return false;
+  return result.status === 409 && CHECKLIST_CLOSED_409.has(result.data?.errorCode);
+}
+
+// 403 FORBIDDEN on a checklist write: the role is view-only here (Dispatch Manager).
+// Final: read-only, never retried or replayed.
+export function isChecklistForbidden(result) {
+  return !!result && !result.ok && result.status === 403;
+}
+
+// A replayed or live write the server will never accept (closed job or view-only role).
+export function isChecklistReadOnlyRefusal(result) {
+  return isChecklistJobClosed(result) || isChecklistForbidden(result);
+}
+
 export function isChecklistWriteConflict(result) {
   if (!result || result.ok) return false;
   const code = result.data?.errorCode;
   if (result.status === 400 && code === "CHECKLIST_REQUIRED_IMMUTABLE") return true;
   if (result.status === 409 && CHECKLIST_STALE_409.has(code)) return true;
   return false;
+}
+
+// Job statuses whose checklist the server will no longer accept writes for.
+export function isJobClosedStatus(status) {
+  const s = String(status || "").toLowerCase();
+  return s === "completed" || s === "cancelled" || s === "canceled";
 }
 
 export function checklistConflictMessage(result) {
@@ -308,11 +336,20 @@ export function checklistConflictMessage(result) {
   return "This job changed since it was last loaded. We've refreshed the checklist. Please try again.";
 }
 
-// One PUT, and on a 400/409 conflict one refetch. Never retries the write.
+export function checklistReadOnlyMessage(result) {
+  return isChecklistForbidden(result)
+    ? "You don't have permission to change this checklist."
+    : "This job is closed, so its checklist can't be changed. It has been refreshed.";
+}
+
+// One PUT, and on a 400/409 conflict or a closed job one refetch. Never retries the write.
+// closed: 409 JOB_CLOSED (refetched). forbidden: 403 (no refetch, nothing changed).
 export async function putChecklistAndRecover(api, jobId, items) {
   const result = await api.putChecklist(jobId, items);
-  if (!isChecklistWriteConflict(result)) {
-    return { result, conflict: false, refreshed: null };
+  const closed = isChecklistJobClosed(result);
+  const forbidden = isChecklistForbidden(result);
+  if (!closed && !isChecklistWriteConflict(result)) {
+    return { result, conflict: false, closed: false, forbidden, refreshed: null };
   }
   let refreshed = null;
   try {
@@ -320,7 +357,7 @@ export async function putChecklistAndRecover(api, jobId, items) {
   } catch {
     refreshed = null;
   }
-  return { result, conflict: true, refreshed };
+  return { result, conflict: !closed, closed, forbidden: false, refreshed };
 }
 
 export function entrySeconds(entry, now = Date.now()) {

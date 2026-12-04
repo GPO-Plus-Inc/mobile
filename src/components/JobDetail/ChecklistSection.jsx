@@ -3,7 +3,10 @@ import { CheckSquare, Square } from "lucide-react-native";
 import { checklistItemServerId } from "@/api/v1";
 
 // readOnly: the role cannot edit (API would 403), so rows are plain, non-pressable.
-export function ChecklistSection({ checklist, onToggleItem, readOnly = false }) {
+// locked: the server refused checklist writes for this job (409 JOB_CLOSED, or the job is
+// Completed/Cancelled), so rows are read-only the same way.
+export function ChecklistSection({ checklist, onToggleItem, readOnly: roleReadOnly = false, locked = false }) {
+  const readOnly = roleReadOnly || locked;
   if (!checklist || !checklist.items || checklist.items.length === 0) {
     return null;
   }
