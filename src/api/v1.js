@@ -595,10 +595,10 @@ export function createV1Api(
         };
       return r;
     },
-    // API DEPENDENCY (not in contract 39fac62c): GET /v1/jobs only lists jobs assigned to the caller and
-    // ignores/rejects other query params. This is the ONE place the "all company jobs" request lives:
-    // `scope=company`, honoured only for roles whose server permissions allow it (Dispatch Manager).
-    // If the API has not shipped it, the caller gets a 400/422 here and falls back to listJobs (assigned only).
+    // Prism API #44 (planned, not yet on the server): GET /v1/jobs?scope=company&date=all lists every job in
+    // the caller's org for Admin and Dispatch Manager, paged like listJobs (limit/offset/hasMore); other roles
+    // get 403 SCOPE_NOT_ALLOWED. This is the ONE place the "all company jobs" request lives. The caller
+    // (useJobs.fetchJobsPage) falls back to listJobs (assigned only) on 400/403/422.
     async listCompanyJobs({ date = "all", limit = 25, offset = 0 } = {}) {
       const q = new URLSearchParams({
         scope: "company",

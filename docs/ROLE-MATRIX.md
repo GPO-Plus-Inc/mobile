@@ -59,7 +59,7 @@ No case folding, no inner-whitespace collapsing, no Unicode normalisation, no su
 
 | Action (API call) | Technician | DSD Driver | Dispatch Manager | Billing Manager |
 |---|---|---|---|---|
-| Job list: which jobs | assigned to me | assigned to me | **ALL company jobs** (`scope=company`, API dependency, gap 1) | assigned to me |
+| Job list: which jobs | assigned to me | assigned to me | **ALL company jobs** (`scope=company`, Prism API #44 planned; assigned-only fallback) | assigned to me |
 | View jobs: GET /v1/jobs, /v1/jobs/:id, checklist, attachments, signatures, activity | yes | yes | **yes** | **yes** (assigned only) |
 | Start job on an **unassigned** job: PUT /v1/jobs/:id in_progress | no | no | **yes** (office start: no clock-in, no personal timer) | no |
 | Start / pause / restart job (assigned) | yes (assignee-only: #25) | yes (assignee-only: #25) | **no** | no (API 403) |
@@ -81,24 +81,33 @@ No case folding, no inner-whitespace collapsing, no Unicode normalisation, no su
 Admin: all actions as before, plus Start on an unassigned job (office start, no clock-in/timer). Admin's Start on
 assigned jobs is unchanged by this PR (see #25).
 
-## API dependencies for the final rules (flagged; the app is written to fail safe until they ship)
+## API contract for the final rules: Prism API #44 (planned, not on the server yet)
 
-A. **Org-wide job list.** Contract 39fac62c / API `GET /v1/jobs` returns only jobs assigned to the caller and has no
-   org-wide query. The client asks for `GET /v1/jobs?scope=company&date=all&limit&offset` from **one function**,
-   `v1.listCompanyJobs` (src/api/v1.js), only for Dispatch Manager. **`scope=company` is our proposed contract, not an
-   existing one.** If the API answers 400/422 the app falls back to the assigned-only list (never anything wider); any
-   other failure is shown as a failure. Needs API work: honour a company scope for `job.view` (full key) holders.
-B. **Assignee data on jobs.** JobSummary / JobDetail carry no assignee fields. The app reads `assignee_ids` (array of
-   ids) or `assignees` (array of ids or `{id}`). Until the API returns one of them, every job has *unknown* assignees,
-   so Dispatch Manager and Admin get **no** Start button (fail closed). The shape (`assignee_ids` vs `assignees`) is
-   our proposal; change `jobAssigneeIds` if the API picks another.
-C. **Office Start on an unassigned job.** `PUT /v1/jobs/:id {status:"in_progress"}` by a full-key `job.update` holder is
-   believed to skip the clock-in requirement (only assigned-only callers need it), and the API logs the actor. The
-   assignee-resolution path (`timeEntries.onJobTransition` on an unassigned job) was not exercised; API/QA should
-   confirm it accepts an unassigned start without side effects.
-D. **Decision: Admin's list scope.** Admin has org-wide `job.view` but its list stays assigned-only here (the rules gave
-   company-wide list to Dispatch Manager only). One line flips it: `listCompanyJobs: true` for `admin` in
-   `ROLE_CAPABILITIES` (and the test).
+The app is built against Prism API's planned #44 shape (relayed Dec 4). It ships safe before #44 lands: no company
+list (assigned-only fallback) and no Start button on any job (no assignee data).
+
+A. **Company job list.** `GET /v1/jobs?scope=company&date=all` lists every job in the caller's org for Admin and
+   Dispatch Manager. `date=all` means no date filter. Paging is the same as today's list (`limit`/`offset`, `hasMore`).
+   Other roles get `403 SCOPE_NOT_ALLOWED`; without `scope` the list is unchanged (assigned only). The app sends it from
+   **one function**, `v1.listCompanyJobs` (src/api/v1.js), for Dispatch Manager only, through
+   `useJobs.fetchJobsPage` for both the first page and Load more. On **403, 400 or 422** it falls back to the
+   assigned-only list (never anything wider). Any other failure is shown as a failure.
+B. **Assignees.** Every job object gets `assignee_ids: string[]` (user ids), and `[]` means unassigned. This is the **only**
+   field the app reads (`jobAssigneeIds`). If it is absent, not an array, or has a non-string or empty entry, the
+   assignees are unknown and the app shows no Start button (fail closed).
+C. **Start on an unassigned job.** `PUT /v1/jobs/:id {status:"in_progress"}` by Admin or Dispatch Manager is allowed with no
+   clock-in, returns 200 with the updated job, and the server writes a `job_activity` row with the actor's id and role
+   (so the app does no client logging). The other answers:
+   - `409 INVALID_STATUS_TRANSITION`: the job is not startable.
+   - `403`: other roles.
+   - Assigned techs keep their rules (`409 NOT_CLOCKED_IN`, `409 ALREADY_ON_BREAK`).
+
+   On `403` or `INVALID_STATUS_TRANSITION` the app shows a short message ("Can't start this job"), refetches the job and
+   does not retry. Status changes are never queued offline, and the queue's `classify` drops 403/409 if one were ever replayed.
+   Prism API has asked Grokbot to confirm that Dispatch Manager may Start (Bryan's final rule says yes). If the answer is no,
+   the server returns 403 to Dispatch and the app handles it as above.
+D. **Decision: Admin's list scope.** #44 allows `scope=company` for Admin, but the app keeps Admin's list assigned-only
+   because the final rules gave the company list to Dispatch Manager only. Changing it is one line: `admin.listCompanyJobs`.
 E. **Overlap with PR #25 (d2ca576, unmerged).** #25 owns assignee-only Start for technicians/DSD. 7e0ae47 has no
    assignee-based Start gating, so this branch adds a small role helper (`jobAssigneeIds`, `isUnassignedJob`,
    `canStartJob` in `roleCapabilities.js`) and uses it only for the unassigned-start path; technician/DSD behavior is
@@ -108,7 +117,7 @@ E. **Overlap with PR #25 (d2ca576, unmerged).** #25 owns assignee-only Start for
 
 1. **No org-wide job list for mobile.** `GET /v1/jobs` always filters `assignedTechnician = caller` even for
    `job.view` (full) holders, and Dispatch Manager is only allowed to pick Technician / DSD Driver as assignees
-   (`usersByRoleScope`). **Superseded by the final rule + API dependency A**: Dispatch Manager's list is company-wide
+   (`usersByRoleScope`). **Superseded by the final rule + #44 contract A**: Dispatch Manager's list is company-wide
    once the API supports it; until then it falls back to assigned-only (normally empty). Billing stays assigned-only.
 2. **Dispatch Manager job writes are ambiguous.** `job.update` is org-wide on the server, so the API would accept
    PUT status / checklist / complete / uploads / notes on any job. Final rule: view-only except Start on unassigned

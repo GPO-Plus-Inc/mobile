@@ -77,21 +77,18 @@ export function can(role, capability) {
 
 /**
  * Assignee ids of a job, or null when the job carries no usable assignee data.
- * The v1 contract (39fac62c) does NOT expose assignees on JobSummary / GET /v1/jobs/:id yet (API dependency);
- * this reads `assignee_ids` (array of ids) or `assignees` (array of ids or {id}) when the API adds them.
- * Anything else (missing, not an array) is "unknown": callers must fail closed.
+ * Prism API #44 (planned): every job object carries `assignee_ids: string[]` (user ids); [] = unassigned.
+ * That is the ONLY field read. Missing, not an array, or any entry that is not a non-empty string means
+ * "unknown": callers must fail closed.
  */
 export function jobAssigneeIds(job) {
   if (!job || typeof job !== "object") return null;
-  const raw = Array.isArray(job.assignee_ids) ? job.assignee_ids : Array.isArray(job.assignees) ? job.assignees : null;
-  if (!raw) return null;
-  const ids = [];
-  for (const a of raw) {
-    const id = a && typeof a === "object" ? a.id : a;
-    if (id === undefined || id === null || id === "") return null; // malformed entry: unknown
-    ids.push(String(id));
+  const raw = job.assignee_ids;
+  if (!Array.isArray(raw)) return null;
+  for (const id of raw) {
+    if (typeof id !== "string" || id === "") return null; // malformed entry: unknown
   }
-  return ids;
+  return raw.slice();
 }
 
 // A job is unassigned only when assignee data is PRESENT and EMPTY. Missing data is not "unassigned".

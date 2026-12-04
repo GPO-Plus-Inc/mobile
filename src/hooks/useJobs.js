@@ -10,12 +10,15 @@ import { apiOrigin } from "@/api/offlineQueue";
 import { getApiBaseUrl } from "@/api/config";
 import { getRoleCapabilities } from "@/utils/roleCapabilities";
 
-// Roles that list EVERY company job (Dispatch Manager) use the company scope; if the API has not shipped it
-// (400/422) we fall back to the assigned-only list, never to something wider.
+// Roles that list EVERY company job (Dispatch Manager) use the company scope (Prism API #44 planned
+// contract: GET /v1/jobs?scope=company&date=all, same limit/offset/hasMore paging as today's list).
+// On 403 SCOPE_NOT_ALLOWED, 400 or 422 (scope not shipped / not allowed) we fall back to the
+// assigned-only list, never to something wider. Other errors surface as errors.
+export const COMPANY_SCOPE_FALLBACK_STATUSES = Object.freeze([400, 403, 422]);
 export async function fetchJobsPage({ companyScope, role, limit, offset }) {
   if (companyScope) {
     const r = await v1.listCompanyJobs({ date: "all", limit, offset });
-    if (r.ok || !(r.status === 400 || r.status === 422)) return r;
+    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return r;
   }
   return v1.listJobs({ date: "today", limit, offset, role });
 }
