@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useState } from "react";
 import { v1 } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
+import { errorCodeOf } from "@/api/errorCode";
 import { notifyOnWayEnabled } from "@/utils/featureLocks";
 import { useQuery } from "@tanstack/react-query";
 
@@ -65,7 +66,7 @@ export function nextNotifyAttempt(prev, templateKey, minutesText, now = Date.now
 // closeDialog, newKey }.
 export function describeNotifyFailure(result) {
   const status = result?.status;
-  const code = String(result?.data?.errorCode || "");
+  const code = String(errorCodeOf(result) || ""); // errorCode, code or error.code
   if (status === 409 && code === "INTEGRATION_NOT_CONFIGURED") {
     return {
       title: "Customer not notified",
