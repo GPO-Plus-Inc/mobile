@@ -12,7 +12,7 @@ import {
   classify,
   backoffMs,
   MAX_ATTEMPTS,
-} from "../src/api/offlineQueue";
+} from "../__fixtures__/ownedQueue";
 
 // responder(path, init, body, callIndex) -> { status, json, headers } | throws
 function setup(responder) {

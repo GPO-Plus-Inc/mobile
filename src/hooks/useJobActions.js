@@ -2,6 +2,22 @@ import { useState, useCallback } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
 
+// Start refusals that must not be retried or replayed (Prism API #44 planned contract).
+export function isFinalStartRefusal(response) {
+  if (!response || response.ok) return false;
+  return (
+    response.status === 403 ||
+    (response.status === 409 &&
+      response.data?.errorCode === "INVALID_STATUS_TRANSITION")
+  );
+}
+
+export function startRefusalMessage(response) {
+  return response?.status === 403
+    ? "You don't have permission to start this job."
+    : "This job can no longer be started. It has been refreshed.";
+}
+
 export function useJobActions(job, fetchJobDetail, controls = {}) {
   const [updating, setUpdating] = useState(false);
   const { startTimer, stopTimer, isClockedIn } = controls; // accept isClockedIn
@@ -43,6 +59,21 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           actual_end:
             newStatus === "completed" ? new Date().toISOString() : null,
         });
+
+        // #44 contract: a Start the server refuses (403 for a role that may not start it, or
+        // 409 INVALID_STATUS_TRANSITION when the job is no longer startable, e.g. someone else
+        // started it) is final: short message, refetch the job, no retry and nothing queued.
+        if (
+          !response.ok &&
+          newStatus === "in_progress" &&
+          isFinalStartRefusal(response)
+        ) {
+          Alert.alert("Can't start this job", startRefusalMessage(response));
+          try {
+            await fetchJobDetail();
+          } catch {}
+          return;
+        }
 
         if (!response.ok) {
           const gaps = (response.data?.errorDetails || [])

@@ -4,6 +4,24 @@ import { useViewMode } from "@/utils/viewMode";
 import { v1 } from "@/api/v1";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { getSessionEpoch } from "@/utils/sessionReset";
+import { jobCacheKey } from "@/api/offlineStorage";
+import { apiOrigin } from "@/api/offlineQueue";
+import { getApiBaseUrl } from "@/api/config";
+import { getRoleCapabilities } from "@/utils/roleCapabilities";
+
+// Roles that list EVERY company job (Dispatch Manager) use the company scope (Prism API #44 planned
+// contract: GET /v1/jobs?scope=company&date=all, same limit/offset/hasMore paging as today's list).
+// On 403 SCOPE_NOT_ALLOWED, 400 or 422 (scope not shipped / not allowed) we fall back to the
+// assigned-only list, never to something wider. Other errors surface as errors.
+export const COMPANY_SCOPE_FALLBACK_STATUSES = Object.freeze([400, 403, 422]);
+export async function fetchJobsPage({ companyScope, role, limit, offset }) {
+  if (companyScope) {
+    const r = await v1.listCompanyJobs({ date: "all", limit, offset });
+    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return r;
+  }
+  return v1.listJobs({ date: "today", limit, offset, role });
+}
 
 function intersect(a, b) {
   if (!Array.isArray(a) && !Array.isArray(b)) return [];
@@ -15,22 +33,27 @@ function intersect(a, b) {
   return out;
 }
 
-const STORAGE_PREFIX = "jobs:v2"; // v2: includes role+date and server pagination shape
-
 export function useJobs(user) {
   const queryClient = useQueryClient();
   const { role } = useViewMode(); // "technician" | "dsd" | ...
+  const companyScope = getRoleCapabilities(user?.role).listCompanyJobs === true;
 
   const [cached, setCached] = useState({ jobs: [], hasMore: false });
   const [extraPages, setExtraPages] = useState([]); // appended jobs from load more
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // F6/N5: the key is bound to user, org and the ACTIVE API origin (PR #22: it can change at runtime
+  // on the web preview), so the origin is read per render and is a dependency of the memo.
+  const origin = apiOrigin(getApiBaseUrl);
   const storageKey = useMemo(() => {
-    const uid = user?.id || "anon";
-    const r = role || "unknown";
-    const date = "today";
-    return `${STORAGE_PREFIX}:${uid}:${r}:${date}`;
-  }, [user?.id, role]);
+    return jobCacheKey({
+      userId: user?.id,
+      orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
+      origin,
+      role: companyScope ? `${role}:company` : role,
+      date: companyScope ? "all" : "today",
+    });
+  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role, companyScope]);
 
   // Preload cached list for instant paint
   useEffect(() => {
@@ -78,18 +101,19 @@ export function useJobs(user) {
   const LIMIT = 25;
 
   const query = useQuery({
-    queryKey: ["jobs", user?.id || null, role, "today"],
+    queryKey: ["jobs", user?.id || null, role, companyScope ? "company" : "today"],
     enabled: !!user,
     staleTime: 60_000, // 1 min
     initialData: cached.jobs.length
       ? { jobs: cached.jobs, hasMore: cached.hasMore }
       : undefined,
     queryFn: async () => {
-      const { ok, data, status } = await v1.listJobs({
-        date: "today",
+      const epoch = getSessionEpoch();
+      const { ok, data, status } = await fetchJobsPage({
+        companyScope,
+        role,
         limit: LIMIT,
         offset: 0,
-        role,
       });
       if (!ok) {
         throw new Error(`Failed to load jobs [${status}]`);
@@ -98,7 +122,10 @@ export function useJobs(user) {
       const hasMore = !!data?.hasMore;
       // persist
       try {
-        if (isLocalWipeInProgress()) return { jobs: baseJobs, hasMore };
+        // F2: a sign-out while the request was in flight must not re-create the cache.
+        if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) {
+          return { jobs: baseJobs, hasMore };
+        }
         await AsyncStorage.setItem(
           storageKey,
           JSON.stringify({ jobs: baseJobs, hasMore }),
@@ -122,11 +149,11 @@ export function useJobs(user) {
       setLoadingMore(true);
       const currentCount =
         baseJobs.length + extraPages.reduce((n, p) => n + p.length, 0);
-      const { ok, data } = await v1.listJobs({
-        date: "today",
+      const { ok, data } = await fetchJobsPage({
+        companyScope,
+        role,
         limit: LIMIT,
         offset: currentCount,
-        role,
       });
       if (!ok) return;
       const newPage = filterByType(data?.jobs || []);
@@ -134,7 +161,7 @@ export function useJobs(user) {
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, baseJobs.length, extraPages, role, filterByType]);
+  }, [loadingMore, baseJobs.length, extraPages, role, filterByType, companyScope]);
 
   const jobs = useMemo(() => {
     return [...(baseJobs || []), ...extraPages.flat()];

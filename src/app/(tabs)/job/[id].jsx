@@ -44,10 +44,15 @@ import {
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
+import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
+import { canStartJob, isUnassignedJob } from "@/utils/roleCapabilities";
+import { useAuthStore } from "@/utils/auth/store";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
   const { role } = useViewMode();
+  const caps = useRoleCapabilities();
+  const me = useAuthStore((s) => s.user);
   const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
@@ -83,6 +88,7 @@ export default function JobDetailScreen() {
       if (!res.ok) throw new Error("Failed to load work status");
       return res.data;
     },
+    enabled: caps.clockInOut,
     refetchInterval: 15_000,
   });
   const isClockedIn = !!workStatusQuery.data?.isClockedIn;
@@ -122,10 +128,17 @@ export default function JobDetailScreen() {
     timeData,
   } = useTimeTracking(id);
 
+  // Office start (Dispatch Manager / Admin on an UNASSIGNED job): no clock-in and no personal timer,
+  // the server does not require them for an office start and logs who started the job.
+  const officeStart =
+    isUnassignedJob(job) && canStartJob({ role: me?.role, job, userId: me?.id });
+
   const { updating, updateJobStatus, toggleChecklistItem } = useJobActions(
     job,
     fetchJobDetail,
-    { startTimer, stopTimer, isClockedIn }, // pass clock-in state
+    officeStart
+      ? {} // no clock-in gate, no timer
+      : { startTimer, stopTimer, isClockedIn }, // pass clock-in state
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
@@ -212,8 +225,17 @@ export default function JobDetailScreen() {
   // Memoize statusActions to ensure proper updates when job status changes
   const statusActions = useMemo(() => {
     if (!job) return [];
-    return getStatusActions(job, checklist, updateJobStatus);
-  }, [job, checklist, updateJobStatus]);
+    // Only offer the status actions this role's API permissions allow (view-only roles get none).
+    // Dispatch Manager / Admin: Start (only) on an UNASSIGNED job. canStartJob fails closed when the
+    // role, user id or assignee data is missing. Roles with startPauseJob keep today's behaviour
+    // (their list is assigned-only); #25 (d2ca576) owns the assignee-only Start for those roles.
+    const startUnassigned = officeStart;
+    return getStatusActions(job, checklist, updateJobStatus).filter((a) => {
+      if (a.label === "Complete Job") return caps.completeJob;
+      if (caps.startPauseJob) return true;
+      return a.label === "Start Job" && startUnassigned;
+    });
+  }, [job, checklist, updateJobStatus, caps.completeJob, caps.startPauseJob, officeStart]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);
@@ -578,8 +600,10 @@ export default function JobDetailScreen() {
           afterPhotos={afterPhotos}
           takePicture={takePicture}
           uploadingPhoto={uploadingPhoto}
+          canCapture={caps.uploadPhotos}
         />
 
+        {caps.editLineItems && (
         <InventorySection
           lineItems={lineItems}
           onAddInventory={handleAddInventory}
@@ -599,14 +623,17 @@ export default function JobDetailScreen() {
           onShareServiceReport={handleShareServiceReport}
           onShareInvoice={handleShareInvoice}
         />
+        )}
 
         <SignatureSection
           signatures={signatures}
           onGetSignature={() => openSignatureModal(job.client_name)}
+          canCapture={caps.captureSignature}
         />
 
         <ChecklistSection
           checklist={checklist}
+          readOnly={!caps.editChecklist}
           onToggleItem={(index) =>
             toggleChecklistItem(index, checklist, setChecklist)
           }
@@ -630,7 +657,9 @@ export default function JobDetailScreen() {
         statusActions={statusActions}
         updating={updating}
         onNotifyOnTheWay={
-          mockOnlyRoutesEnabled() ? handleOpenOnTheWayModal : undefined
+          caps.notifyOnWay && mockOnlyRoutesEnabled()
+            ? handleOpenOnTheWayModal
+            : undefined
         }
         job={job}
       />

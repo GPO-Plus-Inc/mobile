@@ -20,7 +20,53 @@ export function backoffMs(retryCount) {
   return Math.min(1000 * 2 ** Math.max(0, retryCount), 300_000);
 }
 
-export function createOperation(operation, now = Date.now()) {
+// F2: every queued op is bound to the {user_id, org_id} of the session that created it.
+// On replay an op whose owner is missing or differs from the current session is
+// dropped (never sent), so work queued by one user can't replay under the next.
+export const OWNER_MISMATCH = "owner_mismatch";
+
+const idStr = (v) => (v == null || v === "" ? null : String(v));
+
+// -> { user_id, org_id[, origin] } | null. Accepts a /v1/me profile ({id, organizationId}) or an owner.
+// `origin` (the API origin the session belongs to) is optional on the profile; when present it is
+// part of the identity, so work queued against one environment never replays against another.
+export function ownerFromProfile(profile) {
+  if (!profile || typeof profile !== "object") return null;
+  const user_id = idStr(profile.user_id ?? profile.id);
+  if (!user_id) return null;
+  const owner = {
+    user_id,
+    org_id: idStr(profile.org_id ?? profile.organizationId ?? profile.organization_id),
+  };
+  const origin = idStr(profile.origin);
+  if (origin) owner.origin = origin;
+  return owner;
+}
+
+// Canonical API origin ("https://host[:port]", lowercase, no path) from a base URL getter, or null
+// when it is unset or invalid. Injected so the queue module stays free of config imports.
+export function apiOrigin(getBaseUrl) {
+  try {
+    const base = typeof getBaseUrl === "function" ? getBaseUrl() : null;
+    return base ? new URL(String(base)).origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ownerMatches(owner, session) {
+  const o = ownerFromProfile(owner);
+  const s = ownerFromProfile(session);
+  if (!o || !s) return false;
+  // origin: both sides must agree, including both being absent (null === null).
+  return (
+    o.user_id === s.user_id &&
+    o.org_id === s.org_id &&
+    (o.origin ?? null) === (s.origin ?? null)
+  );
+}
+
+export function createOperation(operation, now = Date.now(), owner = null) {
   return {
     id: `${now}-${Math.random().toString(36).slice(2, 10)}`,
     timestamp: new Date(now).toISOString(),
@@ -28,6 +74,8 @@ export function createOperation(operation, now = Date.now()) {
     nextAttemptAt: 0,
     progress: {},
     ...operation,
+    // Set after the spread: callers can't forge or override the owner.
+    owner: ownerFromProfile(owner),
     idempotencyKey: operation.idempotencyKey || newIdempotencyKey(),
   };
 }
@@ -211,6 +259,7 @@ export async function processQueue({
   ops,
   api,
   deps,
+  session = null, // { user_id, org_id } of the signed-in user; required to replay
   maxAttempts = MAX_ATTEMPTS,
 }) {
   const now = () => deps.now();
@@ -218,7 +267,33 @@ export async function processQueue({
   const dropped = [];
   const done = [];
   const blockedJobs = new Set();
-  const list = ensureKeys(ops);
+  const all = ensureKeys(ops);
+
+  // No known session: nothing can be proven to belong to the caller, so replay
+  // nothing and keep the queue as is.
+  if (!ownerFromProfile(session)) {
+    return { remaining: all, dropped, done, signedOut: false, held: true };
+  }
+  // F2: drop (never send) anything not owned by this session. Ops queued before
+  // owner binding existed have no owner and are treated as mismatched. Logged by
+  // count and type only (no ids, no data).
+  const list = [];
+  for (const op of all) {
+    if (ownerMatches(op.owner, session)) list.push(op);
+    // ownerless: queued by an older app version (no usable owner). Never true for another user's op.
+    else dropped.push({ op, reason: OWNER_MISMATCH, ownerless: !ownerFromProfile(op?.owner) });
+  }
+  const ownerlessCount = dropped.filter((d) => d.ownerless).length;
+  if (ownerlessCount > 0 && typeof __DEV__ !== "undefined" && __DEV__) {
+    // Dev-only, count only: no ids, types, data or user information.
+    console.log(`[offlineQueue] dropped ${ownerlessCount} ownerless queued op(s) from before owner binding`);
+  }
+  if (dropped.length > 0) {
+    const types = [...new Set(dropped.map((d) => String(d.op?.type || "unknown")))];
+    console.warn(
+      `[offlineQueue] dropped ${dropped.length} queued op(s) not owned by the current session (${types.join(", ")})`,
+    );
+  }
 
   for (let i = 0; i < list.length; i++) {
     const op = list[i];

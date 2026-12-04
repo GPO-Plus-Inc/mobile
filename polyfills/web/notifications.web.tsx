@@ -1,9 +1,11 @@
-import type {
-  NotificationRequest,
-  PermissionResponse,
-} from 'expo-notifications/src/Notifications.types';
+// TODO(push): expo-notifications is no longer a dependency (Android permissions review). This web-only
+// polyfill (metro alias) is not part of native builds; re-add the package when push ships.
+// @ts-ignore TODO(push): module is gone until push ships (remove these ts-ignores when it is re-added)
+import type { NotificationRequest, PermissionResponse } from 'expo-notifications/src/Notifications.types';
+// @ts-ignore TODO(push)
 import type { NotificationHandler } from 'expo-notifications/src/NotificationsHandler';
 import { toast } from 'sonner-native';
+// @ts-ignore TODO(push)
 import * as Notifications from 'expo-notifications';
 const { PermissionStatus } = Notifications;
 

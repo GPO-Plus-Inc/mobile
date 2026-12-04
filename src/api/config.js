@@ -9,6 +9,20 @@ const LOOPBACK_HTTP =
   /^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$/i;
 
 /**
+ * Paths in this app already start with /v1 (for example /v1/me), so a base URL
+ * that ends in /v1 would produce /v1/v1/me. resolveApiUrl drops trailing slashes
+ * and any trailing /v1 segment so a misconfigured base can never double it.
+ * A prefix before it (https://host/api/v1) is kept. Not exported (client change
+ * kept minimal; the API base mapping lives elsewhere).
+ */
+function stripTrailingV1(url) {
+  const trimmed = String(url).replace(/\/+$/, "");
+  // Only strip a /v1 path segment, never part of the host (https://v1).
+  const m = trimmed.match(/^(https?:\/\/[^/]+(?:\/.*)?)\/v1$/i);
+  return m ? m[1].replace(/\/+$/, "") : trimmed;
+}
+
+/**
  * API origin from EXPO_PUBLIC_API_BASE_URL (public, not a secret).
  * Production traffic must be HTTPS. Loopback HTTP is allowed only when
  * allowLoopbackHttp is true, so the local OpenAPI mock can run in __DEV__.
@@ -59,7 +73,7 @@ export function resolveApiUrl(path, baseUrl) {
     }
     path = trimmed;
   }
-  const base = (baseUrl || getApiBaseUrl()).replace(/\/+$/, "");
+  const base = stripTrailingV1(baseUrl || getApiBaseUrl());
   // When the caller did not pass a base, the origin is the current
   // environment's. When they did, still reject a production host if we
   // are in stage mode so no code path can "helpfully" retarget prod.

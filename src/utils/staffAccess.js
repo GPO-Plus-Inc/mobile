@@ -35,15 +35,31 @@ const ROLE_ALIASES = {
   administrator: "admin",
 };
 
+// Roles allowed by EXACT name only (Bryan, Dec 1: Dispatch Manager and Billing Manager may use the
+// app). Matched on the raw role string after trimming ASCII space/tab/CR/LF only: no case folding,
+// no inner-whitespace collapsing, no Unicode normalisation, no substring/prefix. 'dispatch manager',
+// 'Dispatch  Manager', 'Dispatch Manager2', NBSP/zero-width/homoglyph look-alikes all fail closed.
+// Canonical ids are camelCase so no lower-cased input can ever equal one.
+const EXACT_ROLES = Object.freeze({
+  "Dispatch Manager": "dispatchManager",
+  "Billing Manager": "billingManager",
+});
+
 const DEFAULT_TABS_BY_ROLE = {
   technician: ["home", "jobs", "photos", "settings"],
   "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
   "sales manager": ["home", "jobs", "sales", "settings"],
   "office dispatcher": ["home", "jobs", "photos", "sales", "settings"],
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
+  // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
+  dispatchManager: ["home", "jobs", "settings"],
+  billingManager: ["home", "jobs", "settings"],
 };
 
-const SAFE_DEFAULT_TABS = ["home", "jobs", "settings"];
+// Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
+// unknown or inactive role string (for example "Inactive", "pending") shows no
+// tabs and routes to /sign-in-required. The server still authorizes every call;
+// this gate only decides what the UI shows.
 
 export function normalizeRole(role) {
   if (role && typeof role === "object") {
@@ -52,9 +68,16 @@ export function normalizeRole(role) {
   if (role == null || role === "") {
     return null;
   }
+  if (typeof role === "string") {
+    const exact = role.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    if (Object.prototype.hasOwnProperty.call(EXACT_ROLES, exact)) return EXACT_ROLES[exact];
+  }
   const raw = String(role).trim().toLowerCase();
   const spaced = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-  return ROLE_ALIASES[raw] || ROLE_ALIASES[spaced] || spaced;
+  const own = (k) => Object.prototype.hasOwnProperty.call(ROLE_ALIASES, k);
+  if (own(raw)) return ROLE_ALIASES[raw];
+  if (own(spaced)) return ROLE_ALIASES[spaced];
+  return spaced;
 }
 
 export function isCustomerRole(role) {
@@ -66,7 +89,7 @@ export function isStaffRole(role) {
   if (!normalized || normalized === "customer") {
     return false;
   }
-  return Boolean(ROLE_ALIASES[normalized] || DEFAULT_TABS_BY_ROLE[normalized] || normalized);
+  return Object.prototype.hasOwnProperty.call(DEFAULT_TABS_BY_ROLE, normalized);
 }
 
 function permissionList(permissions) {
@@ -108,7 +131,7 @@ export function getVisibleStaffTabs({
   }
 
   const normalized = normalizeRole(role);
-  const base = DEFAULT_TABS_BY_ROLE[normalized] || SAFE_DEFAULT_TABS;
+  const base = DEFAULT_TABS_BY_ROLE[normalized];
   for (const name of base) {
     visible[name] = true;
   }

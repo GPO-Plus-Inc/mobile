@@ -12,6 +12,17 @@ export function tokenStorageKeys(env = getApiEnvironment()) {
   };
 }
 
+// Every SecureStore key a FULL wipe must delete: the token pair of BOTH named environments
+// (production keeps the legacy keys, stage has its suffix; "custom" shares the production keys).
+// A new environment or token key is a one-line addition here (or `extraWipeKeys` below), and the
+// tests pin the list. A normal sign-out only deletes the active environment's pair.
+export const WIPE_KEYS = Object.freeze(
+  ["production", "stage"].flatMap((env) => {
+    const { accessKey, refreshKey } = tokenStorageKeys(env);
+    return [accessKey, refreshKey];
+  }),
+);
+
 function secureStoreOptions() {
   const accessibility =
     SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY ??
@@ -19,7 +30,7 @@ function secureStoreOptions() {
   return accessibility != null ? { keychainAccessible: accessibility } : {};
 }
 
-function createSecureStoreAdapter(store = SecureStore) {
+function createSecureStoreAdapter(store = SecureStore, { extraWipeKeys = [] } = {}) {
   const options = secureStoreOptions();
   return {
     async getAccessToken() {
@@ -40,13 +51,22 @@ function createSecureStoreAdapter(store = SecureStore) {
       await store.setItemAsync(accessKey, String(accessToken), options);
       await store.setItemAsync(refreshKey, String(refreshToken), options);
     },
-    async wipe() {
+    // wipe(): sign-out, deletes the ACTIVE environment's pair (+ extraWipeKeys).
+    // wipe({ allEnvironments: true }): full local wipe (account deletion), deletes WIPE_KEYS, i.e.
+    // both environments' pairs, so no session of the other environment survives (Security F6).
+    async wipe({ allEnvironments = false } = {}) {
       // Delete each key independently (QA F3): a failure on the access token
       // must not leave the refresh token behind. Rethrow the first error after
-      // both have been attempted.
+      // every key has been attempted.
       let firstError;
       const { accessKey, refreshKey } = tokenStorageKeys();
-      for (const key of [accessKey, refreshKey]) {
+      const keys = new Set([
+        accessKey,
+        refreshKey,
+        ...(allEnvironments ? WIPE_KEYS : []),
+        ...extraWipeKeys,
+      ]);
+      for (const key of keys) {
         try {
           await store.deleteItemAsync(key, options);
         } catch (error) {

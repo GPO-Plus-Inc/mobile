@@ -8,7 +8,7 @@ jest.mock("expo-secure-store", () => ({
 const zlib = require("zlib");
 import { createApiClient } from "../src/api/client";
 import { createV1Api } from "../src/api/v1";
-import { createOperation, processQueue } from "../src/api/offlineQueue";
+import { createOperation, processQueue } from "../__fixtures__/ownedQueue";
 import { pngDataUrlFromBase64 } from "../src/utils/uploadRules";
 
 function crc(buf) {

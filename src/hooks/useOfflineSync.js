@@ -4,16 +4,53 @@ import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
-import { createOperation, ensureKeys, processQueue } from "@/api/offlineQueue";
+import {
+  createOperation,
+  ensureKeys,
+  processQueue,
+  ownerFromProfile,
+  apiOrigin,
+  OWNER_MISMATCH,
+} from "@/api/offlineQueue";
+import { useAuthStore } from "@/utils/auth/store";
+import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
 import { apiClient } from "@/api";
-import { OFFLINE_STORAGE_KEYS, clearOfflineStorage } from "@/api/offlineStorage";
+import { getApiBaseUrl } from "@/api/config";
+import {
+  OFFLINE_STORAGE_KEYS,
+  clearOfflineStorage,
+  armLegacyQueueNotice,
+  readLegacyQueueNotice,
+  dismissLegacyQueueNotice,
+} from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
+
+// F2: identity of the signed-in user, from the session profile (/v1/me).
+// The API origin is part of the identity (F6): the same user id on stage and prod is not the same session.
+function currentOwner() {
+  const owner = ownerFromProfile(useAuthStore.getState().user);
+  if (!owner) return null;
+  const origin = apiOrigin(getApiBaseUrl);
+  return origin ? { ...owner, origin } : owner;
+}
+
+// Local files of ops dropped for belonging to another user. App-owned files only.
+async function discardFiles(ops) {
+  try {
+    const { deleteFilesForOps } = require("@/utils/wipeLocalData");
+    await deleteFilesForOps(ops);
+  } catch {
+    // best-effort
+  }
+}
 
 export function useOfflineSync() {
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [pendingOperations, setPendingOperations] = useState([]);
   const [syncError, setSyncError] = useState(null);
+  // M1: one-time, non-blocking info notice (not an error).
+  const [syncNotice, setSyncNotice] = useState(null);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
   const syncTimeoutRef = useRef(null);
@@ -31,6 +68,10 @@ export function useOfflineSync() {
     startConnectivityMonitoring();
     loadPendingOperations();
     loadLastSyncTime();
+    // M1: show a pending one-time notice (older-version queue cleared) on this instance too.
+    readLegacyQueueNotice().then((text) => {
+      if (text) setSyncNotice(text);
+    });
 
     const stopWrites = onLocalWipeBegin(() => {
       if (syncTimeoutRef.current) {
@@ -43,8 +84,24 @@ export function useOfflineSync() {
       }
     });
 
+    // F2: sign-out cleared the stored queue; drop this instance's in-memory copy so a
+    // later persistOps can't write the previous user's ops back.
+    const stopOnSignOut = onSessionReset(({ clearedQueue }) => {
+      if (syncTimeoutRef.current) {
+        clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = null;
+      }
+      if (clearedQueue) {
+        opsRef.current = [];
+        setPendingOperations([]);
+        setLastSyncTime(null);
+        setSyncError(null);
+      }
+    });
+
     return () => {
       stopWrites();
+      stopOnSignOut();
       if (syncTimeoutRef.current) {
         clearTimeout(syncTimeoutRef.current);
       }
@@ -130,7 +187,12 @@ export function useOfflineSync() {
   // stored with the item, so every replay sends the same key.
   const queueOperation = async (operation) => {
     try {
-      const newOperation = createOperation(operation);
+      // F2: bind the op to the creating session. No identity, no queueing.
+      const owner = currentOwner();
+      if (!owner) {
+        throw new Error("Sign in before queueing offline work");
+      }
+      const newOperation = createOperation(operation, Date.now(), owner);
       await persistOps([...opsRef.current, newOperation]);
 
       if (onlineRef.current) {
@@ -201,6 +263,10 @@ export function useOfflineSync() {
     ) {
       return;
     }
+    // F2: replay only under a known session, and never write back after a sign-out.
+    const session = currentOwner();
+    if (!session) return;
+    const epoch = getSessionEpoch();
     syncingRef.current = true;
     setIsSyncing(true);
     setSyncError(null);
@@ -210,11 +276,20 @@ export function useOfflineSync() {
         ops: opsRef.current,
         api: v1,
         deps: syncDeps,
+        session,
       });
-      if (isLocalWipeInProgress()) return;
+      if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       await persistOps(remaining);
 
-      if (isLocalWipeInProgress()) return;
+      const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
+      if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
+      const rejected = dropped.filter((d) => d.reason !== OWNER_MISMATCH);
+      if (foreign.some((d) => d.ownerless)) {
+        await armLegacyQueueNotice();
+        setSyncNotice(await readLegacyQueueNotice());
+      }
+
+      if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       const now = new Date();
       setLastSyncTime(now);
       await AsyncStorage.setItem(
@@ -225,9 +300,9 @@ export function useOfflineSync() {
       if (signedOut) {
         await apiClient.forceSignOut();
         setSyncError("Signed out. Sign in again to sync.");
-      } else if (dropped.length > 0) {
+      } else if (rejected.length > 0) {
         setSyncError(
-          `${dropped.length} queued ${dropped.length === 1 ? "item was" : "items were"} rejected by the server and removed`,
+          `${rejected.length} queued ${rejected.length === 1 ? "item was" : "items were"} rejected by the server and removed`,
         );
       }
 
@@ -344,6 +419,11 @@ export function useOfflineSync() {
     isOnline,
     isSyncing,
     syncError,
+    syncNotice,
+    dismissSyncNotice: async () => {
+      setSyncNotice(null);
+      await dismissLegacyQueueNotice();
+    },
     lastSyncTime,
     pendingOperations,
     pendingCount: pendingOperations.length,

@@ -8,7 +8,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 import { createApiClient } from "../src/api/client";
 import { createV1Api } from "../src/api/v1";
-import { createOperation, processQueue } from "../src/api/offlineQueue";
+import { createOperation, processQueue } from "../__fixtures__/ownedQueue";
 
 const MOCK = process.env.MOCK_URL;
 const run = MOCK ? describe : describe.skip;

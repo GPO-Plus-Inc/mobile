@@ -2,7 +2,7 @@ import { View, Text, TouchableOpacity } from "react-native";
 import { PenTool } from "lucide-react-native";
 import { hasImageUrl } from "@/components/MissingImage";
 
-export function SignatureSection({ signatures, onGetSignature }) {
+export function SignatureSection({ signatures, onGetSignature, canCapture = true }) {
   return (
     <View
       style={{
@@ -31,7 +31,9 @@ export function SignatureSection({ signatures, onGetSignature }) {
         >
           🖊️ Customer Signatures ({signatures.length})
         </Text>
+        {canCapture && (
         <TouchableOpacity
+          testID="signature-capture"
           onPress={onGetSignature}
           style={{
             flexDirection: "row",
@@ -54,6 +56,7 @@ export function SignatureSection({ signatures, onGetSignature }) {
             Get Signature
           </Text>
         </TouchableOpacity>
+        )}
       </View>
 
       {signatures.length > 0 ? (
@@ -139,7 +142,7 @@ export function SignatureSection({ signatures, onGetSignature }) {
               textAlign: "center",
             }}
           >
-            Tap "Get Signature" to collect customer approval
+            {canCapture ? "Tap \"Get Signature\" to collect customer approval" : "No signatures yet"}
           </Text>
         </View>
       )}

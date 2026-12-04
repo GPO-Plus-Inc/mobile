@@ -595,6 +595,26 @@ export function createV1Api(
         };
       return r;
     },
+    // Prism API #44 (planned, not yet on the server): GET /v1/jobs?scope=company&date=all lists every job in
+    // the caller's org for Admin and Dispatch Manager, paged like listJobs (limit/offset/hasMore); other roles
+    // get 403 SCOPE_NOT_ALLOWED. This is the ONE place the "all company jobs" request lives. The caller
+    // (useJobs.fetchJobsPage) falls back to listJobs (assigned only) on 400/403/422.
+    async listCompanyJobs({ date = "all", limit = 25, offset = 0 } = {}) {
+      const q = new URLSearchParams({
+        scope: "company",
+        date,
+        limit: String(limit),
+        offset: String(offset),
+      });
+      const r = await call(`/v1/jobs?${q}`);
+      if (r.ok)
+        r.data = {
+          ...r.data,
+          jobs: (r.data.jobs || []).map(adaptJob),
+          hasMore: !!r.data.hasMore,
+        };
+      return r;
+    },
     async getJob(id) {
       const r = await call(`/v1/jobs/${jid(id)}`);
       if (!r.ok) return r;

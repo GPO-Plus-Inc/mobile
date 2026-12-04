@@ -87,7 +87,9 @@ function RootLayout() {
       return;
     }
     if (!isStaffRole(user?.role)) {
-      if (!onAuthScreen) {
+      // A locked-out account may open the in-app delete screen (linked from the lockout screen);
+      // every other screen is redirected to the lockout screen, which has Sign out and Delete.
+      if (!onAuthScreen && !onDeleteAccount) {
         router.replace("/sign-in-required");
       }
     }

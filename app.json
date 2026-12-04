@@ -15,7 +15,7 @@
         "NSLocationWhenInUseUsageDescription": "PRISM+ Technician uses your location while you are clocked in so dispatch can see your position and navigate to jobs. Location is only collected between clock-in and clock-out.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
         "NSLocationAlwaysUsageDescription": "PRISM+ Technician continues to use your location in the background only while you are clocked in, so dispatch can see your position on the route. Tracking stops when you clock out.",
-        "NSCameraUsageDescription": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+        "NSCameraUsageDescription": "PRISM+ Technician uses the camera to take photos for job documentation.",
         "NSPhotoLibraryUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
         "NSPhotoLibraryAddUsageDescription": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
         "UIBackgroundModes": [
@@ -39,8 +39,17 @@
         "android.permission.CAMERA"
       ],
       "package": "ai.prismplus.technician",
+      "allowBackup": false,
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
       ],
       "versionCode": 1
     },
@@ -91,21 +100,14 @@
         }
       ],
       [
-        "expo-camera",
-        {
-          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
-          "microphonePermission": false,
-          "recordAudioAndroid": false
-        }
-      ],
-      [
         "expo-image-picker",
         {
           "photosPermission": "PRISM+ Technician accesses your photo library so you can attach job photos and proof of work.",
-          "cameraPermission": "PRISM+ Technician uses the camera to take job photos, scan barcodes, and capture proof of delivery or signatures.",
+          "cameraPermission": "PRISM+ Technician uses the camera to take photos for job documentation.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "./plugins/withAndroidHardening"
     ],
     "web": {
       "bundler": "metro",
@@ -117,11 +119,6 @@
     "extra": {
       "router": {
         "origin": false
-      },
-      "prismIdentityTodos": {
-        "identityStatus": "APPROVED AND FINAL. Bryan approved on Nov 17, 2026 (2:05 PM PT): ios.bundleIdentifier and android.package are ai.prismplus.technician, slug is prismplus-technician, and scheme is prismplus. These are not provisional.",
-        "owner": "TODO: Platform & DevOps must set the Expo owner / org after Bryan creates the Expo account or org. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created.",
-        "easProjectId": "TODO: Platform & DevOps must set extra.eas.projectId after the EAS project exists. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created."
       }
     },
     "runtimeVersion": {
