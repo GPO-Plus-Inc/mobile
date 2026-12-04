@@ -126,3 +126,88 @@ describe("item 4 (Security F1): company and assigned lists never share a cache e
     expect(src).not.toMatch(/queryKey: \["jobs", user\?\.id \|\| null, role/);
   });
 });
+
+jest.mock("../src/utils/viewMode", () => ({ useViewMode: () => ({ role: "technician" }) }));
+
+describe("item 5 (QA Low): company-list fallback is logged in dev and never leaves gaps or duplicates", () => {
+  const React = require("react");
+  const renderer = require("react-test-renderer");
+  const { act } = renderer;
+  const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
+  const { useJobs, fetchJobsPage, dedupeJobsById } = require("../src/hooks/useJobs");
+  const { v1 } = require("../src/api/v1");
+  const page = (prefix, from, n) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${from + i}`, status: "pending" }));
+  const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  let warn;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  async function mount(user) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    let api;
+    function Probe() { api = useJobs(user); return null; }
+    let tree;
+    await act(async () => {
+      tree = renderer.create(React.createElement(QueryClientProvider, { client }, React.createElement(Probe)));
+    });
+    await flush();
+    return { get api() { return api; }, unmount: () => { act(() => tree.unmount()); client.clear(); }, client };
+  }
+
+  test("dedupeJobsById keeps the first copy and keeps id-less rows", () => {
+    expect(dedupeJobsById([{ id: 1 }, { id: "1" }, { id: 2 }, { x: 1 }, { x: 2 }, { id: 2 }])).toEqual([{ id: 1 }, { id: 2 }, { x: 1 }, { x: 2 }]);
+  });
+
+  test("403 on the company list logs a dev-only note (status + code, no PII)", async () => {
+    v1.listCompanyJobs.mockResolvedValue({ ok: false, status: 403, data: { errorCode: "SCOPE_NOT_ALLOWED" } });
+    v1.listJobs.mockResolvedValue({ ok: true, status: 200, data: { jobs: [], hasMore: false } });
+    await fetchJobsPage({ companyScope: true, role: "technician", limit: 25, offset: 0 });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatch(/company list refused \(403 SCOPE_NOT_ALLOWED\)/);
+    warn.mockClear();
+    v1.listCompanyJobs.mockResolvedValue({ ok: true, status: 200, data: { jobs: [], hasMore: false } });
+    await fetchJobsPage({ companyScope: true, role: "technician", limit: 25, offset: 0 });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("company scope failing on page 2: list is refetched from page 1 as assigned-only, no company rows left, no duplicates", async () => {
+    v1.listCompanyJobs.mockResolvedValueOnce({ ok: true, status: 200, data: { jobs: page("c", 1, 25), hasMore: true } });
+    const h = await mount({ id: "dm1", organizationId: "o1", role: "Dispatch Manager" });
+    expect(h.api.jobs.map((j) => j.id)).toEqual(page("c", 1, 25).map((j) => j.id));
+
+    v1.listCompanyJobs.mockResolvedValue({ ok: false, status: 403, data: { errorCode: "SCOPE_NOT_ALLOWED" } });
+    v1.listJobs.mockImplementation(async ({ offset }) => ({ ok: true, status: 200, data: { jobs: offset === 0 ? [...page("a", 1, 3), { id: "a2", status: "pending" }] : page("a", 90, 2), hasMore: false } }));
+    await act(async () => { await h.api.loadMore(); });
+    await flush();
+    // the mismatched page-2 answer (offset 25) was discarded; page 1 refetched as assigned-only
+    const offsets = v1.listJobs.mock.calls.map((c) => c[0].offset);
+    expect(offsets).toContain(0);
+    expect(h.api.jobs.map((j) => j.id)).toEqual(["a1", "a2", "a3"]);
+    expect(h.api.jobs.some((j) => String(j.id).startsWith("c"))).toBe(false);
+    // later pages stay assigned-only (no company request again until a manual refresh)
+    const companyCalls = v1.listCompanyJobs.mock.calls.length;
+    await act(async () => { await h.api.loadMore(); });
+    await flush();
+    expect(v1.listCompanyJobs.mock.calls.length).toBe(companyCalls);
+    h.unmount();
+  });
+
+  test("page 1 already fell back: Load more pages the assigned list (never asks for the company list) and dedupes overlaps", async () => {
+    v1.listCompanyJobs.mockResolvedValue({ ok: false, status: 422, data: {} });
+    v1.listJobs.mockImplementation(async ({ offset }) => ({ ok: true, status: 200, data: { jobs: offset === 0 ? page("a", 1, 25) : page("a", 25, 25), hasMore: offset === 0 } }));
+    const h = await mount({ id: "dm1", organizationId: "o1", role: "Dispatch Manager" });
+    expect(h.api.jobs).toHaveLength(25);
+    const companyCalls = v1.listCompanyJobs.mock.calls.length;
+    await act(async () => { await h.api.loadMore(); });
+    await flush();
+    expect(v1.listCompanyJobs.mock.calls.length).toBe(companyCalls);
+    expect(v1.listJobs).toHaveBeenLastCalledWith({ date: "today", limit: 25, offset: 25, role: "technician" });
+    const ids = h.api.jobs.map((j) => j.id);
+    expect(ids).toHaveLength(49); // a1..a49, the overlapping a25 kept once
+    expect(new Set(ids).size).toBe(ids.length);
+    h.unmount();
+  });
+});
