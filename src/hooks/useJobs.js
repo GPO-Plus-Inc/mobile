@@ -15,12 +15,38 @@ import { getRoleCapabilities } from "@/utils/roleCapabilities";
 // On 403 SCOPE_NOT_ALLOWED, 400 or 422 (scope not shipped / not allowed) we fall back to the
 // assigned-only list, never to something wider. Other errors surface as errors.
 export const COMPANY_SCOPE_FALLBACK_STATUSES = Object.freeze([400, 403, 422]);
+// The result carries `scope`: the list that was actually SERVED ("company" or "assigned"), so callers
+// never file an assigned-only fallback under the company cache entry (Security F1).
 export async function fetchJobsPage({ companyScope, role, limit, offset }) {
   if (companyScope) {
     const r = await v1.listCompanyJobs({ date: "all", limit, offset });
-    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return r;
+    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return { ...r, scope: "company" };
   }
-  return v1.listJobs({ date: "today", limit, offset, role });
+  const r = await v1.listJobs({ date: "today", limit, offset, role });
+  return { ...r, scope: "assigned" };
+}
+
+// Security F1: one cache entry per {user, org, API origin, view role, SERVED scope}. Company and
+// assigned lists never share an entry.
+export function jobsStorageKey({ user, origin, role, scope }) {
+  return jobCacheKey({
+    userId: user?.id,
+    orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
+    origin,
+    role: scope === "company" ? `${role}:company` : role,
+    date: scope === "company" ? "all" : "today",
+  });
+}
+
+export function jobsQueryKey({ user, origin, role, scope }) {
+  return [
+    "jobs",
+    user?.id ?? null,
+    user?.organizationId ?? user?.org_id ?? user?.organization_id ?? null,
+    origin ?? null,
+    role ?? null,
+    scope === "company" ? "company" : "assigned",
+  ];
 }
 
 function intersect(a, b) {
@@ -45,15 +71,13 @@ export function useJobs(user) {
   // F6/N5: the key is bound to user, org and the ACTIVE API origin (PR #22: it can change at runtime
   // on the web preview), so the origin is read per render and is a dependency of the memo.
   const origin = apiOrigin(getApiBaseUrl);
-  const storageKey = useMemo(() => {
-    return jobCacheKey({
-      userId: user?.id,
-      orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
-      origin,
-      role: companyScope ? `${role}:company` : role,
-      date: companyScope ? "all" : "today",
-    });
-  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role, companyScope]);
+  const requestedScope = companyScope ? "company" : "assigned";
+  const orgId = user?.organizationId ?? user?.org_id ?? user?.organization_id;
+  // Preload reads only the REQUESTED scope's entry; writes go to the SERVED scope's entry.
+  const storageKey = useMemo(
+    () => jobsStorageKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope: requestedScope }),
+    [user?.id, orgId, origin, role, requestedScope],
+  );
 
   // Preload cached list for instant paint
   useEffect(() => {
@@ -101,15 +125,15 @@ export function useJobs(user) {
   const LIMIT = 25;
 
   const query = useQuery({
-    queryKey: ["jobs", user?.id || null, role, companyScope ? "company" : "today"],
+    queryKey: jobsQueryKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope: requestedScope }),
     enabled: !!user,
     staleTime: 60_000, // 1 min
     initialData: cached.jobs.length
-      ? { jobs: cached.jobs, hasMore: cached.hasMore }
+      ? { jobs: cached.jobs, hasMore: cached.hasMore, scope: requestedScope }
       : undefined,
     queryFn: async () => {
       const epoch = getSessionEpoch();
-      const { ok, data, status } = await fetchJobsPage({
+      const { ok, data, status, scope } = await fetchJobsPage({
         companyScope,
         role,
         limit: LIMIT,
@@ -124,16 +148,16 @@ export function useJobs(user) {
       try {
         // F2: a sign-out while the request was in flight must not re-create the cache.
         if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) {
-          return { jobs: baseJobs, hasMore };
+          return { jobs: baseJobs, hasMore, scope };
         }
         await AsyncStorage.setItem(
-          storageKey,
+          jobsStorageKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope }),
           JSON.stringify({ jobs: baseJobs, hasMore }),
         );
       } catch {}
       // reset extra pages when base refreshes
       setExtraPages([]);
-      return { jobs: baseJobs, hasMore };
+      return { jobs: baseJobs, hasMore, scope };
     },
     select: (result) => result, // keep shape { jobs, hasMore }
     retry: 1,
