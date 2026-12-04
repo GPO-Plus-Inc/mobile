@@ -6,10 +6,10 @@ import { isSameApiOrigin } from "./environments";
 
 export function isSameApiHost(uploadUrl, baseUrl) {
   if (!baseUrl) return false;
-  if (!/^https?:\/\//i.test(uploadUrl)) {
-    // a relative upload_url is on the API host
-    return true;
-  }
+  // Protocol-relative (`//host/...`) is absolute, even when this helper
+  // is called directly without resolveApiUrl (Security #27 I2). Relative
+  // /v1 and /api upload paths still count as the API host via
+  // isSameApiOrigin.
   return isSameApiOrigin(uploadUrl, baseUrl);
 }
 

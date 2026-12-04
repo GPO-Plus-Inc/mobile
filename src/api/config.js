@@ -2,6 +2,7 @@ import {
   assertUrlAllowedForEnvironment,
   getApiEnvironment,
   isAbsoluteHttpUrl,
+  normalizeUrlForClassification,
   originForEnvironment,
 } from "./environments";
 
@@ -62,16 +63,20 @@ export function getApiBaseUrl() {
 
 export function resolveApiUrl(path, baseUrl) {
   if (typeof path === "string") {
-    const trimmed = path.trim();
-    // Protocol-relative (`//host/...`) is absolute, never joined to the
-    // API origin. Trim first so a leading space or tab cannot disguise
-    // an absolute URL as a relative path (Security #22 N3).
-    if (isAbsoluteHttpUrl(trimmed)) {
-      const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+    // Classify with F1 normalization so backslash and embedded tab/CR/LF
+    // shapes of absolute URLs are not joined onto the API origin.
+    const classified = normalizeUrlForClassification(path);
+    if (isAbsoluteHttpUrl(classified)) {
+      const absolute = classified.startsWith("//")
+        ? `https:${classified}`
+        : classified;
       assertUrlAllowedForEnvironment(absolute);
       return absolute;
     }
-    path = trimmed;
+    // Protocol-relative (`//host/...`) is absolute, never joined to the
+    // API origin. Trim first so a leading space or tab cannot disguise
+    // an absolute URL as a relative path (Security #22 N3).
+    path = path.trim();
   }
   const base = stripTrailingV1(baseUrl || getApiBaseUrl());
   // When the caller did not pass a base, the origin is the current

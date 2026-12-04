@@ -13,6 +13,7 @@ import {
   environmentForOrigin,
   getApiEnvironment,
   hasUnsafeAuthority,
+  isAbsoluteHttpUrl,
   isProductionApiHost,
   isSameApiOrigin,
   isStageToggleAllowed,
@@ -26,7 +27,7 @@ import {
   createSecureStoreAdapter,
   tokenStorageKeys,
 } from "../src/api/tokenStorage";
-import { createUploadPut } from "../src/api/uploadPut";
+import { createUploadPut, isSameApiHost } from "../src/api/uploadPut";
 import { getSentryEnvironment } from "../src/utils/crashReporting";
 
 const PROD = "https://api.prismplus.ai";
@@ -747,5 +748,123 @@ describe("token attach refuses non-API paths after the relative-origin fix", () 
     expect(auths[2]).toBeNull();
     expect(urls[2]).toBe("https://evil.example/v1/me");
     expect(urls[2]).not.toMatch(/stage-api\.prismplus\.ai/);
+  });
+});
+
+describe("I1: relative paths with dot-segments are not API-origin", () => {
+  const rejected = [
+    "/v1/../tech-app/x",
+    "/v1/../",
+    "/v1/..",
+    "/v1/./x",
+    "/api/%2e%2e/foo",
+    "/v1/%2e%2e/x",
+    "/v1/%2E%2E/x",
+    "/v1/.%2e/x",
+    "/v1/%2e./x",
+    "/v1/%2e%2e%2fx",
+    "/api/foo/%2e%2e/bar",
+    "/v1/me/../secret",
+  ];
+
+  it("rejects '.' and '..' segments, including percent-encoded forms, before the /v1|/api test", () => {
+    for (const url of rejected) {
+      expect(isSameApiOrigin(url, STAGE)).toBe(false);
+      expect(isSameApiOrigin(url, PROD)).toBe(false);
+    }
+  });
+
+  it("still treats plain /v1 and /api paths, including dotted filenames, as API-origin", () => {
+    expect(isSameApiOrigin("/v1/me", STAGE)).toBe(true);
+    expect(isSameApiOrigin("/v1/me.json", STAGE)).toBe(true);
+    expect(isSameApiOrigin("/api/foo", STAGE)).toBe(true);
+    expect(isSameApiOrigin("/v1", STAGE)).toBe(true);
+    expect(isSameApiOrigin("/api", STAGE)).toBe(true);
+  });
+
+  it("does not attach a Bearer to a /v1/../ path", async () => {
+    setApiEnvironment("stage");
+    const storage = memoryStorage({
+      accessToken: "stage-access",
+      refreshToken: "stage-refresh",
+    });
+    const auths = [];
+    const fetchImpl = jest.fn(async (url, init) => {
+      auths.push(new Headers(init?.headers).get("Authorization"));
+      return jsonResponse({ ok: true });
+    });
+    const client = createApiClient({
+      fetchImpl,
+      storage,
+      getBaseUrl: getApiBaseUrl,
+    });
+    const res = await client.request("/v1/../tech-app/x");
+    expect(res.status).toBe(200);
+    expect(auths[0]).toBeNull();
+  });
+});
+
+describe("I2: isSameApiHost treats a leading // as absolute without resolveApiUrl", () => {
+  it("does not treat //evil.example as the API host when called directly", () => {
+    expect(isSameApiHost("//evil.example/a", STAGE)).toBe(false);
+    expect(isSameApiHost("//api.prismplus.ai/v1/uploads/x", STAGE)).toBe(false);
+    expect(isSameApiHost("//stage-api.prismplus.ai/v1/uploads/x", STAGE)).toBe(true);
+    expect(isSameApiHost("//stage-api.prismplus.ai/v1/uploads/x", PROD)).toBe(false);
+  });
+
+  it("still treats relative /v1 upload paths as the API host", () => {
+    expect(isSameApiHost("/v1/uploads/local/token", STAGE)).toBe(true);
+    expect(isSameApiHost("https://x.s3.amazonaws.com/a", STAGE)).toBe(false);
+  });
+});
+
+describe("F1: backslash and embedded tab/CR/LF shapes classify as absolute", () => {
+  const shapes = [
+    "\\\\api.prismplus.ai/v1/me",
+    "/\\api.prismplus.ai/v1/me",
+    "https:\\\\api.prismplus.ai/v1/me",
+    "https:/\\api.prismplus.ai/v1/me",
+    "/\t/api.prismplus.ai/v1/me",
+    "https://api.prismplus.ai/\r\nv1/me",
+  ];
+
+  it("flags those shapes as the production host and not same-origin with stage", () => {
+    for (const url of shapes) {
+      expect(isAbsoluteHttpUrl(url)).toBe(true);
+      expect(isProductionApiHost(url)).toBe(true);
+      expect(isSameApiOrigin(url, STAGE)).toBe(false);
+    }
+  });
+
+  it("throws in stage mode and does not send the request", async () => {
+    setApiEnvironment("stage");
+    for (const url of shapes) {
+      expect(() => assertUrlAllowedForEnvironment(url)).toThrow(
+        /must not contact production/,
+      );
+      expect(() => resolveApiUrl(url)).toThrow(/must not contact production/);
+    }
+    const fetchToWeb = require("../src/__create/fetch.ts").default;
+    for (const url of shapes) {
+      await expect(fetchToWeb(url)).rejects.toThrow(/must not contact production/);
+    }
+  });
+});
+
+describe("F2: a toggle-enabled build is documented as stage.prismplus.ai only", () => {
+  it("names the serving restriction in README and .env.example", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const readme = fs.readFileSync(path.join(__dirname, "../README.md"), "utf8");
+    const envExample = fs.readFileSync(
+      path.join(__dirname, "../.env.example"),
+      "utf8",
+    );
+    expect(readme).toMatch(/EXPO_PUBLIC_ALLOW_STAGE_TOGGLE=1/);
+    expect(readme).toMatch(/stage\.prismplus\.ai/);
+    expect(readme).toMatch(/must only be served at/);
+    expect(envExample).toMatch(/EXPO_PUBLIC_ALLOW_STAGE_TOGGLE/);
+    expect(envExample).toMatch(/must only be served at/);
+    expect(envExample).toMatch(/stage\.prismplus\.ai/);
   });
 });
