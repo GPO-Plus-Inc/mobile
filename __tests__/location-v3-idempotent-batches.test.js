@@ -63,6 +63,8 @@ function server(script) {
   return { api: createV1Api(request), calls };
 }
 
+const signInAs = (o) => useAuthStore.setState({ user: { id: o.user_id, organizationId: o.org_id }, isAuthenticated: true });
+
 let clock;
 const now = () => clock;
 let warn;
@@ -71,7 +73,9 @@ beforeEach(async () => {
   await AsyncStorage.clear();
   clock = Date.parse("2026-12-04T20:00:00.000Z");
   warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-  useAuthStore.setState({ user: null, isAuthenticated: false });
+  // Fix2 (Security M1/M2): a run is bound to the signed-in session, so `owner: A` below only sends
+  // while A is the signed-in user.
+  signInAs(A);
 });
 afterEach(() => warn.mockRestore());
 
@@ -173,6 +177,7 @@ describe("owner binding and stops", () => {
     const { api, calls } = server([{ throw: true }, { status: 202 }]);
     await sendLocationPoints([pt(1)], { api, owner: A, now });
     clock += batchBackoffMs(1);
+    signInAs(B);
     await sendLocationPoints([pt(2)], { api, owner: B, now });
     expect(calls.map((c) => c.body.points[0].latitude)).toEqual([1, 2]);
     expect(await loadLocationBatches()).toEqual([]);

@@ -114,16 +114,24 @@ export function sendLocationPoints(
   points,
   { api, owner = currentLocationOwner(), storage = defaultStorage(), now = Date.now } = {},
 ) {
+  // Security M1/M2: the session is bound at CALL time, together with `owner`, not when the queued run
+  // gets its turn. A run that waited behind a slow send must not read a post-sign-out epoch (M1) or
+  // run under a different signed-in user's token (M2a). The epoch is also bumped by wipeLocalData, so
+  // ending the wipe gate at the next sign-in cannot revive a pre-deletion run (M2b).
+  const epoch = getSessionEpoch();
+  const bound = ownerFromProfile(owner);
+  // Stale = the session this call was made under is gone. Checked at run start and again before
+  // every save, every send and every clear: the queue never crosses users.
+  const stale = () =>
+    isLocalWipeInProgress() ||
+    getSessionEpoch() !== epoch ||
+    (bound !== null && !ownerMatches(bound, currentLocationOwner()));
   return serialized(async () => {
     const out = { sent: 0, pending: 0 };
-    // F2 epoch guard (same as useOfflineSync / useJobs): work started under one session must not
-    // write storage after sign-out (clearUserDataOnSignOut bumps the epoch) or an account-deletion
-    // wipe (wipeLocalData begins the wipe gate), or the old user's points survive the wipe.
-    const epoch = getSessionEpoch();
-    const stale = () => isLocalWipeInProgress() || getSessionEpoch() !== epoch;
     const fresh = Array.isArray(points) && points.length > 0 ? points : null;
+    if (stale()) return out; // signed out, wiped or switched user while queued: send/write nothing
 
-    if (!ownerFromProfile(owner)) {
+    if (!bound) {
       // No identity: send once with a fresh key, never stored.
       if (!fresh) return out;
       const res = await send(api, fresh, newIdempotencyKey());
@@ -150,7 +158,7 @@ export function sendLocationPoints(
 
     const remaining = [];
     for (let i = 0; i < list.length; i++) {
-      if (stale()) return out; // signed out mid-run: send nothing more, write nothing
+      if (stale()) return out; // session changed mid-run: send nothing more, write nothing
       const b = list[i];
       if ((b.nextAttemptAt || 0) > t) {
         remaining.push(b);
@@ -166,7 +174,12 @@ export function sendLocationPoints(
       if (res.network) out.network = true;
       if (v === "stop") {
         out.stopped = locationStopReason(res);
-        await clearLocationBatches(owner, storage);
+        // L1: same guard as every other write. Sign-out/deletion already cleared storage, and a
+        // different user's batches must never be touched by this run.
+        if (!stale()) {
+          const current = await loadLocationBatches(storage);
+          if (!stale()) await saveLocationBatches(current.filter((x) => !ownerMatches(x.owner, owner)), storage);
+        }
         return out;
       }
       if (v === "retry") {
@@ -180,7 +193,7 @@ export function sendLocationPoints(
       }
       // drop: this batch can never succeed; go on with the next.
     }
-    if (stale()) return out; // signed out during the requests: the wipe already cleared storage
+    if (stale()) return out; // session changed during the requests: the wipe already cleared storage
     await saveLocationBatches(remaining, storage);
     out.pending = remaining.length;
     return out;

@@ -19,6 +19,7 @@ import { queryClient } from "@/utils/queryClient";
 import { useAuthStore } from "@/utils/auth/store";
 import { clearCrashBreadcrumbs, setCrashUser } from "@/utils/crashReporting";
 import { beginLocalWipe } from "@/utils/wipeGate";
+import { bumpSessionEpoch } from "@/utils/sessionReset";
 import { stopBackgroundLocationTask } from "@/utils/stopBackgroundLocation";
 import { clearDeletionMarker, recordWipeFailures } from "@/utils/pendingDeletion";
 import { deleteRegisteredPushToken } from "@/utils/pushToken";
@@ -134,6 +135,9 @@ export const WIPE_STEPS = [
 
 export async function wipeLocalData() {
   beginLocalWipe();
+  // Security M2b: ending the wipe gate at the next sign-in must not revive work that started before
+  // the deletion (the location batch buffer compares its call-time epoch), so bump the epoch too.
+  bumpSessionEpoch();
   // S6: deregister a push token first, while the session may still be valid.
   try {
     await deleteRegisteredPushToken();
