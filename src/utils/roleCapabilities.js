@@ -115,7 +115,8 @@ const OPEN_TO_START = new Set(["pending", "assigned", "scheduled"]);
 export function canStartJob({ role, job, userId } = {}) {
   const caps = getRoleCapabilities(role);
   if (!job || typeof job !== "object") return false;
-  const status = String(job.status || "").toLowerCase();
+  // Security #31 I3: trim + lowercase like normalizeJobStatus (getStatusActions); a non-string fails closed.
+  const status = typeof job.status === "string" ? job.status.trim().toLowerCase() : "";
   if (!OPEN_TO_START.has(status)) return false;
   const ids = jobAssigneeIds(job);
   if (ids === null) return false;
