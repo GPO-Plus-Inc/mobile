@@ -11,6 +11,7 @@ import {
   startBackoffMs,
   hasGivenUp,
 } from "@/utils/locationRetry";
+import { toBatteryMode } from "@/utils/locationBattery";
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -242,7 +243,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         longitude: coords.longitude,
         accuracy: coords.accuracy,
         jobId: currentJobId,
-        batteryMode: batteryMode,
+        batteryMode: toBatteryMode(batteryMode), // contract string, never a bool
         timestamp: new Date().toISOString(),
       };
 

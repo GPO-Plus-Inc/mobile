@@ -10,10 +10,12 @@ import * as TaskManager from "expo-task-manager";
 import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 import { v1 } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
+import { readBatteryMode, toBatteryMode } from "@/utils/locationBattery";
 
 const MAX_POINTS = 100; // contract: 1..100 points per batch
 
-export function toPoints(locations) {
+export function toPoints(locations, batteryMode) {
+  const mode = toBatteryMode(batteryMode);
   const out = [];
   for (const l of Array.isArray(locations) ? locations : []) {
     const c = l?.coords;
@@ -23,6 +25,7 @@ export function toPoints(locations) {
       longitude: c.longitude,
       accuracy: Number.isFinite(c.accuracy) ? c.accuracy : undefined,
       timestamp: new Date(Number.isFinite(l.timestamp) ? l.timestamp : Date.now()).toISOString(),
+      batteryMode: mode,
     });
   }
   return out.slice(-MAX_POINTS);
@@ -33,7 +36,7 @@ export async function handleBackgroundLocation({ data, error } = {}, api = v1) {
     console.warn(`[bg-location] task error (code ${error.code ?? "unknown"})`);
     return { sent: 0, error: true };
   }
-  const points = toPoints(data?.locations);
+  const points = toPoints(data?.locations, await readBatteryMode());
   if (points.length === 0) return { sent: 0 };
   try {
     const res = await api.postLocationBatch(points, { idempotencyKey: newIdempotencyKey() });
