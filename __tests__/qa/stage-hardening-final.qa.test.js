@@ -148,7 +148,7 @@ describe("QA 0034: stage mode cannot reach PROD in any URL shape (differential o
   // are stripped by the WHATWG parser but not by stripUrlControls/trim, so the raw fetch passthrough
   // would hand "\u0001//api.prismplus.ai/..." to the browser. No src path builds this (client/upload paths join it
   // onto the stage origin). Pinned so a fix (strip /^[\u0000-\u0020]+/) flips this to throw.
-  test("KNOWN GAP F4: raw wrapper lets leading-C0-control shapes of production through", async () => {
+  test("F4 FIXED (role-lows-dec4 abee956): raw wrapper refuses every leading-C0-control shape of production", async () => {
     const calls = [];
     globalThis.fetch = jest.fn(async (url) => { calls.push(String(url)); return new Response("{}", { status: 200 }); });
     jest.resetModules();
@@ -163,7 +163,7 @@ describe("QA 0034: stage mode cannot reach PROD in any URL shape (differential o
       try { await fetchToWeb(u); } catch { /* refused */ }
       if (calls.some((c) => PROD_HOSTS.has(oracleHost(c)))) reached++;
     }
-    expect(reached).toBe(C0_SHAPES.length); // flips to 0 when fixed
+    expect(reached).toBe(0); // 0037: flipped from the known-gap pin (was C0_SHAPES.length)
   });
 
   test("upload PUT never sends the Bearer to a non-API host or to production, any shape", async () => {

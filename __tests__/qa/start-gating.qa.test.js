@@ -23,7 +23,7 @@ const { v1 } = require("../../src/api/v1");
 
 const ROLES = ["Technician", "DSD Driver", "Admin", "Dispatch Manager", "Billing Manager", "Sales Manager", "Office Dispatcher",
   "Foo", "Owner", "", null, undefined, 5, {}, [], "dispatchmanager", "Dispatch  Manager", "Dispatch Manager\u200b", "Admin\u00a0", "ADMIN", "tech", "Driver"];
-const CAN_START_ASSIGNED = new Set(["Technician", "DSD Driver", "Admin", "Sales Manager", "Office Dispatcher"]); // may start/pause
+const CAN_START_ASSIGNED = new Set(["Technician", "DSD Driver", "Admin"]); // may start/pause (0037: Sales Manager is view-only and Office Dispatcher is locked out on role-lows-dec4)
 const CAN_START_UNASSIGNED = new Set(["Admin", "Dispatch Manager"]);
 const ASSIGN = {
   unassigned: [], mine: ["me"], others: ["x"], both: ["x", "me"], missing: undefined, nul: null,
@@ -31,14 +31,14 @@ const ASSIGN = {
 };
 const STATUSES = ["pending", "assigned", "scheduled", "in_progress", "completed", "cancelled", "paused", "", undefined, "Pending", "PENDING", "unknown"];
 const USERS = ["me", undefined, "", null, "zzz"];
-const open = (s) => ["pending", "assigned", "scheduled"].includes(String(s || "").toLowerCase());
+const open = (s) => ["pending", "assigned", "scheduled"].includes(String(s || "").trim().toLowerCase()); // 0037: I3 trims
 
 function oracle(role, aKey, status, userId) {
   const ids = ASSIGN[aKey];
   if (!open(status)) return false;
   if (!Array.isArray(ids) || ids.some((i) => typeof i !== "string" || i === "")) return false;
+  if (userId === undefined || userId === null || userId === "") return false; // 0037: Security R1, a user id is required on BOTH paths
   if (ids.length === 0) return CAN_START_UNASSIGNED.has(role);
-  if (userId === undefined || userId === null || userId === "") return false;
   return CAN_START_ASSIGNED.has(role) && ids.includes(userId);
 }
 
@@ -72,20 +72,15 @@ describe("QA canStartJob matrix: roles x assignment x status x user (fail closed
       expect(canStartJob({ role: "Dispatch Manager", job: { status: st, assignee_ids: ["me"] }, userId: "me" })).toBe(false);
       expect(canStartJob({ role: "Dispatch Manager", job: { status: st, assignee_ids: [] }, userId: "me" })).toBe(true);
       expect(canStartJob({ role: "Admin", job: { status: st, assignee_ids: [] }, userId: "me" })).toBe(true);
-      expect(canStartJob({ role: "Admin", job: { status: st, assignee_ids: [] } })).toBe(true); // no userId needed for an office start
+      expect(canStartJob({ role: "Admin", job: { status: st, assignee_ids: [] } })).toBe(false); // 0037: Security R1 flips this: no user id, no office start
       expect(canStartJob({ role: "Technician", job: { status: st, assignee_ids: [] }, userId: "me" })).toBe(false);
       expect(canStartJob({ role: "DSD Driver", job: { status: st, assignee_ids: [] }, userId: "me" })).toBe(false);
     }
   });
-  test("a missing user id never matches an assignee id that is literally \"undefined\"/\"null\"", () => {
-    for (const lit of ["undefined", "null"]) for (const userId of [undefined, null, ""]) {
-      expect(canStartJob({ role: "Technician", job: { status: "pending", assignee_ids: [lit] }, userId })).toBe(false);
-    }
-  });
-  test("whitespace-padded status with assignee_ids fails closed (canStartJob does not trim); capitalised works", () => {
+  test("whitespace-padded status with assignee_ids is trimmed (I3, same as getStatusActions); capitalised works", () => {
     const j = (status) => ({ status, assignee_ids: ["me"] });
     expect(canStartJob({ role: "Technician", job: j("Assigned"), userId: "me" })).toBe(true);
-    expect(canStartJob({ role: "Technician", job: j(" assigned "), userId: "me" })).toBe(false); // Info: stricter than the legacy path
+    expect(canStartJob({ role: "Technician", job: j(" assigned "), userId: "me" })).toBe(true); // 0037: Security I3: canStartJob trims like getStatusActions
   });
   test("role capability flags: Dispatch = view + list company + start unassigned only; Billing = view only; Admin list stays assigned-only (flag for Bryan)", () => {
     const d = getRoleCapabilities("Dispatch Manager");

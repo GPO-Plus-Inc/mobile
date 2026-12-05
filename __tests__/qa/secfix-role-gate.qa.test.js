@@ -48,8 +48,8 @@ const RootLayout = require("../../src/app/_layout").default;
 const TabLayout = require("../../src/app/(tabs)/_layout").default;
 const IndexRoute = require("../../src/app/index").default;
 
-const KNOWN = ["Technician", "TECHNICIAN", " tech ", "DSD Driver", "dsd_driver", "DSD-DRIVER", "Dsd", "Sales Manager", "sales", "Office Dispatcher", "dispatcher", "Admin", "ADMIN", "administrator", { name: "Admin" }, { role: "Technician" }, { title: "dsd driver" }];
-const UNKNOWN = [undefined, null, "", "   ", "Inactive", "INACTIVE", "pending", "Billing", "BILLING", "Manager", "customer", "Customer", "Admin2", "adminn", "ad min", "admin\u200b", "\u0430dmin" /* Cyrillic a */, "ADM\u0130N" /* Turkish dotted I */, "technician;admin", "admin,technician", "constructor", "__proto__", "hasOwnProperty", 0, 1, true, [], ["admin"], {}, { name: null }, { name: "Inactive" }, { role: "" }];
+const KNOWN = ["Technician", "TECHNICIAN", " tech ", "DSD Driver", "dsd_driver", "DSD-DRIVER", "Dsd", "Sales Manager", "sales", "Admin", "ADMIN", "administrator", { name: "Admin" }, { role: "Technician" }, { title: "dsd driver" }];
+const UNKNOWN = ["Office Dispatcher", "dispatcher", "office_dispatcher", "office-dispatcher", "Dispatcher", undefined, null, "", "   ", "Inactive", "INACTIVE", "pending", "Billing", "BILLING", "Manager", "customer", "Customer", "Admin2", "adminn", "ad min", "admin\u200b", "\u0430dmin" /* Cyrillic a */, "ADM\u0130N" /* Turkish dotted I */, "technician;admin", "admin,technician", "constructor", "__proto__", "hasOwnProperty", 0, 1, true, [], ["admin"], {}, { name: null }, { name: "Inactive" }, { role: "" }];
 const label = (r) => { try { return JSON.stringify(r) ?? String(r); } catch { return String(r); } };
 
 const signIn = (role, extra = {}) => useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "u1", organizationId: "o1", role, permissions: ["sales", "photos", "dsd", "admin"], ...extra }, featureFlags: { dsd: true } });
@@ -268,8 +268,8 @@ describe("QA 0031 r3 role gate: API seeded role names vs mobile roles (finding M
   test("r3 PIN (finding R3-1, Low): the tab set is role-based EXCEPT that /v1/me permission strings 'photos*' / 'dsd*' / 'scanner*' (not seed keys of these roles) would add the Photos / Scanner tabs for Dispatch/Billing Manager; Sales and Schedule stay off", () => {
     for (const r of ["Dispatch Manager", "Billing Manager"]) {
       const vis = getVisibleStaffTabs({ role: r, permissions: ["sales", "photos", "dsd", "scanner"], dsdEnabled: true });
-      expect(vis.photos).toBe(true);
-      expect(vis.scanner).toBe(true);
+      expect(vis.photos).toBe(false); // 0037: R3-1 FIXED on role-lows-dec4 (was a pin: true)
+      expect(vis.scanner).toBe(false); // 0037: R3-1 FIXED (was true)
       expect(vis.sales).toBe(false);
       expect(vis.schedule).toBe(false);
     }

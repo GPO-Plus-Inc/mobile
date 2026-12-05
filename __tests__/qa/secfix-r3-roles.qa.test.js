@@ -52,8 +52,8 @@ describe("(1) canStartJob: rule-derived oracle over role x job x user", () => {
     if (!Array.isArray(assignee_ids) || assignee_ids.some((x) => typeof x !== "string" || x === "")) return false; // unknown -> closed
     const startsUnassigned = role === "Dispatch Manager" || role === "Admin";
     const startsAssigned = role === "Technician" || role === "DSD Driver" || role === "Admin";
+    if (!userId) return false; // 0037: Security R1, user id required on both paths
     if (assignee_ids.length === 0) return startsUnassigned;
-    if (!userId) return false;
     return startsAssigned && assignee_ids.includes(userId);
   };
   const IDS = [undefined, null, "me-1", "", 7, {}, [], [ME], ["other"], [ME, "other"], ["other", ME], [""], [null], [7], [{ id: ME }], [ME, 7]];
