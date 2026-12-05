@@ -12,6 +12,16 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
+import {
+  LOCATION_STOP,
+  locationStopReason,
+  stopLocationForRefusal,
+  subscribeLocationStop,
+} from "@/utils/locationStop";
+
+const STOP_MESSAGES = {
+  [LOCATION_STOP.UNAUTHORIZED]: "Location sharing stopped. Sign in again to continue.",
+};
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -44,6 +54,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [startFailures, setStartFailures] = useState(0);
   const [retryAt, setRetryAt] = useState(null);
   const [backgroundActive, setBackgroundActive] = useState(false);
+  // Contract #44 v3: set when the server refused location (utils/locationStop). Auto-start stays
+  // off until tracking is switched off and on again, so a refusal is never retried in a loop.
+  const serverStopRef = useRef(null);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -249,6 +262,11 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
       const response = await v1.postLocation(locationData);
 
+      const stop = locationStopReason(response);
+      if (stop) {
+        await stopLocationForRefusal(stop);
+        return;
+      }
       if (!response.ok) {
         throw new Error("Failed to update location");
       }
@@ -408,6 +426,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
   // User-initiated retry after the app gave up.
   const retryTracking = useCallback(async () => {
+    serverStopRef.current = null;
     failuresRef.current = 0;
     setStartFailures(0);
     clearRetryTimer();
@@ -439,6 +458,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
 
     if (!trackingEnabled) {
+      serverStopRef.current = null;
       failuresRef.current = 0;
       setStartFailures(0);
       clearRetryTimer();
@@ -448,9 +468,29 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
     if (isTracking || startingRef.current) return;
     if (hasGivenUp(failuresRef.current)) return;
+    if (serverStopRef.current) return; // the server refused location: no auto-restart
     if (retryTimerRef.current) return; // waiting out the backoff
     startTracking();
   }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick]);
+
+  // A server refusal (from this hook, another mounted hook or the background task) stops the
+  // foreground watch too.
+  useEffect(
+    () =>
+      subscribeLocationStop((reason) => {
+        serverStopRef.current = reason;
+        clearRetryTimer();
+        cleanupTracking()
+          .catch(() => {})
+          .finally(() => {
+            if (!mountedRef.current) return;
+            setIsTracking(false);
+            setTrackingState("idle");
+            setError(STOP_MESSAGES[reason] || "Location sharing stopped.");
+          });
+      }),
+    [],
+  );
 
   // Cleanup on unmount
   useEffect(() => {

@@ -5,12 +5,14 @@
 // The task only forwards points to POST /v1/location-batches with the session Bearer
 // (never stored here). The server accepts points only while clocked in and returns
 // 409 NOT_CLOCKED_IN otherwise; points that fail are not queued (breadcrumbs only).
+// A 401 (user no longer Active, contract #44 v3) stops the task: see utils/locationStop.
 // Nothing is logged except counts and status codes (no coordinates, no ids).
 import * as TaskManager from "expo-task-manager";
 import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 import { v1 } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
 import { readBatteryMode, toBatteryMode } from "@/utils/locationBattery";
+import { locationStopReason, stopLocationForRefusal } from "@/utils/locationStop";
 
 const MAX_POINTS = 100; // contract: 1..100 points per batch
 
@@ -42,6 +44,13 @@ export async function handleBackgroundLocation({ data, error } = {}, api = v1) {
     const res = await api.postLocationBatch(points, { idempotencyKey: newIdempotencyKey() });
     if (!res?.ok) {
       console.warn(`[bg-location] batch rejected (status ${res?.status})`);
+      // 401 (deactivated user / session gone): stop collecting, never retry. The API client
+      // has already signed the user out (refresh, then forceSignOut).
+      const stop = locationStopReason(res);
+      if (stop) {
+        await stopLocationForRefusal(stop);
+        return { sent: 0, status: res.status, stopped: stop };
+      }
       return { sent: 0, status: res?.status };
     }
     return { sent: points.length };
