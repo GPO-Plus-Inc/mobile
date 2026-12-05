@@ -25,6 +25,8 @@ import { apiOrigin, ownerFromProfile, ownerMatches } from "@/api/offlineQueue";
 import { getApiBaseUrl } from "@/api/config";
 import { errorCodeOf } from "@/api/errorCode";
 import { locationStopReason } from "@/utils/locationStop";
+import { getSessionEpoch } from "@/utils/sessionReset";
+import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 export const LOCATION_BATCHES_KEY = "locationBatches:v1";
 export const MAX_PENDING_BATCHES = 20;
@@ -114,6 +116,11 @@ export function sendLocationPoints(
 ) {
   return serialized(async () => {
     const out = { sent: 0, pending: 0 };
+    // F2 epoch guard (same as useOfflineSync / useJobs): work started under one session must not
+    // write storage after sign-out (clearUserDataOnSignOut bumps the epoch) or an account-deletion
+    // wipe (wipeLocalData begins the wipe gate), or the old user's points survive the wipe.
+    const epoch = getSessionEpoch();
+    const stale = () => isLocalWipeInProgress() || getSessionEpoch() !== epoch;
     const fresh = Array.isArray(points) && points.length > 0 ? points : null;
 
     if (!ownerFromProfile(owner)) {
@@ -138,10 +145,12 @@ export function sendLocationPoints(
       list.push({ key: newIdempotencyKey(), owner, points: fresh, attempts: 0, nextAttemptAt: 0, createdAt: t });
       if (list.length > MAX_PENDING_BATCHES) list = list.slice(-MAX_PENDING_BATCHES);
     }
+    if (stale()) return out;
     await saveLocationBatches(list, storage); // saved with its key BEFORE the first send
 
     const remaining = [];
     for (let i = 0; i < list.length; i++) {
+      if (stale()) return out; // signed out mid-run: send nothing more, write nothing
       const b = list[i];
       if ((b.nextAttemptAt || 0) > t) {
         remaining.push(b);
@@ -171,6 +180,7 @@ export function sendLocationPoints(
       }
       // drop: this batch can never succeed; go on with the next.
     }
+    if (stale()) return out; // signed out during the requests: the wipe already cleared storage
     await saveLocationBatches(remaining, storage);
     out.pending = remaining.length;
     return out;
