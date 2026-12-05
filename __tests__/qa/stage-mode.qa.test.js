@@ -388,10 +388,10 @@ describe("QA 0029-v2 F1: strict same-origin authority guard", () => {
     expect(isSameApiOrigin(httpProd, STAGE)).toBe(false);
     expect(isProductionApiHost(httpProd)).toBe(true);
     expect(() => resolveApiUrl(httpProd)).toThrow(/must not contact production/);
-    // http://stage-api is not production, so assertUrlAllowed does not throw,
-    // but it is not same-origin with the https stage origin and must not get a token.
+    // 0033 (e319d6f): the Info residual is closed. http://stage-api is not production but
+    // assertUrlAllowed now throws on a non-https stage origin; it still gets no token.
     expect(isProductionApiHost(httpStage)).toBe(false);
-    expect(assertUrlAllowedForEnvironment(httpStage)).toBe(httpStage);
+    expect(() => assertUrlAllowedForEnvironment(httpStage)).toThrow(/non-https stage origin/);
     expect(isSameApiOrigin(httpStage, getApiBaseUrl())).toBe(false);
   });
 
