@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
 import { Navigation } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { normalizeJobStatus } from "@/utils/jobStatusActions";
 
 export function ActionButtons({
   statusActions,
@@ -17,7 +18,7 @@ export function ActionButtons({
 
   const showOnTheWayButton =
     !!onNotifyOnTheWay &&
-    (job?.status === "pending" || job?.status === "scheduled");
+    ["pending", "assigned", "scheduled"].includes(normalizeJobStatus(job?.status));
 
   if (statusActions.length === 0 && !showOnTheWayButton) {
     console.log(
@@ -41,7 +42,7 @@ export function ActionButtons({
         borderTopColor: "#E5E7EB",
       }}
     >
-      {/* Notify Customer Button - shown only for pending/scheduled jobs */}
+      {/* Notify Customer Button - shown for pending/assigned/scheduled jobs */}
       {showOnTheWayButton && (
         <TouchableOpacity
           onPress={onNotifyOnTheWay}

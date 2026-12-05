@@ -184,7 +184,7 @@ describe("view-only UI", () => {
     expect(job).toMatch(/canCapture=\{caps\.captureSignature\}/);
     expect(job).toMatch(/readOnly=\{!caps\.editChecklist\}/);
     expect(job).toMatch(/caps\.editLineItems &&/);
-    expect(job).toMatch(/caps\.notifyOnWay && mockOnlyRoutesEnabled\(\)/);
+    expect(job).toMatch(/caps\.notifyOnWay && notifyOnWayEnabled\(\)/);
     expect(job).toMatch(/enabled: caps\.clockInOut/);
     const layout = read("src/app/(tabs)/_layout.jsx");
     expect(layout).toMatch(/useLocationTracking\(null, isClockedIn && caps\.gpsTracking\)/);

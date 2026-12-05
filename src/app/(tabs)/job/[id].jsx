@@ -2,8 +2,8 @@ import { View, ScrollView, RefreshControl, Alert } from "react-native";
 import { v1, isJobClosedStatus } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import { useLocalSearchParams } from "expo-router";
-import { useMemo, useState, useEffect } from "react";
+import { useLocalSearchParams, router } from "expo-router";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import useUser from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
@@ -34,19 +34,21 @@ import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
 import {
   EQUIPMENT_AI_ENABLED,
   PDF_DOWNLOAD_ENABLED,
   mockOnlyRoutesEnabled,
+  notifyOnWayEnabled,
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { canStartJob, isUnassignedJob } from "@/utils/roleCapabilities";
 import { useAuthStore } from "@/utils/auth/store";
+import { queryClockStatus, clockedOutSession, CLOCK_IN } from "@/utils/workSession";
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams();
@@ -91,7 +93,13 @@ export default function JobDetailScreen() {
     enabled: caps.clockInOut,
     refetchInterval: 15_000,
   });
-  const isClockedIn = !!workStatusQuery.data?.isClockedIn;
+  const queryClient = useQueryClient();
+  const markClockedOut = useCallback(
+    () => queryClient.setQueryData(["work-status"], (prev) => clockedOutSession(prev)),
+    [queryClient],
+  );
+  const clockStatus = queryClockStatus(workStatusQuery);
+  const isClockedIn = clockStatus === CLOCK_IN;
 
   // Add offline sync functionality
   const {
@@ -156,11 +164,15 @@ export default function JobDetailScreen() {
     job,
     fetchJobDetail,
     officeStart
-      ? { isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
+      ? { officeStart: true, isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
       : {
           startTimer,
           stopTimer,
           isClockedIn,
+          clockStatus,
+          refetchWorkStatus: workStatusQuery.refetch,
+          markClockedOut,
+          onClockInRequired: () => router.push("/(tabs)/home"),
           isOnline,
           queueChecklistUpdate,
           onChecklistReadOnly: () => setChecklistLocked(true),
@@ -252,16 +264,18 @@ export default function JobDetailScreen() {
   const statusActions = useMemo(() => {
     if (!job) return [];
     // Only offer the status actions this role's API permissions allow (view-only roles get none).
-    // Dispatch Manager / Admin: Start (only) on an UNASSIGNED job. canStartJob fails closed when the
-    // role, user id or assignee data is missing. Roles with startPauseJob keep today's behaviour
-    // (their list is assigned-only); #25 (d2ca576) owns the assignee-only Start for those roles.
-    const startUnassigned = officeStart;
-    return getStatusActions(job, checklist, updateJobStatus).filter((a) => {
+    // Start Job is decided in getStatusActions by canStartJob (role, user id and assignee_ids; fails
+    // closed): assignees, plus Admin / Dispatch Manager on unassigned jobs. Complete needs
+    // completeJob; Pause and Restart need startPauseJob.
+    return getStatusActions(job, checklist, updateJobStatus, {
+      userId: me?.id ?? user?.id,
+      role: me?.role,
+    }).filter((a) => {
+      if (a.label === "Start Job") return true;
       if (a.label === "Complete Job") return caps.completeJob;
-      if (caps.startPauseJob) return true;
-      return a.label === "Start Job" && startUnassigned;
+      return caps.startPauseJob;
     });
-  }, [job, checklist, updateJobStatus, caps.completeJob, caps.startPauseJob, officeStart]);
+  }, [job, checklist, updateJobStatus, me?.id, me?.role, user?.id, caps.completeJob, caps.startPauseJob]);
 
   const handleAddInventory = () => {
     setShowInventoryScanner(true);
@@ -684,7 +698,7 @@ export default function JobDetailScreen() {
         statusActions={statusActions}
         updating={updating}
         onNotifyOnTheWay={
-          caps.notifyOnWay && mockOnlyRoutesEnabled()
+          caps.notifyOnWay && notifyOnWayEnabled()
             ? handleOpenOnTheWayModal
             : undefined
         }

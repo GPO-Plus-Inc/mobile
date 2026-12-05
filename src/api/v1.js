@@ -789,13 +789,13 @@ export function createV1Api(
     completeJob: (id) =>
       call(`/v1/jobs/${jid(id)}/complete`, { method: "POST" }),
     // `completed` goes to /complete so server-side proof checks cannot be skipped.
-    updateJobStatus(id, { status, actual_start, actual_end, notes }) {
+    updateJobStatus(id, { status, actual_start, actual_end, notes }, opts = {}) {
       if (status === "completed") return api.completeJob(id);
       const body = { status };
       if (actual_start !== undefined) body.actual_start = actual_start;
       if (actual_end !== undefined) body.actual_end = actual_end;
       if (notes !== undefined) body.notes = notes;
-      return call(`/v1/jobs/${jid(id)}`, { method: "PUT", body });
+      return call(`/v1/jobs/${jid(id)}`, { method: "PUT", body, ...opts });
     },
 
     // --- proof of work

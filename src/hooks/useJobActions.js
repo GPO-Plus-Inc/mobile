@@ -10,6 +10,10 @@ import {
   errorCodeOf,
 } from "@/api/v1";
 import { isNetworkError } from "@/utils/offlineCapture";
+import { CLOCK_OUT, CLOCK_UNKNOWN, CLOCK_IN } from "@/utils/workSession";
+import { isNotClockedInResult, showClockInPrompt } from "@/utils/clockInPrompt";
+
+const REFETCH_AFTER_REJECT = new Set([403, 404, 409, 422]);
 
 // Start refusals that must not be retried or replayed (Prism API #44 planned contract).
 export function isFinalStartRefusal(response) {
@@ -33,8 +37,13 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     startTimer,
     stopTimer,
     isClockedIn,
+    clockStatus,
+    refetchWorkStatus,
+    markClockedOut,
+    onClockInRequired,
     isOnline,
     queueChecklistUpdate,
+    officeStart, // Admin / Dispatch Manager starting an UNASSIGNED job: no clock-in gate, no timer (#29)
     onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
   } = controls;
 
@@ -42,13 +51,30 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     async (newStatus) => {
       if (!job) return;
 
-      // Require clock-in before starting a job
-      if (newStatus === "in_progress" && isClockedIn === false) {
-        Alert.alert(
-          "Clock In Required",
-          "Please clock in from the Home screen before starting a job.",
-        );
-        return;
+      // Require clock-in before starting a job. The state comes from GET /v1/work-sessions
+      // (isClockedIn). Only an explicit isClockedIn === false is "Clock In Required"; a missing or
+      // malformed answer (route not served, offline, error) is unknown, not clocked out.
+      if (newStatus === "in_progress" && !officeStart) {
+        // Fail closed: only an explicit "in" starts a job. Callers that pass just the boolean
+        // map true -> in, false -> out; anything else is unknown, never clocked in.
+        const clock =
+          clockStatus ??
+          (isClockedIn === true ? CLOCK_IN : isClockedIn === false ? CLOCK_OUT : CLOCK_UNKNOWN);
+        if (clock === CLOCK_OUT) {
+          Alert.alert(
+            "Clock In Required",
+            "Please clock in from the Home screen before starting a job.",
+          );
+          return;
+        }
+        if (clock === CLOCK_UNKNOWN) {
+          Alert.alert(
+            "Can't check your clock-in status",
+            "Make sure you're clocked in on the Home screen, then try again.",
+          );
+          if (refetchWorkStatus) refetchWorkStatus();
+          return;
+        }
       }
 
       console.log("Updating job status from", job.status, "to", newStatus);
@@ -88,10 +114,36 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           try {
             await fetchJobDetail();
           } catch {}
+          if (refetchWorkStatus) refetchWorkStatus();
+          return;
+        }
+
+        if (!response.ok && isNotClockedInResult(response)) {
+          // 409 NOT_CLOCKED_IN: nothing changed on the server. Mark the cached state clocked out,
+          // refetch the job and the work session, and prompt to clock in. No retry, no queueing.
+          if (markClockedOut) markClockedOut();
+          try {
+            await fetchJobDetail();
+          } catch {
+            // the prompt below still explains it
+          }
+          if (refetchWorkStatus) refetchWorkStatus();
+          showClockInPrompt(onClockInRequired);
           return;
         }
 
         if (!response.ok) {
+          // Security N1: a rejected start (403/404/409/422: not assigned, cancelled, changed,
+          // not active) must not leave a stale Start button. Refetch the job (and the clock
+          // state) once; the write itself is never retried.
+          if (REFETCH_AFTER_REJECT.has(response.status)) {
+            try {
+              await fetchJobDetail();
+            } catch {
+              // the alert below still explains the rejection
+            }
+            if (refetchWorkStatus) refetchWorkStatus();
+          }
           const gaps = (response.data?.errorDetails || [])
             .map((d) => `• ${d.message}`)
             .join("\n");
@@ -152,7 +204,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired],
   );
 
   const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
