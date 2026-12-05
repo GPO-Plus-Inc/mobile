@@ -304,11 +304,12 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).not.toMatch(/\/v1/);
     expect(eas.build.production.env.EXPO_PUBLIC_API_BASE_URL).not.toMatch(/\/v1/);
     expect(app.expo.slug).toBe("prismplus-technician");
-    // Confirm the on-disk files match parent 0dd4147 (this PR must not touch them).
+    // Confirm the on-disk files match the PR base (this PR must not touch them). Was pinned to
+    // 0dd4147, which went stale once #29 changed app.json; now compares against mobile main d2f7a50.
     const { execFileSync } = require("child_process");
     const diff = execFileSync(
       "git",
-      ["diff", "0dd41476e0ccf1422a0a2f87d1b0ffdd65bc9c6f", "HEAD", "--", "eas.json", "app.json"],
+      ["diff", "d2f7a50", "HEAD", "--", "eas.json", "app.json"],
       { cwd: ROOT, encoding: "utf8" },
     );
     expect(diff).toBe("");
