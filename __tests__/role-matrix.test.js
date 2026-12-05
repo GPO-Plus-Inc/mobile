@@ -50,8 +50,15 @@ describe("exact-name allowlist", () => {
   });
 
   test("roles that were already allowed are unchanged", () => {
-    for (const r of ["Technician", "technician", "DSD Driver", "dsd_driver", "Admin", "Sales Manager", "Dispatcher", "Office Dispatcher"]) {
+    for (const r of ["Technician", "technician", "DSD Driver", "dsd_driver", "Admin", "Sales Manager"]) {
       expect(isStaffRole(r)).toBe(true);
+    }
+  });
+  test("legacy Office Dispatcher spellings are not API roles: locked out, never mapped to Dispatch Manager", () => {
+    for (const r of ["Office Dispatcher", "office dispatcher", "office_dispatcher", "office-dispatcher", "Dispatcher", "dispatcher"]) {
+      expect(isStaffRole(r)).toBe(false);
+      expect(normalizeRole(r)).not.toBe("dispatchManager");
+      expect(getRoleCapabilities(r)).toEqual(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, false])));
     }
   });
 });

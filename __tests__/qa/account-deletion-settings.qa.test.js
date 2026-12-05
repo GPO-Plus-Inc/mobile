@@ -25,7 +25,6 @@ const ROOT = path.join(__dirname, "../..");
 
 const ROLES = [
   ["Admin", ["Admin", "admin", "administrator"]],
-  ["Dispatch", ["Office Dispatcher", "office_dispatcher", "Dispatcher", "dispatcher"]],
   ["Technician", ["Technician", "technician", "tech"]],
   ["DSD Driver", ["DSD Driver", "dsd_driver", "dsd-driver", "dsd"]],
   ["Sales", ["Sales Manager", "sales_manager", "sales"]],
@@ -33,7 +32,8 @@ const ROLES = [
 // Security #5 / F8 (secfix): the role gate fails closed. "Billing" is not a seeded role (Spec 2.2), so it is
 // no longer treated as staff; the Settings screen itself still renders the Delete row for any user (see the
 // "unknown role" test below), and web deletion at prismplus.ai/delete-account covers a user the app gates out.
-const UNKNOWN_ROLES = ["Billing", "billing", "Billing Clerk", "something-new"];
+// Dec 4 (Grokbot ruling): "Office Dispatcher" / "dispatcher" are not API roles, so they are unknown too.
+const UNKNOWN_ROLES = ["Billing", "billing", "Billing Clerk", "something-new", "Office Dispatcher", "office_dispatcher", "Dispatcher", "dispatcher"];
 const text = (n) => { const o = []; const w = (x) => { if (typeof x === "string") o.push(x); else if (x && x.children) x.children.forEach(w); }; w(n); return o.join(""); };
 const hosts = (tree, id) => tree.root.findAll((n) => n.props && n.props.testID === id && typeof n.props.onPress === "function").slice(0, 1);
 const countText = (tree, s) => text(tree.toJSON()).split(s).length - 1;

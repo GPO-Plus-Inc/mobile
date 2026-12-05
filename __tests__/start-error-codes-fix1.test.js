@@ -11,7 +11,7 @@ jest.mock("expo-secure-store", () => ({
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
 import { isNotClockedInResult } from "../src/utils/clockInPrompt";
 import { describeNotifyFailure } from "../src/components/JobDetail/OnTheWayModal";
-import { notClockedInDrops, processQueue, createOperation } from "../src/api/offlineQueue";
+import { processQueue, createOperation } from "../src/api/offlineQueue";
 
 const shapes = (status, code) => [
   { ok: false, status, data: { errorCode: code } },
@@ -32,11 +32,12 @@ test("notify-on-way 409 INTEGRATION_NOT_CONFIGURED is described the same in ever
   expect(c).toEqual(a);
 });
 
-test("a replayed Start answered with a bare { code: 'NOT_CLOCKED_IN' } is a clock-in drop", async () => {
+test("Security #31 I1: a leftover job_status op is dropped unsent, whatever the server would answer", async () => {
   const session = { user_id: "u", org_id: "o" };
   const op = createOperation({ type: "job_status", data: { jobId: "j1", status: "in_progress" } }, 1, { id: "u", organizationId: "o" });
   const api = { updateJobStatus: jest.fn(async () => ({ ok: false, status: 409, data: { code: "NOT_CLOCKED_IN" } })) };
   const out = await processQueue({ ops: [op], api, deps: { now: () => 10 }, session });
-  expect(api.updateJobStatus).toHaveBeenCalledTimes(1);
-  expect(notClockedInDrops(out.dropped)).toHaveLength(1);
+  expect(api.updateJobStatus).not.toHaveBeenCalled();
+  expect(out.dropped).toHaveLength(1);
+  expect(out.remaining).toEqual([]);
 });

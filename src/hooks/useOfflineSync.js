@@ -9,15 +9,12 @@ import {
   ensureKeys,
   processQueue,
   coalesceChecklistOps,
-  notClockedInDrops,
   ownerFromProfile,
   apiOrigin,
   OWNER_MISMATCH,
 } from "@/api/offlineQueue";
 import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
-import { showClockInPrompt } from "@/utils/clockInPrompt";
-import { router } from "expo-router";
 import { apiClient } from "@/api";
 import { getApiBaseUrl } from "@/api/config";
 import {
@@ -321,10 +318,6 @@ export function useOfflineSync() {
         STORAGE_KEYS.LAST_SYNC_TIME,
         now.toISOString(),
       );
-
-      if (notClockedInDrops(dropped).length > 0) {
-        showClockInPrompt(() => router.push("/(tabs)/home"));
-      }
 
       if (signedOut) {
         await apiClient.forceSignOut();
