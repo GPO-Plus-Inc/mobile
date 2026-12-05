@@ -111,7 +111,7 @@ describe("strict request bodies (v1.2.1)", () => {
         "POST /v1/jobs/j1/time-tracking ["action"]",
         "POST /v1/jobs/j1/time-tracking ["action","notes"]",
         "POST /v1/location ["accuracy","batteryMode","jobId","latitude","longitude","timestamp"]",
-        "POST /v1/location-batches {"points":[["accuracy","latitude","longitude","timestamp"]]}",
+        "POST /v1/location-batches {"points":[["accuracy","batteryMode","latitude","longitude","timestamp"]]}",
         "POST /v1/jobs/j1/activity-log ["activityType","description","durationSeconds","locationData","metadata"]",
         "POST /v1/jobs/j1/line-items ["barcode","quantity"]",
         "POST /v1/jobs/j1/line-items/bulk {"items":[["description","inventoryItemId","quantity"]]}",

@@ -15,6 +15,7 @@ import {
   validateSignature,
   normalizePhotoType,
 } from "@/utils/uploadRules";
+import { toBatteryMode } from "@/utils/locationBattery";
 
 const WORK_ACTIONS = {
   clock_in: "/v1/clock-in",
@@ -38,6 +39,12 @@ export const BODY_FIELDS = {
 export const CELL_ID_RE = /^r\d+c\d+$/;
 export const CELL_STATUSES = ["pending", "done", "issue"];
 export const MAX_CELL_NOTE = 500;
+
+// A location point for the wire: spec fields only, and batteryMode always the
+// contract string ("balanced" | "high" | "low", default "balanced"), never a boolean.
+export function locationPoint(p) {
+  return { ...pickFields(p, BODY_FIELDS.location), batteryMode: toBatteryMode(p?.batteryMode) };
+}
 
 export function pickFields(obj, keys) {
   const out = {};
@@ -941,16 +948,19 @@ export function createV1Api(
     getUserTimeEntries: (userId, { from, to } = {}) =>
       call(`/v1/users/${jid(userId)}/time-entries${dayRange(from, to)}`),
 
-    // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
+    // --- GPS (accepted only while clocked in).
+    // postLocationBatch is the route the app uses: 409 NOT_CLOCKED_IN, 401 for a user who is
+    // no longer Active, Idempotency-Key required. postLocation (legacy /v1/location: 400
+    // "User not clocked in", no code) is kept for the API surface only; nothing calls it.
     postLocation(point, opts = {}) {
-      const body = pickFields(point, BODY_FIELDS.location);
+      const body = locationPoint(point);
       return call("/v1/location", { method: "POST", body, ...opts });
     },
     postLocationBatch: (points, opts = {}) =>
       call("/v1/location-batches", {
         method: "POST",
         body: {
-          points: (points || []).map((p) => pickFields(p, BODY_FIELDS.location)),
+          points: (points || []).map(locationPoint),
         },
         ...opts,
       }),

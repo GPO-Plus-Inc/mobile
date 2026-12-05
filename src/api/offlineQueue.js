@@ -100,7 +100,8 @@ export function classify(result) {
   if (result.ok) return "ok";
   if (s === 401) return "signout";
   if (s === 429 || s === 408 || s >= 500) return "retry";
-  // 404, 409 (incl. NOT_CLOCKED_IN on location, IDEMPOTENCY_CONFLICT),
+  // 404, 409 (incl. NOT_CLOCKED_IN on location, IDEMPOTENCY_CONFLICT), 400 (legacy
+  // "User not clocked in"),
   // 422 and any other 4xx can never succeed on replay.
   return "drop";
 }
@@ -170,7 +171,13 @@ export async function executeOperation(op, api, deps) {
   const d = op.data || {};
   switch (op.type) {
     case "location_update":
-      return api.postLocation(d, key);
+      // Contract #44 v3: replayed as a one-point batch on /v1/location-batches with the op's
+      // stable Idempotency-Key. The point's timestamp falls back to when it was queued, so the
+      // body is identical on every replay (the server hashes key + body).
+      return api.postLocationBatch(
+        [{ ...d, timestamp: d.timestamp || op.timestamp }],
+        key,
+      );
     case "time_tracking":
       if (!d.jobId || !d.action) return bad("Missing jobId or action");
       return api.timerAction(d.jobId, d.action, d.notes || "", key);

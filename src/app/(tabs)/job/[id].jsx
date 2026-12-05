@@ -241,7 +241,7 @@ export default function JobDetailScreen() {
     try {
       if (isOnline) {
         // Send immediately if online
-        const response = await v1.postLocation(locationData);
+        const response = await v1.postLocationBatch([locationData]);
 
         if (!response.ok) {
           throw new Error("Failed to update location");

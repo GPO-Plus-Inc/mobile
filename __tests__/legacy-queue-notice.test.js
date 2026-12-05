@@ -25,7 +25,7 @@ jest.mock("../src/api/v1", () => {
     ...actual,
     v1: {
       headMe: jest.fn(async () => ({ status: 200 })),
-      postLocation: jest.fn(ok),
+      postLocationBatch: jest.fn(ok),
       timerAction: jest.fn(ok),
       createActivity: jest.fn(ok),
       presignUpload: jest.fn(ok),
@@ -54,7 +54,7 @@ const USER_A = { id: "uA", organizationId: "org1", role: "technician" };
 const USER_B = { id: "uB", organizationId: "org1", role: "technician" };
 const QUEUE_KEY = "offlineSync_pendingOperations";
 const mutatingCalls = () =>
-  ["postLocation", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature"]
+  ["postLocationBatch", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature"]
     .reduce((n, k) => n + v1[k].mock.calls.length, 0);
 
 let ref, tree, warn;
