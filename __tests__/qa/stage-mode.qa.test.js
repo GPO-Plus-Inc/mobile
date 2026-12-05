@@ -100,16 +100,28 @@ afterEach(() => {
   }
 });
 
+// QA 0039 (#33 L-2): whole-line comments (// ..., /* ..., * ...) are documentation, not a reachable
+// URL, so they are exempt. Any code line, including one with a trailing comment, is still checked.
+function codeOnly(text) {
+  return text.split("\n").filter((l) => !/^\s*(\/\/|\/\*|\*)/.test(l)).join("\n");
+}
+
 describe("QA stage-mode: anchored //api.prismplus.ai is not reachable from stage", () => {
   test("no src file other than environments.js contains //api.prismplus.ai", () => {
     const hits = [];
     for (const file of walkFiles(path.join(ROOT, "src"))) {
       const rel = path.relative(ROOT, file);
       if (rel === "src/api/environments.js") continue;
-      const text = fs.readFileSync(file, "utf8");
+      const text = codeOnly(fs.readFileSync(file, "utf8"));
       if (ANCHORED_PROD.test(text)) hits.push(rel);
     }
     expect(hits).toEqual([]);
+  });
+
+  test("the comment-line exemption still catches the literal in code", () => {
+    expect(ANCHORED_PROD.test(codeOnly('const u = "https://api.prismplus.ai/v1";'))).toBe(true);
+    expect(ANCHORED_PROD.test(codeOnly('  fetch("//api.prismplus.ai/x"); // note'))).toBe(true);
+    expect(ANCHORED_PROD.test(codeOnly("  // see //api.prismplus.ai/...\n   * //api.prismplus.ai\n"))).toBe(false);
   });
 
   test("environments.js holds the production origin only as the named map entry", () => {
