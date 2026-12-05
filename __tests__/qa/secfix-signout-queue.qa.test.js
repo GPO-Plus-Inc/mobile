@@ -21,7 +21,7 @@ jest.mock("../../src/api/v1", () => {
   const actual = jest.requireActual("../../src/api/v1");
   const ok = async () => ({ ok: true, status: 200, data: {} });
   return { ...actual, v1: {
-    headMe: jest.fn(async () => ({ status: 200 })), postLocation: jest.fn(ok), timerAction: jest.fn(ok), createActivity: jest.fn(ok),
+    headMe: jest.fn(async () => ({ status: 200 })), postLocationBatch: jest.fn(ok), timerAction: jest.fn(ok), createActivity: jest.fn(ok),
     presignUpload: jest.fn(ok), createAttachment: jest.fn(ok), createSignature: jest.fn(ok), updatePlanogramCell: jest.fn(ok), createDocument: jest.fn(ok),
   } };
 });
@@ -44,7 +44,7 @@ const DOCS = "file:///data/user/0/app/files/";
 const QUEUE_KEY = "offlineSync_pendingOperations";
 const A = { id: "uA", organizationId: "org1", role: "technician" };
 const B = { id: "uB", organizationId: "org1", role: "technician" };
-const ALL_API = ["postLocation", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature", "updatePlanogramCell", "createDocument"];
+const ALL_API = ["postLocationBatch", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature", "updatePlanogramCell", "createDocument"];
 const apiCalls = () => ALL_API.reduce((n, k) => n + v1[k].mock.calls.length, 0);
 const signInAs = (u) => useAuthStore.setState({ isReady: true, isAuthenticated: true, user: u });
 const stored = async () => JSON.parse((await AsyncStorage.getItem(QUEUE_KEY)) || "[]");
@@ -250,7 +250,7 @@ describe("QA 0031 (B) queued ops from before the change (no owner) are dropped s
     const a1 = OWNED(A, { idempotencyKey: "key-a1-00000001", data: { latitude: 1, longitude: 1, jobId: "j1" } });
     const a2 = OWNED(A, { idempotencyKey: "key-a2-00000002", data: { latitude: 2, longitude: 2, jobId: "j1" } });
     const r = await processQueue({ ops: [LEGACY("location_update", { latitude: 9, longitude: 9, jobId: "j1" }), a1, LEGACY("time_tracking", { jobId: "j1", action: "stop" }), OWNED(B), a2], api: v1, deps, session });
-    expect(v1.postLocation.mock.calls.map((c) => c[1].idempotencyKey)).toEqual(["key-a1-00000001", "key-a2-00000002"]);
+    expect(v1.postLocationBatch.mock.calls.map((c) => c[1].idempotencyKey)).toEqual(["key-a1-00000001", "key-a2-00000002"]);
     expect(v1.timerAction).not.toHaveBeenCalled();
     expect(r.done).toHaveLength(2);
     expect(r.dropped).toHaveLength(3);
@@ -339,7 +339,7 @@ describe("QA 0031 (B) queued ops from before the change (no owner) are dropped s
       v1.headMe.mockImplementation(async () => ({ status: 200 }));
       await act(async () => { await h.current.forceSync(); });
       await act(async () => { await h.current.syncWhenOnline(); });
-      expect(v1.postLocation).toHaveBeenCalledTimes(1);
+      expect(v1.postLocationBatch).toHaveBeenCalledTimes(1);
       expect(v1.timerAction).not.toHaveBeenCalled(); expect(v1.presignUpload).not.toHaveBeenCalled();
       expect(await stored()).toEqual([]);
     });
