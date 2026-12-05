@@ -4,16 +4,17 @@
 //
 // The task only forwards points to POST /v1/location-batches with the session Bearer
 // (never stored here). The server accepts points only while clocked in and returns
-// 409 NOT_CLOCKED_IN otherwise; points that fail are not queued (breadcrumbs only).
+// 409 NOT_CLOCKED_IN otherwise. A batch that fails for a retryable reason is kept for the
+// signed-in owner and retried with the same Idempotency-Key (utils/locationBatchBuffer).
 // A 401 (user no longer Active) or 409 NOT_CLOCKED_IN (contract #44 v3) stops the task:
 // see utils/locationStop.
 // Nothing is logged except counts and status codes (no coordinates, no ids).
 import * as TaskManager from "expo-task-manager";
 import { BACKGROUND_LOCATION_TASK } from "@/constants/location";
 import { v1 } from "@/api/v1";
-import { newIdempotencyKey } from "@/api/client";
 import { readBatteryMode, toBatteryMode } from "@/utils/locationBattery";
-import { locationStopReason, stopLocationForRefusal } from "@/utils/locationStop";
+import { stopLocationForRefusal } from "@/utils/locationStop";
+import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 
 const MAX_POINTS = 100; // contract: 1..100 points per batch
 
@@ -41,24 +42,25 @@ export async function handleBackgroundLocation({ data, error } = {}, api = v1) {
   }
   const points = toPoints(data?.locations, await readBatteryMode());
   if (points.length === 0) return { sent: 0 };
-  try {
-    const res = await api.postLocationBatch(points, { idempotencyKey: newIdempotencyKey() });
-    if (!res?.ok) {
-      console.warn(`[bg-location] batch rejected (status ${res?.status})`);
-      // 401 (deactivated user / session gone; the API client has already signed the user out)
-      // or 409 NOT_CLOCKED_IN: stop collecting, never retry.
-      const stop = locationStopReason(res);
-      if (stop) {
-        await stopLocationForRefusal(stop);
-        return { sent: 0, status: res.status, stopped: stop };
-      }
-      return { sent: 0, status: res?.status };
-    }
-    return { sent: points.length };
-  } catch {
-    console.warn("[bg-location] batch failed (network)");
-    return { sent: 0, network: true };
+  // Each batch is saved with one Idempotency-Key and retried with that same key and body
+  // (utils/locationBatchBuffer); without a known owner it is sent once and never stored.
+  const res = await sendLocationPoints(points, { api });
+  if (res.stopped) {
+    // 401 (deactivated user / session gone; the API client has already signed the user out)
+    // or 409 NOT_CLOCKED_IN: stop collecting, never retry. Saved batches were cleared.
+    console.warn(`[bg-location] batch rejected (status ${res.status})`);
+    await stopLocationForRefusal(res.stopped);
+    return { sent: res.sent, status: res.status, stopped: res.stopped };
   }
+  if (res.network) {
+    console.warn("[bg-location] batch failed (network)");
+    return { sent: res.sent, network: true, pending: res.pending };
+  }
+  if (res.status) {
+    console.warn(`[bg-location] batch rejected (status ${res.status})`);
+    return { sent: res.sent, status: res.status, pending: res.pending };
+  }
+  return { sent: res.sent, pending: res.pending };
 }
 
 if (!TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {

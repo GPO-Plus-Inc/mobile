@@ -13,6 +13,7 @@ import { clearOfflineStorage, clearJobCaches } from "@/api/offlineStorage";
 import { bumpSessionEpoch, notifySessionReset } from "@/utils/sessionReset";
 import { isDeletionAttemptInFlight, readDeletionMarker } from "@/utils/pendingDeletion";
 import { deleteQueuedFiles } from "@/utils/wipeLocalData";
+import { clearLocationBatches } from "@/utils/locationBatchBuffer";
 
 export async function clearUserDataOnSignOut() {
   const result = { held: false, failed: [] };
@@ -40,6 +41,7 @@ export async function clearUserDataOnSignOut() {
     ["queuedFiles", deleteQueuedFiles],
     ["offlineStorage", () => clearOfflineStorage()],
     ["jobCaches", () => clearJobCaches()],
+    ["locationBatches", () => clearLocationBatches()],
   ];
   for (const [name, run] of steps) {
     try {

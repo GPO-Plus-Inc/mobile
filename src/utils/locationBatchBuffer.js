@@ -1,0 +1,178 @@
+// Pending GPS batches for retry with a STABLE Idempotency-Key (contract #44 v3, API 49bb3290).
+//
+// POST /v1/location-batches requires an Idempotency-Key header (8-128 chars of A-Z a-z 0-9 . _ : -,
+// utils/idempotency.readKey). The server stores the first answer per {org, user, key} together with
+// a hash of the body: a retry with the same key and the same body stores nothing again and replays
+// that answer; the same key with a different body is 409 IDEMPOTENCY_CONFLICT; a retry while the
+// first is still running is 409 IDEMPOTENCY_IN_PROGRESS. The body is a strict schema, so there is no
+// batch id field: the header IS the batch id.
+//
+// So each batch gets its key once, is saved with it BEFORE the first send (a crash or kill mid-send
+// retries with the same key), and every retry sends the identical points with that key.
+//
+// Rules:
+//  - No identity, no queue: a batch is only saved when the signed-in owner {user_id, org_id, origin}
+//    is known. Without one it is sent once and never stored (headless runs with no session profile).
+//  - Owner bound: only the current owner's batches are sent; anyone else's are dropped unsent.
+//  - Retry (same key, same body): network error, 408, 429, 5xx, 409 IDEMPOTENCY_IN_PROGRESS.
+//    Bounded: MAX_BATCH_ATTEMPTS with backoff, at most MAX_PENDING_BATCHES kept (oldest dropped),
+//    and a batch older than 7 days is dropped (the server would skip its points anyway).
+//  - Stop (utils/locationStop): 401 or NOT_CLOCKED_IN clears every saved batch of that owner.
+//  - Any other 4xx (400, 403, 409 IDEMPOTENCY_CONFLICT, 422): that batch is dropped.
+// Nothing is logged except counts and status codes.
+import { newIdempotencyKey } from "@/api/client";
+import { apiOrigin, ownerFromProfile, ownerMatches } from "@/api/offlineQueue";
+import { getApiBaseUrl } from "@/api/config";
+import { errorCodeOf } from "@/api/errorCode";
+import { locationStopReason } from "@/utils/locationStop";
+
+export const LOCATION_BATCHES_KEY = "locationBatches:v1";
+export const MAX_PENDING_BATCHES = 20;
+export const MAX_BATCH_ATTEMPTS = 8;
+const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function batchBackoffMs(attempts) {
+  return Math.min(30_000 * 2 ** Math.max(0, attempts - 1), 30 * 60_000);
+}
+
+function defaultStorage() {
+  const mod = require("@react-native-async-storage/async-storage");
+  return mod.default || mod;
+}
+
+// Same identity as the offline queue (useOfflineSync.currentOwner): /v1/me profile + API origin.
+export function currentLocationOwner() {
+  try {
+    const { useAuthStore } = require("@/utils/auth/store");
+    const owner = ownerFromProfile(useAuthStore.getState().user);
+    if (!owner) return null;
+    const origin = apiOrigin(getApiBaseUrl);
+    return origin ? { ...owner, origin } : owner;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadLocationBatches(storage = defaultStorage()) {
+  try {
+    const raw = await storage.getItem(LOCATION_BATCHES_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveLocationBatches(list, storage) {
+  if (list.length === 0) await storage.removeItem(LOCATION_BATCHES_KEY);
+  else await storage.setItem(LOCATION_BATCHES_KEY, JSON.stringify(list));
+}
+
+// owner given: remove only that owner's batches. No owner: remove all (sign-out cleanup).
+export async function clearLocationBatches(owner = null, storage = defaultStorage()) {
+  if (!owner) {
+    await storage.removeItem(LOCATION_BATCHES_KEY);
+    return;
+  }
+  const list = await loadLocationBatches(storage);
+  await saveLocationBatches(list.filter((b) => !ownerMatches(b.owner, owner)), storage);
+}
+
+const RETRY_CODES = new Set(["IDEMPOTENCY_IN_PROGRESS"]);
+function verdict(res) {
+  if (res?.ok) return "ok";
+  if (locationStopReason(res)) return "stop";
+  const s = res?.status ?? 0;
+  if (s === 0 || s === 408 || s === 429 || s >= 500) return "retry";
+  if (RETRY_CODES.has(errorCodeOf(res))) return "retry";
+  return "drop";
+}
+
+// Serialize runs: two task wake-ups must not send the same batch at once.
+let chain = Promise.resolve();
+function serialized(fn) {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => {});
+  return run;
+}
+
+async function send(api, points, key) {
+  try {
+    return await api.postLocationBatch(points, { idempotencyKey: key });
+  } catch {
+    return { ok: false, status: 0, network: true };
+  }
+}
+
+/**
+ * Save `points` (if any) as a new batch for `owner`, then send every due batch of that owner, oldest
+ * first, each with its own saved key. Returns { sent, status, stopped, network, pending }.
+ */
+export function sendLocationPoints(
+  points,
+  { api, owner = currentLocationOwner(), storage = defaultStorage(), now = Date.now } = {},
+) {
+  return serialized(async () => {
+    const out = { sent: 0, pending: 0 };
+    const fresh = Array.isArray(points) && points.length > 0 ? points : null;
+
+    if (!ownerFromProfile(owner)) {
+      // No identity: send once with a fresh key, never stored.
+      if (!fresh) return out;
+      const res = await send(api, fresh, newIdempotencyKey());
+      if (res.ok) out.sent = fresh.length;
+      else {
+        out.status = res.status;
+        if (res.network) out.network = true;
+        const stop = locationStopReason(res);
+        if (stop) out.stopped = stop;
+      }
+      return out;
+    }
+
+    const t = now();
+    let list = await loadLocationBatches(storage);
+    // Anyone else's batches are dropped unsent; stale ones too.
+    list = list.filter((b) => ownerMatches(b.owner, owner) && t - (b.createdAt || 0) < MAX_AGE_MS);
+    if (fresh) {
+      list.push({ key: newIdempotencyKey(), owner, points: fresh, attempts: 0, nextAttemptAt: 0, createdAt: t });
+      if (list.length > MAX_PENDING_BATCHES) list = list.slice(-MAX_PENDING_BATCHES);
+    }
+    await saveLocationBatches(list, storage); // saved with its key BEFORE the first send
+
+    const remaining = [];
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if ((b.nextAttemptAt || 0) > t) {
+        remaining.push(b);
+        continue;
+      }
+      const res = await send(api, b.points, b.key);
+      const v = verdict(res);
+      if (v === "ok") {
+        out.sent += b.points.length;
+        continue;
+      }
+      out.status = res.status;
+      if (res.network) out.network = true;
+      if (v === "stop") {
+        out.stopped = locationStopReason(res);
+        await clearLocationBatches(owner, storage);
+        return out;
+      }
+      if (v === "retry") {
+        const attempts = (b.attempts || 0) + 1;
+        if (attempts < MAX_BATCH_ATTEMPTS) {
+          remaining.push({ ...b, attempts, nextAttemptAt: t + batchBackoffMs(attempts) });
+        }
+        // Keep order and don't hammer a failing server: later batches wait for the next run.
+        remaining.push(...list.slice(i + 1));
+        break;
+      }
+      // drop: this batch can never succeed; go on with the next.
+    }
+    await saveLocationBatches(remaining, storage);
+    out.pending = remaining.length;
+    return out;
+  });
+}
