@@ -92,17 +92,12 @@ describe("getVisibleStaffTabs", () => {
     ).toBe(false);
   });
 
-  it("gives dispatchers and admins office tabs, with scanner still behind dsd", () => {
-    const dispatcher = getVisibleStaffTabs({ role: "office dispatcher" });
-    expect(dispatcher).toMatchObject({
-      home: true,
-      jobs: true,
-      photos: true,
-      sales: false,
-      settings: true,
-      scanner: false,
-      schedule: false,
-    });
+  it("locks out the legacy dispatcher spellings (not an API role) and gives admins office tabs, with scanner still behind dsd", () => {
+    for (const role of ["office dispatcher", "Office Dispatcher", "dispatcher", "office_dispatcher", "Office-Dispatcher"]) {
+      const dispatcher = getVisibleStaffTabs({ role, dsdEnabled: true, permissions: ["photos.upload"] });
+      expect(Object.values(dispatcher).every((v) => v === false)).toBe(true);
+      expect(isStaffRole(role)).toBe(false);
+    }
     const admin = getVisibleStaffTabs({ role: "admin", dsdEnabled: true });
     expect(admin.scanner).toBe(true);
     expect(admin.sales).toBe(false);
@@ -142,7 +137,7 @@ describe("role UI gate fails closed (#5 / F8)", () => {
   });
   test("every known role and alias stays staff, and Schedule stays off", () => {
     const known = ["Technician", "tech", "DSD Driver", "dsd", "dsd-driver", "dsd_driver", "Sales Manager", "sales",
-      "Office Dispatcher", "dispatcher", "office_dispatcher", "Admin", "administrator", " Admin ", { name: "Admin" }];
+      "Admin", "administrator", " Admin ", { name: "Admin" }];
     for (const role of known) {
       expect(isStaffRole(role)).toBe(true);
       const t = getVisibleStaffTabs({ role, dsdEnabled: true, permissions: ["schedule.read"] });

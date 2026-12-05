@@ -39,12 +39,17 @@ function trimOrigin(url) {
 }
 
 /**
- * Strip embedded tab/CR/LF and trim. Used before classifying a URL.
+ * Strip embedded tab/CR/LF, then leading and trailing C0 controls and spaces (U+0000-U+0020, the way the
+ * WHATWG URL parser does; QA F4), then trim. Used before classifying a URL.
  * Backslashes are left in place so hasUnsafeAuthority can still see them.
  */
 export function stripUrlControls(url) {
   if (typeof url !== "string") return "";
-  return url.replace(/[\t\r\n]/g, "").trim();
+  return url
+    .replace(/[\t\r\n]/g, "")
+    .replace(/^[\u0000-\u0020]+/, "")
+    .replace(/[\u0000-\u0020]+$/, "")
+    .trim();
 }
 
 /**

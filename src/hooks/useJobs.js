@@ -15,12 +15,61 @@ import { getRoleCapabilities } from "@/utils/roleCapabilities";
 // On 403 SCOPE_NOT_ALLOWED, 400 or 422 (scope not shipped / not allowed) we fall back to the
 // assigned-only list, never to something wider. Other errors surface as errors.
 export const COMPANY_SCOPE_FALLBACK_STATUSES = Object.freeze([400, 403, 422]);
+// The result carries `scope`: the list that was actually SERVED ("company" or "assigned"), so callers
+// never file an assigned-only fallback under the company cache entry (Security F1).
 export async function fetchJobsPage({ companyScope, role, limit, offset }) {
   if (companyScope) {
     const r = await v1.listCompanyJobs({ date: "all", limit, offset });
-    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return r;
+    if (r.ok || !COMPANY_SCOPE_FALLBACK_STATUSES.includes(r.status)) return { ...r, scope: "company" };
+    // QA Low: not silent in development builds. No PII: status and error code only.
+    if (typeof __DEV__ !== "undefined" && __DEV__) {
+      console.warn(
+        `[jobs] company list refused (${r.status}${r.data?.errorCode ? ` ${r.data.errorCode}` : ""}); showing the assigned-only list`,
+      );
+    }
   }
-  return v1.listJobs({ date: "today", limit, offset, role });
+  const r = await v1.listJobs({ date: "today", limit, offset, role });
+  return { ...r, scope: "assigned" };
+}
+
+// Security F1: one cache entry per {user, org, API origin, view role, SERVED scope}. Company and
+// assigned lists never share an entry.
+export function jobsStorageKey({ user, origin, role, scope }) {
+  return jobCacheKey({
+    userId: user?.id,
+    orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
+    origin,
+    role: scope === "company" ? `${role}:company` : role,
+    date: scope === "company" ? "all" : "today",
+  });
+}
+
+export function jobsQueryKey({ user, origin, role, scope }) {
+  return [
+    "jobs",
+    user?.id ?? null,
+    user?.organizationId ?? user?.org_id ?? user?.organization_id ?? null,
+    origin ?? null,
+    role ?? null,
+    scope === "company" ? "company" : "assigned",
+  ];
+}
+
+// Keep the first copy of each job id (pages can overlap when the server list shifts between requests).
+export function dedupeJobsById(list) {
+  const seen = new Set();
+  const out = [];
+  for (const j of list || []) {
+    const id = j && j.id != null ? String(j.id) : null;
+    if (id === null) {
+      out.push(j);
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(j);
+  }
+  return out;
 }
 
 function intersect(a, b) {
@@ -36,7 +85,10 @@ function intersect(a, b) {
 export function useJobs(user) {
   const queryClient = useQueryClient();
   const { role } = useViewMode(); // "technician" | "dsd" | ...
-  const companyScope = getRoleCapabilities(user?.role).listCompanyJobs === true;
+  // QA Low: once the company scope fails on a later page, this hook stays assigned-only until a refresh,
+  // and page 1 is refetched as assigned-only (no mixed list types, gaps or duplicates).
+  const [companyFallback, setCompanyFallback] = useState(false);
+  const companyScope = getRoleCapabilities(user?.role).listCompanyJobs === true && !companyFallback;
 
   const [cached, setCached] = useState({ jobs: [], hasMore: false });
   const [extraPages, setExtraPages] = useState([]); // appended jobs from load more
@@ -45,15 +97,13 @@ export function useJobs(user) {
   // F6/N5: the key is bound to user, org and the ACTIVE API origin (PR #22: it can change at runtime
   // on the web preview), so the origin is read per render and is a dependency of the memo.
   const origin = apiOrigin(getApiBaseUrl);
-  const storageKey = useMemo(() => {
-    return jobCacheKey({
-      userId: user?.id,
-      orgId: user?.organizationId ?? user?.org_id ?? user?.organization_id,
-      origin,
-      role: companyScope ? `${role}:company` : role,
-      date: companyScope ? "all" : "today",
-    });
-  }, [user?.id, user?.organizationId, user?.org_id, user?.organization_id, origin, role, companyScope]);
+  const requestedScope = companyScope ? "company" : "assigned";
+  const orgId = user?.organizationId ?? user?.org_id ?? user?.organization_id;
+  // Preload reads only the REQUESTED scope's entry; writes go to the SERVED scope's entry.
+  const storageKey = useMemo(
+    () => jobsStorageKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope: requestedScope }),
+    [user?.id, orgId, origin, role, requestedScope],
+  );
 
   // Preload cached list for instant paint
   useEffect(() => {
@@ -63,12 +113,12 @@ export function useJobs(user) {
         const raw = await AsyncStorage.getItem(storageKey);
         if (raw && mounted) {
           const parsed = JSON.parse(raw);
-          setCached({ jobs: parsed?.jobs || [], hasMore: !!parsed?.hasMore });
+          setCached({ key: storageKey, jobs: parsed?.jobs || [], hasMore: !!parsed?.hasMore });
         } else if (mounted) {
-          setCached({ jobs: [], hasMore: false });
+          setCached({ key: storageKey, jobs: [], hasMore: false });
         }
       } catch (e) {
-        if (mounted) setCached({ jobs: [], hasMore: false });
+        if (mounted) setCached({ key: storageKey, jobs: [], hasMore: false });
       }
     })();
     return () => {
@@ -99,17 +149,20 @@ export function useJobs(user) {
   );
 
   const LIMIT = 25;
+  // Only paint a cached list that was read for THIS key (scope/owner), never one left from another key.
+  const cachedForKey = cached.key === storageKey;
+  const cachedJobs = cachedForKey ? cached.jobs : [];
 
   const query = useQuery({
-    queryKey: ["jobs", user?.id || null, role, companyScope ? "company" : "today"],
+    queryKey: jobsQueryKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope: requestedScope }),
     enabled: !!user,
     staleTime: 60_000, // 1 min
-    initialData: cached.jobs.length
-      ? { jobs: cached.jobs, hasMore: cached.hasMore }
+    initialData: cachedJobs.length
+      ? { jobs: cachedJobs, hasMore: cached.hasMore, scope: requestedScope }
       : undefined,
     queryFn: async () => {
       const epoch = getSessionEpoch();
-      const { ok, data, status } = await fetchJobsPage({
+      const { ok, data, status, scope } = await fetchJobsPage({
         companyScope,
         role,
         limit: LIMIT,
@@ -124,23 +177,23 @@ export function useJobs(user) {
       try {
         // F2: a sign-out while the request was in flight must not re-create the cache.
         if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) {
-          return { jobs: baseJobs, hasMore };
+          return { jobs: baseJobs, hasMore, scope };
         }
         await AsyncStorage.setItem(
-          storageKey,
+          jobsStorageKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope }),
           JSON.stringify({ jobs: baseJobs, hasMore }),
         );
       } catch {}
       // reset extra pages when base refreshes
       setExtraPages([]);
-      return { jobs: baseJobs, hasMore };
+      return { jobs: baseJobs, hasMore, scope };
     },
     select: (result) => result, // keep shape { jobs, hasMore }
     retry: 1,
   });
 
-  const baseJobs = query.data?.jobs || cached.jobs || [];
-  const baseHasMore = query.data?.hasMore ?? cached.hasMore ?? false;
+  const baseJobs = query.data?.jobs || cachedJobs || [];
+  const baseHasMore = query.data?.hasMore ?? (cachedForKey ? cached.hasMore : false) ?? false;
 
   // Load more handler — fetch subsequent pages and append
   const loadMore = useCallback(async () => {
@@ -149,26 +202,36 @@ export function useJobs(user) {
       setLoadingMore(true);
       const currentCount =
         baseJobs.length + extraPages.reduce((n, p) => n + p.length, 0);
-      const { ok, data } = await fetchJobsPage({
-        companyScope,
+      // Page N uses the scope page 1 was SERVED with, so a page-1 fallback never pages the company list.
+      const baseScope = query.data?.scope ?? requestedScope;
+      const { ok, data, scope } = await fetchJobsPage({
+        companyScope: baseScope === "company",
         role,
         limit: LIMIT,
         offset: currentCount,
       });
       if (!ok) return;
+      if (scope !== baseScope) {
+        // Company scope failed after page 1: drop the extra pages and refetch from page 1 as
+        // assigned-only (the query key changes, so react-query loads page 1 again).
+        setExtraPages([]);
+        setCompanyFallback(true);
+        return;
+      }
       const newPage = filterByType(data?.jobs || []);
       setExtraPages((prev) => [...prev, newPage]);
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, baseJobs.length, extraPages, role, filterByType, companyScope]);
+  }, [loadingMore, baseJobs.length, extraPages, role, filterByType, query.data?.scope, requestedScope]);
 
   const jobs = useMemo(() => {
-    return [...(baseJobs || []), ...extraPages.flat()];
+    return dedupeJobsById([...(baseJobs || []), ...extraPages.flat()]);
   }, [baseJobs, extraPages]);
 
   const onRefresh = useCallback(() => {
     setExtraPages([]);
+    setCompanyFallback(false); // a manual refresh may try the company scope again
     queryClient.invalidateQueries({ queryKey: ["work-status"] });
     return query.refetch();
   }, [queryClient, query]);
@@ -195,7 +258,7 @@ export function useJobs(user) {
 
   return {
     jobs,
-    loading: query.isLoading && !cached.jobs.length,
+    loading: query.isLoading && !cachedJobs.length,
     refreshing: query.isFetching,
     onRefresh,
     nextJob,

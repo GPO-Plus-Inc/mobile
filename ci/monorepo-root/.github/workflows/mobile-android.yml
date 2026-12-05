@@ -14,12 +14,7 @@
 # The step-level GitHub Actions env line can be swapped for the Origin CI
 # equivalent when the workflow runs on Depot or Buildkite.
 #
-# TODO (Security N4, needs Bryan later): before EXPO_TOKEN exists as a CI
-# secret, create the mobile-android-production environment with required
-# reviewers and a main-only deployment branch policy, and store EXPO_TOKEN
-# as an environment secret on that environment, not a repository secret.
-# Otherwise a same-repo PR that edits this workflow could add a
-# secrets.EXPO_TOKEN reference to verify and exfiltrate it.
+# Security N4: the mobile-android-production environment exists, with EXPO_TOKEN as an environment secret (Platform, Dec 4).
 
 name: Mobile Android
 

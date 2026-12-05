@@ -27,10 +27,6 @@ const ROLE_ALIASES = {
   sales: "sales manager",
   sales_manager: "sales manager",
   "sales-manager": "sales manager",
-  "office dispatcher": "office dispatcher",
-  dispatcher: "office dispatcher",
-  "office_dispatcher": "office dispatcher",
-  "office-dispatcher": "office dispatcher",
   admin: "admin",
   administrator: "admin",
 };
@@ -48,13 +44,23 @@ const EXACT_ROLES = Object.freeze({
 const DEFAULT_TABS_BY_ROLE = {
   technician: ["home", "jobs", "photos", "settings"],
   "dsd driver": ["home", "jobs", "photos", "settings", "scanner"],
-  "sales manager": ["home", "jobs", "sales", "settings"],
-  "office dispatcher": ["home", "jobs", "photos", "sales", "settings"],
+  // Legacy roles, view-only since Dec 4 (QA Low; see roleCapabilities.js LEGACY_VIEW_ONLY).
+  "sales manager": ["home", "jobs", "settings"],
+  // "Office Dispatcher" / "dispatcher" are NOT API roles (the manual's "Office dispatcher" is the seed
+  // Dispatch Manager). Since Dec 4 they have no entry here, so they fail closed to the lockout screen like
+  // any unknown role. They are never mapped to Dispatch Manager (exact-match rule).
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
   // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
   dispatchManager: ["home", "jobs", "settings"],
   billingManager: ["home", "jobs", "settings"],
 };
+
+// View-only roles (QA Low / Security R3): their tabs are exactly DEFAULT_TABS_BY_ROLE. /v1/me permission
+// strings (photos.*, dsd.*, scanner.*, sales.*) never ADD a tab for them, because those tabs only lead to
+// writes the role may not make (see roleCapabilities.js; a test keeps the two lists in step).
+export const VIEW_ONLY_ROLES = Object.freeze(
+  new Set(["dispatchManager", "billingManager", "sales manager"]),
+);
 
 // Fail closed: only roles in DEFAULT_TABS_BY_ROLE are staff. A missing, empty,
 // unknown or inactive role string (for example "Inactive", "pending") shows no
@@ -136,13 +142,14 @@ export function getVisibleStaffTabs({
     visible[name] = true;
   }
 
-  if (hasPermission(permissions, ["sales"])) {
+  const permissionTabs = !VIEW_ONLY_ROLES.has(normalized);
+  if (permissionTabs && hasPermission(permissions, ["sales"])) {
     visible.sales = true;
   }
-  if (hasPermission(permissions, ["photos"])) {
+  if (permissionTabs && hasPermission(permissions, ["photos"])) {
     visible.photos = true;
   }
-  if (hasPermission(permissions, ["dsd", "scanner"])) {
+  if (permissionTabs && hasPermission(permissions, ["dsd", "scanner"])) {
     visible.scanner = true;
   }
 

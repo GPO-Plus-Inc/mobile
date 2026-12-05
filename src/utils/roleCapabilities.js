@@ -45,8 +45,15 @@ const DISPATCH_MANAGER = freeze({ ...none(), viewJobs: true, listCompanyJobs: tr
 // job.view only: every job write, clock-in and GPS call would be 403.
 const BILLING_MANAGER = freeze({ ...none(), viewJobs: true });
 
-// Roles that existed before the Dispatch/Billing decision keep their current behaviour (unchanged).
-const LEGACY_FULL = FIELD;
+// Legacy roles (QA Low, Dec 4): fail closed to VIEW-ONLY (assigned list, no actions) because nothing
+// authorizes field actions for them:
+//  - Sales Manager is an API seed role with job.view (+ client/estimate/account) but NO job.update(.assigned),
+//    attendance.clock or tracking.report, so every field write, clock-in and GPS call would be 403.
+//    Kept as staff (Home, Jobs, Settings) so existing users keep Sign out and Delete account.
+// Office Dispatcher ("dispatcher" spellings) is NOT an API seed role (the manual's "Office dispatcher" is the
+// seed Dispatch Manager), so it has no entry here: unknown role -> no capabilities -> lockout screen
+// (Grokbot ruling, Dec 4). Never mapped to Dispatch Manager.
+const LEGACY_VIEW_ONLY = freeze({ ...none(), viewJobs: true });
 // FIELD (technician / DSD) deliberately has startUnassignedJobs=false and listCompanyJobs=false.
 
 export const ROLE_CAPABILITIES = freeze({
@@ -57,8 +64,7 @@ export const ROLE_CAPABILITIES = freeze({
   // Admin: everything, plus Start on unassigned jobs. The LIST stays assigned-only (not company-wide) until
   // a decision says otherwise (flagged in ROLE-MATRIX.md).
   admin: freeze({ ...all(), listCompanyJobs: false }),
-  "sales manager": LEGACY_FULL,
-  "office dispatcher": LEGACY_FULL,
+  "sales manager": LEGACY_VIEW_ONLY,
 });
 
 const NO_CAPABILITIES = freeze(none());
@@ -109,11 +115,13 @@ const OPEN_TO_START = new Set(["pending", "assigned", "scheduled"]);
 export function canStartJob({ role, job, userId } = {}) {
   const caps = getRoleCapabilities(role);
   if (!job || typeof job !== "object") return false;
-  const status = String(job.status || "").toLowerCase();
+  // Security #31 I3: trim + lowercase like normalizeJobStatus (getStatusActions); a non-string fails closed.
+  const status = typeof job.status === "string" ? job.status.trim().toLowerCase() : "";
   if (!OPEN_TO_START.has(status)) return false;
   const ids = jobAssigneeIds(job);
   if (ids === null) return false;
+  // Security R1: a missing user id fails closed on BOTH paths (unassigned and assignee).
+  if (userId === undefined || userId === null || userId === "" || typeof userId === "object") return false;
   if (ids.length === 0) return caps.startUnassignedJobs === true;
-  if (userId === undefined || userId === null || userId === "") return false;
   return caps.startPauseJob === true && ids.includes(String(userId));
 }

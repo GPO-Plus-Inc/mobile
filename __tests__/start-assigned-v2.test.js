@@ -1,5 +1,5 @@
 // start-assigned v2: Security N1/N2, status normalization, assignee-only Start,
-// 409 NOT_CLOCKED_IN (live and queued replay).
+// 409 NOT_CLOCKED_IN (live; queued replay removed by Security #31 I1).
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
@@ -212,34 +212,25 @@ describe("useJobActions", () => {
   });
 });
 
-describe("a queued Start that replays and gets 409 NOT_CLOCKED_IN is dropped, once, with the same key", () => {
-  const nc = { ok: false, status: 409, data: { error: "You are not clocked in.", errorCode: "NOT_CLOCKED_IN" } };
-  it("processQueue drops it (no retry) and notClockedInDrops finds it", async () => {
-    const op = createOperation({ type: "job_status", data: { jobId: "j1", status: "in_progress" } });
-    const api = { updateJobStatus: jest.fn(async () => nc) };
-    const out = await processQueue({ ops: [op], api, deps: { now: () => Date.now() } });
-    expect(api.updateJobStatus).toHaveBeenCalledTimes(1);
-    expect(api.updateJobStatus.mock.calls[0][2]).toEqual({ idempotencyKey: op.idempotencyKey });
-    expect(out.remaining).toEqual([]);
-    expect(out.dropped).toHaveLength(1);
-    expect(out.dropped[0]).toMatchObject({ reason: "NOT_CLOCKED_IN", status: 409 });
-    expect(notClockedInDrops(out.dropped)).toHaveLength(1);
-    // another 409 or another op type is not a clock-in drop
-    expect(notClockedInDrops([{ op: { type: "checklist_update" }, status: 409, reason: "NOT_CLOCKED_IN" }, { op: { type: "job_status" }, status: 409, reason: "JOB_CHANGED" }])).toEqual([]);
-  });
-  it("only start/pause may be queued as job_status, never completed", async () => {
+describe("Security #31 I1: there is no queued Start; a leftover job_status op is dropped unsent", () => {
+  it("processQueue drops a job_status op (any status) without calling the API", async () => {
     const api = { updateJobStatus: jest.fn() };
-    const op = createOperation({ type: "job_status", data: { jobId: "j1", status: "completed" } });
-    const out = await processQueue({ ops: [op], api, deps: { now: () => Date.now() } });
+    for (const status of ["in_progress", "scheduled", "completed"]) {
+      const op = createOperation({ type: "job_status", data: { jobId: "j1", status } });
+      const out = await processQueue({ ops: [op], api, deps: { now: () => Date.now() } });
+      expect(out.remaining).toEqual([]);
+      expect(out.dropped).toHaveLength(1);
+      expect(out.dropped[0].status).toBe(422);
+    }
     expect(api.updateJobStatus).not.toHaveBeenCalled();
-    expect(out.dropped).toHaveLength(1);
   });
-  it("useOfflineSync shows the clock-in prompt for it and removes the op", async () => {
+  it("the queue module no longer exports the dead NOT_CLOCKED_IN replay helper", () => {
+    expect(notClockedInDrops).toBeUndefined();
+  });
+  it("useOfflineSync removes a leftover job_status op, never sends it and shows no clock-in prompt", async () => {
     await AsyncStorage.clear();
     const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
     v1.updateJobStatus.mockReset();
-    v1.updateJobStatus.mockResolvedValue(nc);
-    // #29 owner binding: the op is owned by the signed-in user, so it replays.
     useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "u-test", organizationId: "o-test", role: "technician" } });
     const op = createOperation({ type: "job_status", data: { jobId: "j1", status: "in_progress" } });
     await AsyncStorage.setItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS, JSON.stringify([op]));
@@ -248,14 +239,10 @@ describe("a queued Start that replays and gets 409 NOT_CLOCKED_IN is dropped, on
     let tree;
     await act(async () => { tree = renderer.create(<H />); });
     await act(async () => { await ref.current.syncWhenOnline(); });
-    expect(v1.updateJobStatus).toHaveBeenCalledTimes(1);
-    expect(alertSpy.mock.calls.some((c) => c[0] === CLOCK_IN_PROMPT.title)).toBe(true);
-    const prompt = alertSpy.mock.calls.find((c) => c[0] === CLOCK_IN_PROMPT.title);
-    prompt[2][1].onPress();
-    expect(router.push).toHaveBeenCalledWith("/(tabs)/home");
+    expect(v1.updateJobStatus).not.toHaveBeenCalled();
+    expect(alertSpy.mock.calls.some((c) => c[0] === CLOCK_IN_PROMPT.title)).toBe(false);
+    expect(router.push).not.toHaveBeenCalledWith("/(tabs)/home");
     expect(JSON.parse(await AsyncStorage.getItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS))).toEqual([]);
-    await act(async () => { await ref.current.syncWhenOnline(); });
-    expect(v1.updateJobStatus).toHaveBeenCalledTimes(1); // never replayed again
     act(() => tree.unmount());
     jest.restoreAllMocks();
   });
