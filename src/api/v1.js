@@ -7,6 +7,9 @@ import { newIdempotencyKey } from "./client";
 import { getApiBaseUrl } from "./config";
 import { assertUrlAllowedForEnvironment, isAbsoluteHttpUrl, isSameApiOrigin } from "./environments";
 import { putUpload } from "./uploadPut";
+import { errorCodeOf } from "./errorCode";
+
+export { errorCodeOf };
 import {
   validatePhoto,
   validateSignature,
@@ -29,7 +32,7 @@ export const BODY_FIELDS = {
   location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
   activity: ["activityType", "description", "metadata", "durationSeconds", "locationData"],
   lineItemCreate: ["barcode", "description", "inventoryItemId", "itemType", "quantity", "serviceId"],
-  checklistItem: ["id", "type", "title", "required", "is_completed"],
+  checklistItem: ["id", "is_completed"],
   accountDeletion: ["password", "confirm"],
 };
 export const CELL_ID_RE = /^r\d+c\d+$/;
@@ -94,7 +97,11 @@ export function normalizeError(data) {
     if (out.open_jobs == null && data.error.open_jobs != null) out.open_jobs = data.error.open_jobs;
     return out;
   }
-  if (typeof data.error === "string") return data;
+  if (typeof data.error === "string") {
+    // { error: "message", code: "JOB_CLOSED" }: keep the code readable as errorCode too.
+    if (data.errorCode === undefined && typeof data.code === "string") return { ...data, errorCode: data.code };
+    return data;
+  }
   if (data.success === false && typeof data.message === "string") {
     return {
       ...data,
@@ -103,6 +110,8 @@ export function normalizeError(data) {
       errorDetails: Array.isArray(data.errors) ? data.errors : [],
     };
   }
+  // A bare { code, message } body is left as is (success bodies pass through here too);
+  // classifiers read it with errorCodeOf(), which checks errorCode, code and error.code.
   return data;
 }
 
@@ -146,7 +155,7 @@ export function adaptJob(job) {
 // with a friendly message. Returns { message, retryable }.
 export function describeFailure(result, what = "that") {
   const status = result?.status;
-  const code = result?.data?.errorCode;
+  const code = errorCodeOf(result);
   const server = result?.data?.error;
   if (
     status === 409 &&
@@ -198,25 +207,166 @@ export function adaptActivity(a) {
   };
 }
 
-export function adaptChecklist(checklist) {
-  const items = (checklist?.items || []).map((item) => ({
-    ...item,
-    completed: !!item.is_completed,
-  }));
-  return { ...(checklist || {}), items };
+// Reads accept both shapes: W&D job documents (`_id`, `isCompleted`) and the
+// technician contract (`id`, `is_completed`). Until W&D #20 v2, API D6 may
+// return a positional id such as ci0_deadbeef; echo it exactly, no format check.
+export function checklistItemsOf(payload) {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload.items)) return payload.items;
+  if (Array.isArray(payload.checklist)) return payload.checklist;
+  if (payload.data && payload.data !== payload) return checklistItemsOf(payload.data);
+  return [];
 }
 
+export function adaptChecklistItem(item) {
+  if (!item || typeof item !== "object") return item;
+  const id = item._id ?? item.id;
+  const completed =
+    item.completed === true ||
+    item.isCompleted === true ||
+    item.is_completed === true;
+  const out = { ...item, completed };
+  if (id !== undefined && id !== null && id !== "") {
+    out._id = id;
+    out.id = id;
+  }
+  if (item.required === true || item.required === false) out.required = item.required;
+  else if (Object.prototype.hasOwnProperty.call(out, "required")) delete out.required;
+  return out;
+}
+
+export function adaptChecklist(checklist) {
+  const items = checklistItemsOf(checklist).map(adaptChecklistItem);
+  // Keep extra fields on a { items } envelope; a job document (checklist: [])
+  // must not be spread into the screen's checklist state.
+  if (
+    checklist &&
+    typeof checklist === "object" &&
+    !Array.isArray(checklist) &&
+    Array.isArray(checklist.items) &&
+    !Array.isArray(checklist.checklist)
+  ) {
+    return { ...checklist, items };
+  }
+  return { items };
+}
+
+// Server id from a GET item: `id`, or `_id` if that is what GET returned.
+// Returned unchanged (no trim, no case-fold). A non-string value (for example
+// an ObjectId) is stringified so the JSON body can carry it.
+export function checklistItemServerId(item) {
+  if (!item || typeof item !== "object") return undefined;
+  const id = item._id ?? item.id;
+  if (id === undefined || id === null || id === "") return undefined;
+  return typeof id === "string" ? id : String(id);
+}
+
+// Technician write body for PUT /v1/jobs/:jobId/checklist.
+// Ruling (Security / API): { items: [{ id, is_completed }] } and nothing else.
+// Items with no server id are dropped. Ids are byte-exact as GET returned them.
 export function checklistBody(items) {
   return {
-    items: (items || []).map((item) => ({
-      id: item.id,
-      type: item.type,
-      title: item.title,
-      required: !!item.required,
-      is_completed:
-        item.completed !== undefined ? !!item.completed : !!item.is_completed,
-    })),
+    items: (items || []).flatMap((item) => {
+      const id = checklistItemServerId(item);
+      if (id === undefined) return [];
+      const flag =
+        item && item.completed !== undefined
+          ? item.completed
+          : item && item.isCompleted !== undefined
+            ? item.isCompleted
+            : item && item.is_completed;
+      return [{ id, is_completed: flag === true }];
+    }),
   };
+}
+
+// Flip the item whose server id equals itemId. Sections and id-less rows are
+// left unchanged. Matching is exact (no case-fold).
+export function toggleChecklistItemsById(items, itemId) {
+  if (!Array.isArray(items) || itemId === undefined || itemId === null || itemId === "") {
+    return items;
+  }
+  return items.map((entry) => {
+    const id = checklistItemServerId(entry);
+    if (id === undefined || id !== itemId) return entry;
+    if (entry && entry.type === "section") return entry;
+    return { ...entry, completed: !entry.completed };
+  });
+}
+
+const CHECKLIST_STALE_409 = new Set([
+  "CHECKLIST_CHANGED",
+  "JOB_CONFLICT",
+  "COMPLETION_CONFLICT",
+]);
+
+// Prism API #44 v3 (1.2.11): PUT /v1/jobs/{id}/checklist on a Completed or Cancelled job is
+// 409 JOB_CLOSED for every body. It replaces 409 JOB_CANCELLED and 422
+// COMPLETION_REQUIREMENTS_UNMET (Completed un-tick). JOB_CANCELLED is still read as the same
+// thing so an older server behaves the same. Final: refetch, read-only, never retried or replayed.
+const CHECKLIST_CLOSED_409 = new Set(["JOB_CLOSED", "JOB_CANCELLED"]);
+
+export function isChecklistJobClosed(result) {
+  if (!result || result.ok) return false;
+  return result.status === 409 && CHECKLIST_CLOSED_409.has(errorCodeOf(result));
+}
+
+// 403 FORBIDDEN on a checklist write: the role is view-only here (Dispatch Manager).
+// Final: read-only, never retried or replayed.
+export function isChecklistForbidden(result) {
+  return !!result && !result.ok && result.status === 403;
+}
+
+// A replayed or live write the server will never accept (closed job or view-only role).
+export function isChecklistReadOnlyRefusal(result) {
+  return isChecklistJobClosed(result) || isChecklistForbidden(result);
+}
+
+export function isChecklistWriteConflict(result) {
+  if (!result || result.ok) return false;
+  const code = errorCodeOf(result);
+  if (result.status === 400 && code === "CHECKLIST_REQUIRED_IMMUTABLE") return true;
+  if (result.status === 409 && CHECKLIST_STALE_409.has(code)) return true;
+  return false;
+}
+
+// Job statuses whose checklist the server will no longer accept writes for.
+export function isJobClosedStatus(status) {
+  const s = String(status || "").toLowerCase();
+  return s === "completed" || s === "cancelled" || s === "canceled";
+}
+
+export function checklistConflictMessage(result) {
+  const code = errorCodeOf(result);
+  if (code === "CHECKLIST_REQUIRED_IMMUTABLE") {
+    return "The checklist couldn't be saved because it didn't match the server. We've refreshed it. Please try again.";
+  }
+  return "This job changed since it was last loaded. We've refreshed the checklist. Please try again.";
+}
+
+export function checklistReadOnlyMessage(result) {
+  return isChecklistForbidden(result)
+    ? "You don't have permission to change this checklist."
+    : "This job is closed, so its checklist can't be changed. It has been refreshed.";
+}
+
+// One PUT, and on a 400/409 conflict or a closed job one refetch. Never retries the write.
+// closed: 409 JOB_CLOSED (refetched). forbidden: 403 (no refetch, nothing changed).
+export async function putChecklistAndRecover(api, jobId, items) {
+  const result = await api.putChecklist(jobId, items);
+  const closed = isChecklistJobClosed(result);
+  const forbidden = isChecklistForbidden(result);
+  if (!closed && !isChecklistWriteConflict(result)) {
+    return { result, conflict: false, closed: false, forbidden, refreshed: null };
+  }
+  let refreshed = null;
+  try {
+    refreshed = await api.getJob(jobId);
+  } catch {
+    refreshed = null;
+  }
+  return { result, conflict: !closed, closed, forbidden: false, refreshed };
 }
 
 export function entrySeconds(entry, now = Date.now()) {
@@ -454,7 +604,7 @@ export function describeAccountDeletionFailure(result, { isRetry = false } = {})
   const m = ACCOUNT_DELETION_MESSAGES;
   if (result?.ok) return { kind: "ok", message: "", retryable: false };
   const status = result?.status;
-  const code = String(result?.data?.errorCode || result?.data?.code || "");
+  const code = String(errorCodeOf(result) || "");
   if (status === 0 || status == null) {
     return { kind: "offline", message: m.networkLost, retryable: true };
   }
@@ -623,7 +773,7 @@ export function createV1Api(
         ...r,
         data: {
           job: adaptJob(d),
-          checklist: adaptChecklist({ items: d.checklist || [] }),
+          checklist: adaptChecklist(d.checklist),
           attachments: d.attachments || [],
           signatures: d.signature ? [d.signature] : [],
           timeEntry: d.time_entry || null,
@@ -680,12 +830,20 @@ export function createV1Api(
       if (r.ok) r.data = adaptChecklist(r.data);
       return r;
     },
-    async putChecklist(jobId, items) {
+    async putChecklist(jobId, items, opts = {}) {
+      // Technician route: PUT /v1/jobs/:jobId/checklist with
+      // { items: [{ id, is_completed }] }. Idempotency-Key comes from call()
+      // (or opts.idempotencyKey on queue replay).
+      // Fixed fields last: opts (idempotencyKey, signal) can never replace the method or body.
       const r = await call(`/v1/jobs/${jid(jobId)}/checklist`, {
+        ...opts,
         method: "PUT",
         body: checklistBody(items),
       });
-      if (r.ok) r.data = adaptChecklist(r.data);
+      if (r.ok) {
+        const payload = r.data && r.data.data !== undefined ? r.data.data : r.data;
+        r.data = adaptChecklist(payload);
+      }
       return r;
     },
     listAttachments: (jobId) => call(`/v1/jobs/${jid(jobId)}/attachments`),

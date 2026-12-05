@@ -1,5 +1,5 @@
 import { View, ScrollView, RefreshControl, Alert } from "react-native";
-import { v1 } from "@/api/v1";
+import { v1, isJobClosedStatus } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams } from "expo-router";
@@ -103,6 +103,8 @@ export default function JobDetailScreen() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
+    readOnlyChecklistJobIds = [],
   } = useOfflineSync();
 
   const {
@@ -116,6 +118,23 @@ export default function JobDetailScreen() {
     fetchJobDetail,
     setChecklist,
   } = useJobDetail(id);
+
+  // Checklist writes the server refused for good (409 JOB_CLOSED, or 403 for a view-only role),
+  // live or on replay: show the checklist read-only. A Completed/Cancelled job is read-only
+  // by status as well. The lock clears when the job's status changes (e.g. Restart).
+  const [checklistLocked, setChecklistLocked] = useState(false);
+  const jobIsClosed = isJobClosedStatus(job?.status);
+  const replayLocked = readOnlyChecklistJobIds.includes(String(id));
+  useEffect(() => {
+    setChecklistLocked(false);
+  }, [job?.status]);
+  useEffect(() => {
+    if (!replayLocked) return;
+    setChecklistLocked(true);
+    // The queued op was dropped; refetch the job so the screen shows the server's state.
+    Promise.resolve(fetchJobDetail?.()).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayLocked]);
 
   // Add time tracking hook first so we can pass timer functions to job actions
   const {
@@ -137,8 +156,15 @@ export default function JobDetailScreen() {
     job,
     fetchJobDetail,
     officeStart
-      ? {} // no clock-in gate, no timer
-      : { startTimer, stopTimer, isClockedIn }, // pass clock-in state
+      ? { isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
+      : {
+          startTimer,
+          stopTimer,
+          isClockedIn,
+          isOnline,
+          queueChecklistUpdate,
+          onChecklistReadOnly: () => setChecklistLocked(true),
+        },
   );
 
   const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
@@ -634,8 +660,9 @@ export default function JobDetailScreen() {
         <ChecklistSection
           checklist={checklist}
           readOnly={!caps.editChecklist}
-          onToggleItem={(index) =>
-            toggleChecklistItem(index, checklist, setChecklist)
+          locked={checklistLocked || jobIsClosed}
+          onToggleItem={(itemId) =>
+            toggleChecklistItem(itemId, checklist, setChecklist)
           }
         />
 

@@ -1,6 +1,15 @@
 import { useState, useCallback } from "react";
 import { Alert } from "react-native";
-import { v1 } from "@/api/v1";
+import {
+  v1,
+  putChecklistAndRecover,
+  checklistConflictMessage,
+  checklistReadOnlyMessage,
+  checklistItemServerId,
+  toggleChecklistItemsById,
+  errorCodeOf,
+} from "@/api/v1";
+import { isNetworkError } from "@/utils/offlineCapture";
 
 // Start refusals that must not be retried or replayed (Prism API #44 planned contract).
 export function isFinalStartRefusal(response) {
@@ -8,7 +17,7 @@ export function isFinalStartRefusal(response) {
   return (
     response.status === 403 ||
     (response.status === 409 &&
-      response.data?.errorCode === "INVALID_STATUS_TRANSITION")
+      errorCodeOf(response) === "INVALID_STATUS_TRANSITION")
   );
 }
 
@@ -20,7 +29,14 @@ export function startRefusalMessage(response) {
 
 export function useJobActions(job, fetchJobDetail, controls = {}) {
   const [updating, setUpdating] = useState(false);
-  const { startTimer, stopTimer, isClockedIn } = controls; // accept isClockedIn
+  const {
+    startTimer,
+    stopTimer,
+    isClockedIn,
+    isOnline,
+    queueChecklistUpdate,
+    onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
+  } = controls;
 
   const updateJobStatus = useCallback(
     async (newStatus) => {
@@ -80,7 +96,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             .map((d) => `• ${d.message}`)
             .join("\n");
           Alert.alert(
-            response.data?.errorCode === "PROOF_MISSING"
+            errorCodeOf(response) === "PROOF_MISSING"
               ? "Finish required steps"
               : "Error",
             [response.data?.error || "Failed to update job status", gaps]
@@ -139,20 +155,75 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     [job, fetchJobDetail, startTimer, stopTimer, isClockedIn],
   );
 
-  const toggleChecklistItem = async (itemIndex, checklist, setChecklist) => {
+  const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
     if (!checklist) return;
+    const id = itemId === undefined || itemId === null || itemId === "" ? undefined : itemId;
+    if (id === undefined) return;
+    const item = (checklist.items || []).find(
+      (entry) => checklistItemServerId(entry) === id,
+    );
+    if (!item || item.type === "section") return;
 
-    const updatedItems = [...checklist.items];
-    updatedItems[itemIndex].completed = !updatedItems[itemIndex].completed;
+    const updatedItems = toggleChecklistItemsById(checklist.items, id);
+    const nextChecklist = { ...checklist, items: updatedItems };
+    const jobId = job.id || job._id;
+
+    const applyFresh = async (refreshed) => {
+      if (refreshed?.ok && refreshed.data?.checklist) {
+        setChecklist(refreshed.data.checklist);
+        return;
+      }
+      if (typeof fetchJobDetail === "function") await fetchJobDetail();
+    };
+
+    if (isOnline === false && queueChecklistUpdate) {
+      setChecklist(nextChecklist);
+      try {
+        await queueChecklistUpdate({ jobId, items: updatedItems });
+      } catch (error) {
+        console.error("Failed to queue checklist update");
+        setChecklist(checklist);
+      }
+      return;
+    }
 
     try {
-      const response = await v1.putChecklist(job.id, updatedItems);
+      const { result, conflict, closed, forbidden, refreshed } = await putChecklistAndRecover(
+        v1,
+        jobId,
+        updatedItems,
+      );
 
-      if (response.ok) {
-        setChecklist({ ...checklist, items: updatedItems });
+      if (result.ok) {
+        setChecklist(result.data?.items ? result.data : nextChecklist);
+        return;
       }
+      // #44 v3: 409 JOB_CLOSED (Completed/Cancelled job) or 403 (view-only role) is final.
+      // Refetch (closed only), show the checklist read-only, no retry, nothing queued.
+      if (closed || forbidden) {
+        if (closed) await applyFresh(refreshed);
+        if (typeof onChecklistReadOnly === "function") onChecklistReadOnly({ closed, forbidden });
+        Alert.alert("Checklist is read-only", checklistReadOnlyMessage(result));
+        return;
+      }
+      if (conflict) {
+        await applyFresh(refreshed);
+        Alert.alert("Checklist not saved", checklistConflictMessage(result));
+        return;
+      }
+      console.error("Failed to update checklist");
     } catch (error) {
-      console.error("Failed to update checklist:", error);
+      if (isNetworkError(error) && queueChecklistUpdate) {
+        setChecklist(nextChecklist);
+        try {
+          await queueChecklistUpdate({ jobId, items: updatedItems });
+        } catch {
+          setChecklist(checklist);
+          console.error("Failed to queue checklist update");
+        }
+        return;
+      }
+      console.error("Failed to update checklist");
     }
   };
 

@@ -1,12 +1,22 @@
 import { Play, CheckCircle, Pause, RotateCcw } from "lucide-react-native";
 import { Alert } from "react-native";
 
-function checkChecklistComplete(checklist) {
+// Matches the server (completionProof.isChecklistComplete): sections never
+// gate, and only a real boolean required === false is optional. A missing
+// required flag still gates. An empty / missing checklist is complete here
+// so the tech can still finish jobs that have no list (delivery exception).
+export function checkChecklistComplete(checklist) {
   if (!checklist || !checklist.items || checklist.items.length === 0) {
     return true; // No checklist means we can complete
   }
 
-  return checklist.items.every((item) => item.completed === true);
+  const gating = checklist.items.filter((item) => {
+    if (!item) return false;
+    if (item.type === "section") return false;
+    if (item.required === false) return false;
+    return true;
+  });
+  return gating.every((item) => item.completed === true);
 }
 
 export function getStatusActions(job, checklist, updateJobStatus) {
@@ -38,7 +48,7 @@ export function getStatusActions(job, checklist, updateJobStatus) {
             if (!isChecklistComplete) {
               Alert.alert(
                 "Checklist Not Complete",
-                "Please complete all items in the checklist before marking this job as complete.",
+                "Please complete all required items in the checklist before marking this job as complete.",
                 [
                   {
                     text: "OK",

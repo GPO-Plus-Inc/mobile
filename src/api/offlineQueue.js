@@ -5,6 +5,7 @@
 // queued and stored with the item. Every replay reuses it, so a replay after a
 // timeout, a 5xx or an app restart cannot double-apply.
 import { newIdempotencyKey } from "./client";
+import { errorCodeOf } from "./errorCode";
 import {
   validatePhoto,
   validateSignature,
@@ -230,6 +231,10 @@ export async function executeOperation(op, api, deps) {
           ),
       });
     }
+    case "checklist_update": {
+      if (!d.jobId) return bad("Missing jobId");
+      return api.putChecklist(d.jobId, d.items, key);
+    }
     case "planogram_cell":
       // 404/409 (JOB_COMPLETED, IDEMPOTENCY_CONFLICT)/403/422 drop; 5xx and network retry.
       return api.updatePlanogramCell(
@@ -245,6 +250,36 @@ export async function executeOperation(op, api, deps) {
     }
     default:
       return bad(`Unknown operation type: ${op.type}`);
+  }
+}
+
+// Keep a single pending checklist write per job: later toggles replace earlier
+// ones so a pinned replay cannot stamp a stale snapshot after a newer one.
+export function coalesceChecklistOps(ops, incoming) {
+  const jobId = incoming?.data?.jobId;
+  const list = ops || [];
+  if (!jobId || incoming?.type !== "checklist_update") return [...list, incoming];
+  return [
+    ...list.filter(
+      (op) => !(op.type === "checklist_update" && op.data?.jobId === jobId),
+    ),
+    incoming,
+  ];
+}
+
+// Best-effort refetch + a PII-free log after a stale checklist replay is dropped.
+// 409 JOB_CLOSED and 403 (view-only role) are dropped like any other refusal: the op
+// is never retried, and the caller marks the job's checklist read-only.
+export async function onChecklistWriteDropped(api, op, result) {
+  const status = result?.status;
+  const errorCode = errorCodeOf(result) || `http_${status}`;
+  console.info("checklist_update dropped", { status, errorCode });
+  const jobId = op?.data?.jobId;
+  if (!jobId || typeof api?.getJob !== "function") return null;
+  try {
+    return await api.getJob(jobId);
+  } catch {
+    return null;
   }
 }
 
@@ -335,9 +370,15 @@ export async function processQueue({
     } else if (verdict === "drop") {
       dropped.push({
         op,
-        reason: result.data?.errorCode || `http_${result.status}`,
+        reason: errorCodeOf(result) || `http_${result.status}`,
         status: result.status,
       });
+      if (
+        op.type === "checklist_update" &&
+        (result.status === 400 || result.status === 409 || result.status === 403)
+      ) {
+        await onChecklistWriteDropped(api, op, result);
+      }
     } else {
       const retryCount = (op.retryCount || 0) + 1;
       if (retryCount >= maxAttempts) {

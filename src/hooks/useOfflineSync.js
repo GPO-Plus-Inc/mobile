@@ -3,11 +3,12 @@ import { putUpload } from "@/api/uploadPut";
 import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
-import { v1 } from "@/api/v1";
+import { v1, isChecklistReadOnlyRefusal } from "@/api/v1";
 import {
   createOperation,
   ensureKeys,
   processQueue,
+  coalesceChecklistOps,
   ownerFromProfile,
   apiOrigin,
   OWNER_MISMATCH,
@@ -51,6 +52,9 @@ export function useOfflineSync() {
   const [syncError, setSyncError] = useState(null);
   // M1: one-time, non-blocking info notice (not an error).
   const [syncNotice, setSyncNotice] = useState(null);
+  // Jobs whose queued checklist write the server refused for good (409 JOB_CLOSED, or 403 for a
+  // view-only role). The op is already dropped; the job screen shows that checklist read-only.
+  const [readOnlyChecklistJobIds, setReadOnlyChecklistJobIds] = useState([]);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
   const syncTimeoutRef = useRef(null);
@@ -96,6 +100,7 @@ export function useOfflineSync() {
         setPendingOperations([]);
         setLastSyncTime(null);
         setSyncError(null);
+        setReadOnlyChecklistJobIds([]);
       }
     });
 
@@ -284,6 +289,23 @@ export function useOfflineSync() {
       const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
       if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
       const rejected = dropped.filter((d) => d.reason !== OWNER_MISMATCH);
+      const readOnlyJobs = rejected
+        .filter(
+          (d) =>
+            d.op?.type === "checklist_update" &&
+            d.op?.data?.jobId &&
+            isChecklistReadOnlyRefusal({
+              ok: false,
+              status: d.status,
+              data: { errorCode: d.reason },
+            }),
+        )
+        .map((d) => String(d.op.data.jobId));
+      if (readOnlyJobs.length > 0) {
+        setReadOnlyChecklistJobIds((prev) => [
+          ...new Set([...prev, ...readOnlyJobs]),
+        ]);
+      }
       if (foreign.some((d) => d.ownerless)) {
         await armLegacyQueueNotice();
         setSyncNotice(await readLegacyQueueNotice());
@@ -414,12 +436,35 @@ export function useOfflineSync() {
     });
   };
 
+  // One pending checklist write per job: a later toggle replaces an earlier
+  // snapshot so a pinned replay cannot apply a stale list after a newer one.
+  const queueChecklistUpdate = async (data) => {
+    try {
+      // F2 (#29): bind the op to the signed-in session, like queueOperation. No identity, no
+      // queueing: an unowned op would only be dropped on replay as an owner mismatch.
+      const owner = currentOwner();
+      if (!owner) {
+        throw new Error("Sign in before queueing offline work");
+      }
+      const newOperation = createOperation({ type: "checklist_update", data }, Date.now(), owner);
+      await persistOps(coalesceChecklistOps(opsRef.current, newOperation));
+      if (onlineRef.current) {
+        syncWhenOnline();
+      }
+      return newOperation.id;
+    } catch (error) {
+      console.error("Error queueing operation");
+      throw error;
+    }
+  };
+
   return {
     // Status
     isOnline,
     isSyncing,
     syncError,
     syncNotice,
+    readOnlyChecklistJobIds,
     dismissSyncNotice: async () => {
       setSyncNotice(null);
       await dismissLegacyQueueNotice();
@@ -445,5 +490,7 @@ export function useOfflineSync() {
     queueTimeTrackingUpdate,
     queueActivityLogEntry,
     queueAPICall,
+    queueChecklistUpdate,
   };
 }
+
