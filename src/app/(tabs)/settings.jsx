@@ -1,4 +1,4 @@
-import { View, Text, TouchableOpacity, ScrollView } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useAuth } from "@/utils/auth/useAuth";
@@ -14,6 +14,8 @@ import { BRAND } from "@/constants/brand";
 import { useState } from "react";
 import useBranding from "@/utils/useBranding";
 import { CrashTestPanel } from "@/components/CrashTestPanel";
+import { v1 } from "@/api/v1";
+import { startTrackingIfClockedIn } from "@/utils/locationClockGate";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -157,7 +159,9 @@ export default function SettingsScreen() {
           onToggleManualControl={toggleManualControl}
           onTogglePrivacyMode={togglePrivacyMode}
           onToggleBatteryMode={toggleBatteryMode}
-          onStartTracking={startTracking}
+          onStartTracking={() =>
+            startTrackingIfClockedIn({ api: v1, start: startTracking, alert: Alert.alert })
+          }
           onStopTracking={stopTracking}
           onRequestPermissions={requestPermissions}
           locationConfig={getLocationConfig}

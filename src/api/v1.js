@@ -948,7 +948,10 @@ export function createV1Api(
     getUserTimeEntries: (userId, { from, to } = {}) =>
       call(`/v1/users/${jid(userId)}/time-entries${dayRange(from, to)}`),
 
-    // --- GPS (accepted only while clocked in; 409 NOT_CLOCKED_IN otherwise)
+    // --- GPS (accepted only while clocked in).
+    // postLocationBatch is the route the app uses: 409 NOT_CLOCKED_IN, 401 for a user who is
+    // no longer Active, Idempotency-Key required. postLocation (legacy /v1/location: 400
+    // "User not clocked in", no code) is kept for the API surface only; nothing calls it.
     postLocation(point, opts = {}) {
       const body = locationPoint(point);
       return call("/v1/location", { method: "POST", body, ...opts });

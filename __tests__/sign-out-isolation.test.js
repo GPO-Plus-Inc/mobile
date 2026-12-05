@@ -25,7 +25,7 @@ jest.mock("../src/api/v1", () => {
     ...actual,
     v1: {
       headMe: jest.fn(async () => ({ status: 200 })),
-      postLocation: jest.fn(ok),
+      postLocationBatch: jest.fn(ok),
       timerAction: jest.fn(ok),
       createActivity: jest.fn(ok),
       presignUpload: jest.fn(ok),
@@ -54,7 +54,7 @@ const USER_B = { id: "uB", organizationId: "org1", role: "technician" };
 const QUEUE_KEY = "offlineSync_pendingOperations";
 
 const mutatingCalls = () =>
-  ["postLocation", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature"]
+  ["postLocationBatch", "timerAction", "createActivity", "presignUpload", "createAttachment", "createSignature"]
     .reduce((n, k) => n + v1[k].mock.calls.length, 0);
 
 function fakeStorage() {
@@ -161,7 +161,7 @@ describe("F2: normal sign-out", () => {
   test("a live hook that was syncing during sign-out does not write A's ops back", async () => {
     v1.headMe.mockImplementation(async () => ({ status: 200 }));
     let release;
-    v1.postLocation.mockImplementationOnce(() => new Promise((r) => { release = () => r({ ok: false, status: 503, data: {} }); }));
+    v1.postLocationBatch.mockImplementationOnce(() => new Promise((r) => { release = () => r({ ok: false, status: 503, data: {} }); }));
     signInAs(USER_A);
     await mountHook();
     const epochBefore = getSessionEpoch();
@@ -209,8 +209,8 @@ describe("F2: queue left behind (cleanup skipped or failed) is still not replaye
     v1.headMe.mockImplementation(async () => ({ status: 200 }));
     await mountHook();
     await act(async () => { await ref.current.syncWhenOnline(); });
-    expect(v1.postLocation).toHaveBeenCalledTimes(1); // only B's
-    expect(v1.postLocation.mock.calls[0][1]).toEqual({ idempotencyKey: "key-b-0000001" });
+    expect(v1.postLocationBatch).toHaveBeenCalledTimes(1); // only B's
+    expect(v1.postLocationBatch.mock.calls[0][1]).toEqual({ idempotencyKey: "key-b-0000001" });
     expect(v1.presignUpload).not.toHaveBeenCalled();
     expect(await stored()).toEqual([]);
     expect(FileSystem.deleteAsync).toHaveBeenCalledWith(`${CACHE}ImageManipulator/old.jpg`, { idempotent: true });

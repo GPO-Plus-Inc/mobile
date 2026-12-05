@@ -21,6 +21,7 @@ import {
 
 const STOP_MESSAGES = {
   [LOCATION_STOP.UNAUTHORIZED]: "Location sharing stopped. Sign in again to continue.",
+  [LOCATION_STOP.NOT_CLOCKED_IN]: "Location sharing stopped because you are not clocked in.",
 };
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
@@ -260,7 +261,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         timestamp: new Date().toISOString(),
       };
 
-      const response = await v1.postLocation(locationData);
+      // Contract #44 v3: one-point batch on /v1/location-batches (the legacy /v1/location
+      // is not used). Idempotency-Key is added by the client.
+      const response = await v1.postLocationBatch([locationData]);
 
       const stop = locationStopReason(response);
       if (stop) {

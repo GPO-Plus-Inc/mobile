@@ -31,7 +31,7 @@ const PROD = "https://api.prismplus.ai";
 const STAGE = "https://stage-api.prismplus.ai";
 const U = { user_id: "u1", org_id: "o1" };
 const deps = { now: () => 1e6, readBlob: async () => ({ size: 1 }), put: async () => ({ ok: true, status: 200 }) };
-const mkApi = () => ({ postLocation: jest.fn(async () => ({ ok: true, status: 200, data: {} })) });
+const mkApi = () => ({ postLocationBatch: jest.fn(async () => ({ ok: true, status: 200, data: {} })) });
 const loc = (owner) => createOperation({ type: "location_update", data: { latitude: 1, longitude: 2, jobId: "j" } }, 1e6, owner);
 
 let warn;
@@ -66,7 +66,7 @@ describe("(a) owner binding includes the API origin", () => {
     const stageOp = loc({ ...U, origin: STAGE });
     const prodOp = loc({ ...U, origin: PROD });
     const r = await processQueue({ ops: [stageOp, prodOp], api, deps, session: { ...U, origin: PROD } });
-    expect(api.postLocation).toHaveBeenCalledTimes(1);
+    expect(api.postLocationBatch).toHaveBeenCalledTimes(1);
     expect(r.done).toHaveLength(1);
     expect(r.dropped).toHaveLength(1);
     expect(r.dropped[0].reason).toBe(OWNER_MISMATCH);
@@ -76,14 +76,14 @@ describe("(a) owner binding includes the API origin", () => {
   test("a different org for the same user id is dropped too", async () => {
     const api = mkApi();
     const r = await processQueue({ ops: [loc({ ...U, org_id: "o2", origin: PROD })], api, deps, session: { ...U, origin: PROD } });
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
     expect(r.dropped).toHaveLength(1);
   });
 
   test("a legacy op with no origin is dropped when the session has one", async () => {
     const api = mkApi();
     const r = await processQueue({ ops: [loc(U)], api, deps, session: { ...U, origin: PROD } });
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
     expect(r.dropped).toHaveLength(1);
   });
 });

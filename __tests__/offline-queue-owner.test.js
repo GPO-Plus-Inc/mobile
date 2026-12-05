@@ -13,7 +13,7 @@ const A_OTHER_ORG = { user_id: "uA", org_id: "org2" };
 
 const deps = { now: () => 1e6, readBlob: async () => ({ size: 10 }), put: async () => ({ ok: true, status: 200 }) };
 const mkApi = () => ({
-  postLocation: jest.fn(async () => ({ ok: true, status: 200, data: {} })),
+  postLocationBatch: jest.fn(async () => ({ ok: true, status: 200, data: {} })),
   timerAction: jest.fn(async () => ({ ok: true, status: 200, data: {} })),
 });
 const loc = (owner) => createOperation({ type: "location_update", data: { latitude: 1, longitude: 2, jobId: "j1" } }, 1e6, owner);
@@ -55,28 +55,28 @@ describe("processQueue replay ownership", () => {
   test("replays the current user's ops", async () => {
     const api = mkApi();
     const r = await processQueue({ ops: [loc(A)], api, deps, session: A });
-    expect(api.postLocation).toHaveBeenCalledTimes(1);
+    expect(api.postLocationBatch).toHaveBeenCalledTimes(1);
     expect(r.done).toHaveLength(1);
     expect(r.dropped).toHaveLength(0);
   });
   test("user A's ops are dropped, never sent, under user B", async () => {
     const api = mkApi();
     const r = await processQueue({ ops: [loc(A), loc(A)], api, deps, session: B });
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
     expect(r.remaining).toEqual([]);
     expect(r.dropped.map((d) => d.reason)).toEqual([OWNER_MISMATCH, OWNER_MISMATCH]);
   });
   test("same user, different org: dropped", async () => {
     const api = mkApi();
     const r = await processQueue({ ops: [loc(A)], api, deps, session: A_OTHER_ORG });
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
     expect(r.dropped).toHaveLength(1);
   });
   test("ops with no owner (queued before this change) are treated as mismatched and dropped", async () => {
     const api = mkApi();
     const legacy = { id: "old", type: "location_update", data: { latitude: 1, longitude: 2, jobId: "j1" }, idempotencyKey: "k-legacy-0001" };
     const r = await processQueue({ ops: [legacy, loc(null)], api, deps, session: A });
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
     expect(r.dropped.every((d) => d.reason === OWNER_MISMATCH)).toBe(true);
     expect(r.dropped).toHaveLength(2);
   });
@@ -84,7 +84,7 @@ describe("processQueue replay ownership", () => {
     const api = mkApi();
     const mine = loc(B);
     const r = await processQueue({ ops: [loc(A), mine, loc(null)], api, deps, session: B });
-    expect(api.postLocation).toHaveBeenCalledTimes(1);
+    expect(api.postLocationBatch).toHaveBeenCalledTimes(1);
     expect(r.done.map((d) => d.op.id)).toEqual([mine.id]);
     expect(r.dropped).toHaveLength(2);
   });
@@ -97,7 +97,7 @@ describe("processQueue replay ownership", () => {
       expect(r.remaining).toHaveLength(1);
       expect(r.dropped).toHaveLength(0);
     }
-    expect(api.postLocation).not.toHaveBeenCalled();
+    expect(api.postLocationBatch).not.toHaveBeenCalled();
   });
   test("the drop is logged without ids or data", async () => {
     await processQueue({ ops: [loc(A)], api: mkApi(), deps, session: B });
