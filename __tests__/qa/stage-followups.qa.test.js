@@ -121,7 +121,9 @@ describe("QA followups: isSameApiOrigin relative-path narrowing", () => {
     expect(isSameApiOrigin(`${STAGE}/v1/me`, STAGE)).toBe(true);
     expect(isSameApiOrigin(`${PROD}/v1/me`, STAGE)).toBe(false);
     expect(isSameApiOrigin("//api.prismplus.ai/v1/me", STAGE)).toBe(false);
-    expect(isSameApiOrigin("/v1/../", STAGE)).toBe(true);
+    // #28 (Security I1): dot-segments are never API-origin, so no token (was: true).
+    expect(isSameApiOrigin("/v1/../", STAGE)).toBe(false);
+    expect(isSameApiOrigin("/v1/%2e%2e/", STAGE)).toBe(false);
   });
 });
 
@@ -155,13 +157,13 @@ describe("QA followups: tokens stay on stage-api; withheld otherwise", () => {
     }
   });
 
-  test("/v1/../ is resolved on the stage origin only (string concat cannot leave the host)", async () => {
+  test("/v1/../ is resolved on the stage origin only and carries NO token (#28 I1)", async () => {
     const auths = await captureRequest("/v1/../");
     expect(auths).toHaveLength(1);
     expect(auths[0].url).toBe(`${STAGE}/v1/../`);
     expect(auths[0].url).not.toMatch(ANCHORED_PROD);
     expect(new URL(auths[0].url).origin).toBe(STAGE);
-    expect(auths[0].auth).toBe("Bearer stage-access");
+    expect(auths[0].auth).toBeNull(); // #28 I1: was "Bearer stage-access"
   });
 
   test("N3: client.request of //api.prismplus.ai is refused as production, never rewritten onto stage-api", async () => {
@@ -350,13 +352,14 @@ describe("QA 0033: fetch wrapper (global fetch mocked, no network)", () => {
     expect(calls).toHaveLength(0);
   });
 
-  // KNOWN GAP (Low, non-blocking): the wrapper's raw-fetch passthrough does not normalise
-  // backslashes or embedded tab/newline, which a browser URL parser treats as "//" or removes.
-  // No src path builds these. Pinned so a fix flips these to throw.
-  test("KNOWN GAP: backslash / embedded-tab shapes of //api.prismplus.ai are not flagged as production", () => {
+  // F1 CLOSED by #28: backslash / embedded-tab/CR/LF shapes of //api.prismplus.ai are now
+  // classified as production, and stage mode refuses them; the token is still withheld.
+  test("F1 (closed in #28): backslash / embedded-tab shapes of //api.prismplus.ai are flagged as production and refused in stage", () => {
+    setApiEnvironment("stage");
     for (const u of ["\\\\api.prismplus.ai/v1/me", "/\\api.prismplus.ai/v1/me", "https:\\\\api.prismplus.ai/v1/me", "https:/\\api.prismplus.ai/v1/me", "/\t/api.prismplus.ai/v1/me"]) {
-      expect(isProductionApiHost(u)).toBe(false);
-      expect(isSameApiOrigin(u, STAGE)).toBe(false); // token is still withheld
+      expect(isProductionApiHost(u)).toBe(true); // was false (the documented gap)
+      expect(isSameApiOrigin(u, STAGE)).toBe(false); // token still withheld
+      expect(() => resolveApiUrl(u)).toThrow(/must not contact production/);
     }
   });
 });
