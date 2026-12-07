@@ -3,8 +3,7 @@ import { getApiBaseUrl } from '../api/config';
 import {
   assertUrlAllowedForEnvironment,
   getApiEnvironment,
-  hasNonAsciiAuthority,
-  isProductionApiHost,
+  isAbsoluteHttpUrl,
   isSameApiOrigin,
   stripUrlControls,
 } from '../api/environments';
@@ -82,8 +81,9 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
   // Stage mode must never reach production, even via a raw fetch that
   // skipped the API client (absolute photo / upload / leftover URLs).
   // Security L1: a non-ASCII host is a look-alike risk too (NFKC-folded, then refused), not only a plain
-  // production host.
-  if (getApiEnvironment() === 'stage' && (isProductionApiHost(clean) || hasNonAsciiAuthority(clean))) {
+  // production host. Security L1 (#36 review): every absolute shape goes through the host check,
+  // including `https:/host` and `https:host` (any number of slashes after the scheme).
+  if (getApiEnvironment() === 'stage' && isAbsoluteHttpUrl(clean)) {
     assertUrlAllowedForEnvironment(clean);
   }
   if (isAppApiURL(url)) {

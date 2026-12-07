@@ -67,7 +67,7 @@ export function resolveApiUrl(path, baseUrl) {
     // shapes of absolute URLs are not joined onto the API origin.
     const classified = normalizeUrlForClassification(path);
     if (isAbsoluteHttpUrl(classified)) {
-      const absolute = classified.startsWith("//")
+      const absolute = /^[/]{2,}/.test(classified)
         ? `https:${classified}`
         : classified;
       assertUrlAllowedForEnvironment(absolute);
