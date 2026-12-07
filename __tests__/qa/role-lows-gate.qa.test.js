@@ -173,7 +173,7 @@ describe("(C) the REAL job-detail screen: Sales Manager / Billing / Dispatch get
     seen = { buttons: null, checklistReadOnly: null, photoCapture: null, sigCapture: null, lineItems: null };
     const nullC = () => () => null;
     const mockHook = (v) => () => v;
-    jest.doMock("../../src/utils/useUser", () => ({ __esModule: true, default: () => ({ data: { id: "u", role: state.role }, loading: false }) }));
+    jest.doMock("../../src/utils/useUser", () => { const h = () => ({ data: { id: "u", role: state.role }, loading: false }); return { __esModule: true, default: h, useUser: h }; }); // B13: screens use the named import
     jest.doMock("../../src/hooks/useJobDetail", () => ({ useJobDetail: () => ({ job: state.job, checklist: { items: [] }, attachments: [], signatures: [], loading: false, refreshing: false, onRefresh: () => {}, fetchJobDetail: jest.fn(async () => {}), setChecklist: () => {} }) }));
     jest.doMock("../../src/hooks/usePhotoCapture", () => ({ usePhotoCapture: () => ({ uploadingPhoto: false, takePicture: () => {} }) }));
     jest.doMock("../../src/hooks/useSignatureCapture", () => ({ useSignatureCapture: () => ({ showSignatureModal: false, customerName: "", savingSignature: false, setCustomerName: () => {}, handleSignature: () => {}, openSignatureModal: () => {}, closeSignatureModal: () => {} }) }));

@@ -1,7 +1,7 @@
 import { View, ActivityIndicator, ScrollView, Text } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import useUser from "@/utils/useUser";
+import { useUser } from "@/utils/useUser";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
 import { useJobs } from "@/hooks/useJobs";
 import { useBreakHistory } from "@/hooks/useBreakHistory";

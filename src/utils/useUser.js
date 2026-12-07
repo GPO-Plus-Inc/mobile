@@ -45,3 +45,7 @@ export function useUser() {
 
   return { data, loading, error, refetch: loadUser };
 }
+
+// Screens import the named `useUser`. The default alias stays as a safety net:
+// a default import of this module once crashed every tab after sign-in (QA B13).
+export default useUser;

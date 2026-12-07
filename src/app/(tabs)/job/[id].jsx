@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
 import { useMemo, useState, useEffect, useCallback } from "react";
-import useUser from "@/utils/useUser";
+import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
 import { usePhotoCapture } from "@/hooks/usePhotoCapture";
