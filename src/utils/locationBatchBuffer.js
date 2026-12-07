@@ -15,8 +15,10 @@
 //    is known. Without one it is sent once and never stored (headless runs with no session profile).
 //  - Owner bound: only the current owner's batches are sent; anyone else's are dropped unsent.
 //  - Retry (same key, same body): network error, 408, 429, 5xx, 409 IDEMPOTENCY_IN_PROGRESS.
-//    Bounded: MAX_BATCH_ATTEMPTS with backoff, at most MAX_PENDING_BATCHES kept (oldest dropped),
-//    and a batch older than 7 days is dropped (the server would skip its points anyway).
+//    Bounded (QA F5, see the limits below): MAX_BATCH_ATTEMPTS with backoff, at most
+//    MAX_PENDING_BATCHES batches and MAX_PENDING_POINTS points kept (oldest dropped), at most
+//    MAX_SENDS_PER_RUN requests per wake, and a batch older than 7 days is dropped (the server would
+//    skip its points anyway).
 //  - Stop (utils/locationStop): 401, 403 (role may not send location) or NOT_CLOCKED_IN clears every saved
 //    batch of that owner.
 //  - Any other 4xx (400, 409 IDEMPOTENCY_CONFLICT, 422): that batch is dropped.
@@ -30,8 +32,19 @@ import { getSessionEpoch } from "@/utils/sessionReset";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
 
 export const LOCATION_BATCHES_KEY = "locationBatches:v1";
-export const MAX_PENDING_BATCHES = 20;
-export const MAX_BATCH_ATTEMPTS = 8;
+// QA F5: the old limits (20 batches, 8 attempts) lost the oldest points in any outage longer than about
+// 20 minutes (one point per batch, one wake a minute) or an hour of failed retries. Policy values, raised:
+//  - MAX_PENDING_BATCHES 120: about 2 h of one-point wakes at High accuracy (10 h at Low Battery Mode).
+//  - MAX_PENDING_POINTS 1500: caps the stored JSON (~250 KB) however the batches are sized, well under
+//    Android's AsyncStorage row limit.
+//  - MAX_BATCH_ATTEMPTS 24: backoff is 30 s doubling to 30 min, so 24 attempts is about 9.5 h of
+//    failures. The 7-day age cap below still ends any batch; the attempt cap only ends a poison batch.
+//  - MAX_SENDS_PER_RUN 20: a reconnect drains at most 20 requests per wake (the bound QA checked
+//    against the API's 60 requests / 15 min limit); the rest wait for the next wake. A 429 still backs off.
+export const MAX_PENDING_BATCHES = 120;
+export const MAX_PENDING_POINTS = 1500;
+export const MAX_BATCH_ATTEMPTS = 24;
+export const MAX_SENDS_PER_RUN = 20;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function batchBackoffMs(attempts) {
@@ -79,6 +92,18 @@ export async function clearLocationBatches(owner = null, storage = defaultStorag
   }
   const list = await loadLocationBatches(storage);
   await saveLocationBatches(list.filter((b) => !ownerMatches(b.owner, owner)), storage);
+}
+
+// Oldest first dropped until both caps hold. The newest batch is always kept.
+function trimPending(list) {
+  let out = list.length > MAX_PENDING_BATCHES ? list.slice(-MAX_PENDING_BATCHES) : list;
+  let points = out.reduce((n, b) => n + (Array.isArray(b.points) ? b.points.length : 0), 0);
+  let i = 0;
+  while (points > MAX_PENDING_POINTS && i < out.length - 1) {
+    points -= Array.isArray(out[i].points) ? out[i].points.length : 0;
+    i += 1;
+  }
+  return i > 0 ? out.slice(i) : out;
 }
 
 const RETRY_CODES = new Set(["IDEMPOTENCY_IN_PROGRESS"]);
@@ -152,19 +177,23 @@ export function sendLocationPoints(
     list = list.filter((b) => ownerMatches(b.owner, owner) && t - (b.createdAt || 0) < MAX_AGE_MS);
     if (fresh) {
       list.push({ key: newIdempotencyKey(), owner, points: fresh, attempts: 0, nextAttemptAt: 0, createdAt: t });
-      if (list.length > MAX_PENDING_BATCHES) list = list.slice(-MAX_PENDING_BATCHES);
+      const before = list.length;
+      list = trimPending(list);
+      if (list.length < before) out.droppedOverflow = before - list.length; // count only
     }
     if (stale()) return out;
     await saveLocationBatches(list, storage); // saved with its key BEFORE the first send
 
     const remaining = [];
+    let requests = 0;
     for (let i = 0; i < list.length; i++) {
       if (stale()) return out; // session changed mid-run: send nothing more, write nothing
       const b = list[i];
-      if ((b.nextAttemptAt || 0) > t) {
-        remaining.push(b);
+      if ((b.nextAttemptAt || 0) > t || requests >= MAX_SENDS_PER_RUN) {
+        remaining.push(b); // not due yet, or this wake already made its share of requests
         continue;
       }
+      requests += 1;
       const res = await send(api, b.points, b.key);
       const v = verdict(res);
       if (v === "ok") {

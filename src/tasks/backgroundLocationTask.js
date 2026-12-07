@@ -45,6 +45,8 @@ export async function handleBackgroundLocation({ data, error } = {}, api = v1) {
   // Each batch is saved with one Idempotency-Key and retried with that same key and body
   // (utils/locationBatchBuffer); without a known owner it is sent once and never stored.
   const res = await sendLocationPoints(points, { api });
+  // QA F5: say (by count only) when the pending cap dropped the oldest saved points.
+  if (res.droppedOverflow) console.warn(`[bg-location] pending limit reached, dropped ${res.droppedOverflow} oldest batch(es)`);
   if (res.stopped) {
     // 401 (deactivated user / session gone; the API client has already signed the user out)
     // or 409 NOT_CLOCKED_IN: stop collecting, never retry. Saved batches were cleared.

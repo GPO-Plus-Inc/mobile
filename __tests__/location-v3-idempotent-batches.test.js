@@ -135,7 +135,7 @@ describe("stable key per batch", () => {
 
 describe("bounded", () => {
   test("gives up after MAX_BATCH_ATTEMPTS", async () => {
-    const { api, calls } = server(Array.from({ length: 20 }, () => ({ status: 503 })));
+    const { api, calls } = server(Array.from({ length: MAX_BATCH_ATTEMPTS + 10 }, () => ({ status: 503 })));
     await sendLocationPoints([pt(1)], { api, owner: A, now });
     for (let i = 1; i < MAX_BATCH_ATTEMPTS + 3; i++) {
       clock += batchBackoffMs(i) + 1;
@@ -145,7 +145,7 @@ describe("bounded", () => {
     expect(await loadLocationBatches()).toEqual([]);
   });
   test("keeps at most MAX_PENDING_BATCHES (oldest dropped) and drops batches older than 7 days", async () => {
-    const { api } = server(Array.from({ length: 100 }, () => ({ throw: true })));
+    const { api } = server(Array.from({ length: MAX_PENDING_BATCHES + 20 }, () => ({ throw: true })));
     for (let i = 0; i < MAX_PENDING_BATCHES + 5; i++) {
       clock += 1;
       await AsyncStorage.setItem(LOCATION_BATCHES_KEY, JSON.stringify((await loadLocationBatches()).map((b) => ({ ...b, nextAttemptAt: clock + 1e9 }))));

@@ -37,7 +37,7 @@ import { handleBackgroundLocation } from "../../src/tasks/backgroundLocationTask
 import { useLocationTracking } from "../../src/hooks/useLocationTracking";
 import { startTrackingIfClockedIn } from "../../src/utils/locationClockGate";
 import {
-  LOCATION_BATCHES_KEY, MAX_BATCH_ATTEMPTS, MAX_PENDING_BATCHES, batchBackoffMs,
+  LOCATION_BATCHES_KEY, MAX_BATCH_ATTEMPTS, MAX_PENDING_BATCHES, MAX_SENDS_PER_RUN, batchBackoffMs,
   loadLocationBatches, sendLocationPoints,
 } from "../../src/utils/locationBatchBuffer";
 import { clearUserDataOnSignOut } from "../../src/utils/signOutCleanup";
@@ -452,15 +452,17 @@ describe("Q3 rate: worst realistic cadence vs 60 batches / 15 min / user", () =>
     expect(times.length).toBeLessThanOrEqual(60);
   });
 
-  test("burst after reconnect: <=21 requests in one wake (20 saved + 1 new) so a single wake stays under 60", async () => {
+  // QA F5: the cap is MAX_PENDING_BATCHES (raised) and one wake makes at most MAX_SENDS_PER_RUN requests, so the old "<=21 per wake"
+  // bound still holds however many batches are saved.
+  test("burst after reconnect: at most MAX_SENDS_PER_RUN (20) requests in one wake, so a single wake stays under 60", async () => {
     let t = Date.parse("2026-12-04T20:00:00.000Z");
     const fake = makeApi({ now: () => t }); fake.st.down = true; const { api } = clientFor(fake, "uA");
-    for (let i = 0; i < 30; i++) { t += 1000; await sendLocationPoints([{ latitude: 1 + i / 100, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t }); }
+    for (let i = 0; i < MAX_PENDING_BATCHES + 10; i++) { t += 1000; await sendLocationPoints([{ latitude: 1 + i / 1000, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t }); }
     expect((await loadLocationBatches()).length).toBe(MAX_PENDING_BATCHES); // 10 oldest dropped (documented bound)
     await dueNow(); fake.st.down = false; fake.st.hits.length = 0;
     t += 1000;
     await sendLocationPoints([{ latitude: 9, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t });
-    expect(fake.st.hits.length).toBeLessThanOrEqual(21);
+    expect(fake.st.hits.length).toBeLessThanOrEqual(MAX_SENDS_PER_RUN);
     expect(fake.st.hits.filter((h) => h.status === 429)).toHaveLength(0);
   });
 });
