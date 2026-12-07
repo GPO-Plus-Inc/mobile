@@ -123,6 +123,6 @@ const CreateAppWithFonts = () => {
   return <CreateApp />;
 
 }
-LoadSkiaWeb({ locateFile: locateSkiaWebFile }).then(async () => {
+LoadSkiaWeb({ locateFile: (file: string) => locateSkiaWebFile(file) }).then(async () => {
   renderRootComponent(CreateAppWithFonts)
 });

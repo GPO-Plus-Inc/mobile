@@ -25,7 +25,11 @@ export function getWebAssetBaseUrl() {
   return webAssetBaseUrlFromConfig(config);
 }
 
-export function locateSkiaWebFile(file, baseUrl = getWebAssetBaseUrl()) {
+/**
+ * Explicit-base form, for tests and any caller that already knows the
+ * prefix. Not for use as an Emscripten locateFile callback.
+ */
+export function locateSkiaWebFileWithBase(file, baseUrl) {
   const name = String(file || "").replace(/^\/+/, "");
   const prefix =
     typeof baseUrl === "string" && baseUrl.trim()
@@ -34,4 +38,15 @@ export function locateSkiaWebFile(file, baseUrl = getWebAssetBaseUrl()) {
         : `${baseUrl.trim()}/`
       : "/";
   return `${prefix}${name}`;
+}
+
+/**
+ * Skia/Emscripten locateFile callback. Emscripten calls
+ * locateFile(path, scriptDirectory); the second argument is the JS bundle
+ * directory (e.g. .../_expo/static/js/web/), not where the web export puts
+ * canvaskit.wasm, so it is deliberately ignored and the prefix always comes
+ * from experiments.baseUrl.
+ */
+export function locateSkiaWebFile(file) {
+  return locateSkiaWebFileWithBase(file, getWebAssetBaseUrl());
 }
