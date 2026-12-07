@@ -204,7 +204,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart],
   );
 
   const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
