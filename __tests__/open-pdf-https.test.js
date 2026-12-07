@@ -39,24 +39,14 @@ describe("isSafePdfUrl", () => {
 
 describe("openDocumentPdf only opens https", () => {
   test.each(["http://s/a.pdf", "file:///etc/passwd", "javascript:alert(1)", "intent://x#Intent;end"])(
-    "refuses %s with a friendly error, never probes or opens",
+    "refuses %s with a friendly error, never opens",
     async (url) => {
       const open = jest.fn();
-      const probe = jest.fn();
-      const r = await openDocumentPdf({ kind: "invoice", id: "i1", list: listOf(url), open, probe });
+      const r = await openDocumentPdf({ kind: "invoice", id: "i1", list: listOf(url), open });
       expect(r).toEqual({ ok: false, error: PDF_BAD_LINK });
       expect(open).not.toHaveBeenCalled();
-      expect(probe).not.toHaveBeenCalled();
     }
   );
-  test("a refetched link that is not https is refused too", async () => {
-    let n = 0;
-    const list = async () => ({ ok: true, data: { invoices: [{ id: "i1", pdf_url: n++ === 0 ? `${OK}old` : "http://s/new" }] } });
-    const open = jest.fn();
-    const r = await openDocumentPdf({ kind: "invoice", id: "i1", list, open, probe: async () => 403 });
-    expect(r).toEqual({ ok: false, error: PDF_BAD_LINK });
-    expect(open).not.toHaveBeenCalled();
-  });
   test("https still opens", async () => {
     const open = jest.fn(async () => {});
     const r = await openDocumentPdf({ kind: "invoice", id: "i1", list: listOf(`${OK}a.pdf`), open });

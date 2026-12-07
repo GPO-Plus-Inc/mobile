@@ -1,6 +1,13 @@
 // Open a document PDF from the list's pdf_url: signed, valid 5 minutes at most, no
 // Bearer header, downloads as an attachment. The URL is never stored: the list is
-// read fresh right before opening, and an expired link is refetched once.
+// read fresh right before opening.
+//
+// Security Info (#36 review): there is NO pre-open request. The old HEAD probe went through the app's
+// fetch wrapper, which attaches the login token to first-party /v1 URLs (so it sent the Bearer to the
+// public signed route), and it could use up one of the link's 5 uses. A no-token HEAD cannot be proven
+// to leave the use counter alone, so the probe is dropped rather than rewritten. The link was read a
+// moment ago and lives up to 5 minutes; if it has expired by the time the browser opens it, the user
+// taps again and the list is read fresh.
 import { getApiBaseUrl } from "../api/config";
 import { isSameApiOrigin } from "../api/environments";
 
@@ -44,42 +51,22 @@ export function isSafePdfUrl(url, baseUrl = apiBaseForPdf()) {
   return true;
 }
 
-const EXPIRED = new Set([401, 403, 404, 410]);
-
 // deps: { list: () => Promise<{ok, data:{reports|invoices}}>, kind, id,
-//         open: (url) => Promise, probe?: (url) => Promise<number|null> }
-export async function openDocumentPdf({ kind, id, list, open, probe }) {
-  const pick = async () => {
-    const r = await list();
-    if (!r.ok) return { error: r.data?.error || "Could not load the document." };
-    const docs = (kind === "invoice" ? r.data.invoices : r.data.reports) || [];
-    const doc = docs.find((d) => String(d.id) === String(id));
-    if (!doc) return { error: "Document not found." };
-    if (!doc.pdf_url) return { error: PDF_NOT_READY };
-    if (!isSafePdfUrl(doc.pdf_url)) return { error: PDF_BAD_LINK };
-    return { url: doc.pdf_url };
-  };
-
-  let got = await pick();
-  if (got.error) return { ok: false, error: got.error };
-  let refetched = false;
-  if (probe) {
-    let status = null;
-    try {
-      status = await probe(got.url);
-    } catch {}
-    if (status != null && EXPIRED.has(status)) {
-      refetched = true;
-      got = await pick();
-      if (got.error) return { ok: false, error: got.error };
-    }
-  }
+//         open: (url) => Promise }
+export async function openDocumentPdf({ kind, id, list, open }) {
+  const r = await list();
+  if (!r.ok) return { ok: false, error: r.data?.error || "Could not load the document." };
+  const docs = (kind === "invoice" ? r.data.invoices : r.data.reports) || [];
+  const doc = docs.find((d) => String(d.id) === String(id));
+  if (!doc) return { ok: false, error: "Document not found." };
+  if (!doc.pdf_url) return { ok: false, error: PDF_NOT_READY };
+  if (!isSafePdfUrl(doc.pdf_url)) return { ok: false, error: PDF_BAD_LINK };
   try {
-    await open(got.url);
+    await open(doc.pdf_url);
   } catch (e) {
     return { ok: false, error: e && e.message === PDF_BAD_LINK ? PDF_BAD_LINK : "Could not open the PDF." };
   }
-  return { ok: true, refetched };
+  return { ok: true };
 }
 
 // Real deps: RN Linking, no Authorization header anywhere.
@@ -88,8 +75,4 @@ export function linkingOpen(url) {
   if (!isSafePdfUrl(url)) return Promise.reject(new Error(PDF_BAD_LINK));
   const { Linking } = require("react-native");
   return Linking.openURL(url);
-}
-export async function headProbe(url, fetchImpl = (...a) => fetch(...a)) {
-  const res = await fetchImpl(url, { method: "HEAD" });
-  return res.status;
 }
