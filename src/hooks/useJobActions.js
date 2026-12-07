@@ -207,6 +207,15 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart],
   );
 
+  // PM-7 (3): an offline tick that could not be queued (no signed-in identity, or storage failed) is rolled
+  // back; say so, instead of silently un-ticking the box.
+  const alertChecklistNotQueued = () => {
+    Alert.alert(
+      "Checklist not saved",
+      "That change couldn't be saved while you're offline, so it was undone. Make sure you're signed in, then try again.",
+    );
+  };
+
   const toggleChecklistItem = async (itemId, checklist, setChecklist) => {
     if (!checklist) return;
     const id = itemId === undefined || itemId === null || itemId === "" ? undefined : itemId;
@@ -235,6 +244,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
       } catch (error) {
         console.error("Failed to queue checklist update");
         setChecklist(checklist);
+        alertChecklistNotQueued();
       }
       return;
     }
@@ -272,6 +282,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         } catch {
           setChecklist(checklist);
           console.error("Failed to queue checklist update");
+          alertChecklistNotQueued();
         }
         return;
       }
