@@ -95,7 +95,8 @@ describe("only while clocked in and in the foreground", () => {
     h.unmount();
   });
 
-  test("[finding L-3, pinned] clock-out while tracking removes the watch, but a callback the OS already queued is still SENT (the callback never checks that it is still the live watch or that tracking is enabled)", async () => {
+  // Re-pinned by the builder (location-rate-budget, Dec 7) to the fixed behaviour; see __tests__/location-rate-budget.test.js.
+  test("[L-3 fixed] clock-out while tracking removes the watch, and a callback the OS already queued is NOT sent", async () => {
     const h = await mount(null, true);
     const w = lastWatch();
     await emitOn(w, 1);
@@ -105,7 +106,7 @@ describe("only while clocked in and in the foreground", () => {
     expect(h.ref.v.isTracking).toBe(false);
     post.mockClear();
     await emitOn(w, 2); // OS delivers one more callback after remove()
-    expect(post).toHaveBeenCalledTimes(1); // pinned current behaviour: it is sent (L-3)
+    expect(post).toHaveBeenCalledTimes(0); // fixed: a removed watch's queued callback sends nothing (L-3)
     h.unmount();
   });
 
