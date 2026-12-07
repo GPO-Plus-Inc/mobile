@@ -78,8 +78,11 @@ describe("background task on NOT_CLOCKED_IN", () => {
     const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, createV1Api(request));
     unsub();
     expect(r).toMatchObject({ sent: 0, status: 409, stopped: "not_clocked_in" });
-    expect(calls).toHaveLength(1);
-    expect(calls[0].path).toBe("/v1/location-batches");
+    // QA F2: with no hydrated profile (headless) the run first asks GET /v1/me for the owner; the location
+    // route itself is still called exactly once.
+    const location = calls.filter((c) => c.path === "/v1/location-batches");
+    expect(location).toHaveLength(1);
+    expect(calls.filter((c) => c.path !== "/v1/location-batches").map((c) => c.path)).toEqual(["/v1/me"]);
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
     expect(inval).toHaveBeenCalledWith({ queryKey: ["work-status"] });
     expect(heard).toEqual(["not_clocked_in"]);
