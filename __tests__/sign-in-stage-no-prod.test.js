@@ -71,12 +71,6 @@ const text = (t) => {
   walk(t.toJSON());
   return out.join("\n");
 };
-const pressLabel = async (t, label) => {
-  const target = t.root.findAll(
-    (n) => typeof n.props?.onPress === "function" && n.findAll((c) => c.children?.includes?.(label)).length,
-  )[0];
-  await act(async () => { target.props.onPress(); });
-};
 const expectStageOnly = () => {
   expect(getApiEnvironment()).toBe("stage");
   expect(getApiBaseUrl()).toBe(STAGE);
@@ -96,23 +90,25 @@ afterEach(() => {
 });
 
 describe("B8: a stage build's login screen never selects or points at Production", () => {
-  test("stage web preview (stage.prismplus.ai, toggle flag on): tapping Production is refused and the screen stays on stage-api", async () => {
+  test("stage web preview (stage.prismplus.ai, toggle flag on): no Production tab is rendered and the screen stays on stage-api", async () => {
     setStageBuild({ host: "stage.prismplus.ai", flag: true });
     const t = await render();
+    expect(text(t)).not.toContain("Production account");
+    expect(text(t).split("\n")).not.toContain("Stage account");
     expect(text(t)).toContain("Stage account uses https://stage-api.prismplus.ai");
-    await pressLabel(t, "Production account");
-    expect(text(t)).toContain("API environment is locked to stage");
-    expect(text(t)).toContain("Stage account uses https://stage-api.prismplus.ai");
+    expectStageOnly();
+    expect(() => setApiEnvironment("production")).toThrow(/locked to stage/);
     expectStageOnly();
     act(() => t.unmount());
   });
 
-  test("stage web preview with a production base URL baked by mistake still resolves stage only", async () => {
+  test("stage web preview with a production base URL baked by mistake still shows no Production tab and resolves stage only", async () => {
     setStageBuild({ host: "stage.prismplus.ai", flag: true, base: PROD, apiEnv: null });
     const t = await render();
+    expect(text(t)).not.toContain("Production account");
     expect(text(t)).toContain("Stage account uses https://stage-api.prismplus.ai");
-    await pressLabel(t, "Production account");
-    expect(text(t)).toContain("API environment is locked to stage");
+    expectStageOnly();
+    expect(() => setApiEnvironment("production")).toThrow(/locked to stage/);
     expectStageOnly();
     act(() => t.unmount());
   });
