@@ -34,6 +34,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [manualOverride, setManualOverride] = useState(false);
   const [privacyMode, setPrivacyMode] = useState(false);
   const [batteryMode, setBatteryMode] = useState(false);
+  // QA-B1: the saved settings load asynchronously. Auto-start waits for that load so a cold start with
+  // Low Battery Mode saved samples at Balanced, not at the High default.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [locationSettings, setLocationSettings] = useState({
     manualControlEnabled: false,
     privacyModeEnabled: false,
@@ -76,6 +79,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
     } catch (error) {
       console.error("Error loading location settings:", error);
+    } finally {
+      // Loaded, empty or failed: the defaults are final from here on, so auto-start may go.
+      if (mountedRef.current) setSettingsLoaded(true);
     }
   };
 
@@ -469,12 +475,13 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       else setTrackingState("idle");
       return;
     }
+    if (!settingsLoaded) return; // QA-B1: wait for the saved Low Battery Mode before the first start
     if (isTracking || startingRef.current) return;
     if (hasGivenUp(failuresRef.current)) return;
     if (serverStopRef.current) return; // the server refused location: no auto-restart
     if (retryTimerRef.current) return; // waiting out the backoff
     startTracking();
-  }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick]);
+  }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick, settingsLoaded]);
 
   // A server refusal (from this hook, another mounted hook or the background task) stops the
   // foreground watch too.

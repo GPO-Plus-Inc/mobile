@@ -289,10 +289,10 @@ describe("Q1 contract: every sender path matches the API schema, route, header",
     alertSpy.mockRestore(); v1.postLocationBatch.mockRestore();
   });
 
-  // The Low Battery Mode path through the hook. PRE-EXISTING at main dbb206c3 (src/hooks/useLocationTracking.js is not touched by PM-7), reported
-  // in the PM-7 gate as Low finding QA-B1: the auto-start effect does not wait for the saved setting, so after a cold start the foreground watch
-  // runs at High accuracy even with Low Battery Mode saved. test.failing flips red when it is fixed.
-  test.failing("KNOWN Low (QA-B1): with Low Battery Mode saved, a cold start samples at Balanced 2 min / 50 m and labels 'low'", async () => {
+  // The Low Battery Mode path through the hook. Reported in the PM-7 gate as Low finding QA-B1: the auto-start effect did not wait for the
+  // saved setting, so after a cold start the foreground watch ran at High accuracy even with Low Battery Mode saved. Fixed: auto-start now waits
+  // for the settings load (this was a test.failing; it is a normal test now).
+  test("QA-B1 (fixed): with Low Battery Mode saved, a cold start samples at Balanced 2 min / 50 m and labels 'low'", async () => {
     const fake = makeApi(); const { api } = clientFor(fake, "uA");
     jest.spyOn(v1, "postLocationBatch").mockImplementation(api.postLocationBatch);
     await AsyncStorage.setItem("locationSettings", JSON.stringify({ lowBatteryMode: true }));
