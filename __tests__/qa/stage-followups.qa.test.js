@@ -436,19 +436,19 @@ describe("QA 0033: Security N1/N2/N3", () => {
 });
 
 describe("QA 0033: Skia locateFile resolves from baseUrl", () => {
-  const { locateSkiaWebFile, webAssetBaseUrlFromConfig } = require("../../src/utils/webAssetBaseUrl");
+  const { locateSkiaWebFileWithBase, webAssetBaseUrlFromConfig } = require("../../src/utils/webAssetBaseUrl");
   test("prefix from experiments.baseUrl; default /; no hardcoded /tech-app in src", () => {
     expect(webAssetBaseUrlFromConfig({ experiments: { baseUrl: "/tech-app" } })).toBe("/tech-app/");
     expect(webAssetBaseUrlFromConfig({ experiments: { baseUrl: "/tech-app/" } })).toBe("/tech-app/");
     for (const cfg of [null, {}, { experiments: {} }, { experiments: { baseUrl: "" } }, { experiments: { baseUrl: 5 } }]) {
       expect(webAssetBaseUrlFromConfig(cfg)).toBe("/");
     }
-    expect(locateSkiaWebFile("canvaskit.wasm", "/tech-app/")).toBe("/tech-app/canvaskit.wasm");
-    expect(locateSkiaWebFile("canvaskit.wasm", "/tech-app")).toBe("/tech-app/canvaskit.wasm");
-    expect(locateSkiaWebFile("/canvaskit.wasm", "/")).toBe("/canvaskit.wasm");
-    expect(locateSkiaWebFile("canvaskit.wasm", "")).toBe("/canvaskit.wasm");
+    expect(locateSkiaWebFileWithBase("canvaskit.wasm", "/tech-app/")).toBe("/tech-app/canvaskit.wasm");
+    expect(locateSkiaWebFileWithBase("canvaskit.wasm", "/tech-app")).toBe("/tech-app/canvaskit.wasm");
+    expect(locateSkiaWebFileWithBase("/canvaskit.wasm", "/")).toBe("/canvaskit.wasm");
+    expect(locateSkiaWebFileWithBase("canvaskit.wasm", "")).toBe("/canvaskit.wasm");
     // a locateFile result is never an absolute / off-origin URL
-    expect(locateSkiaWebFile("canvaskit.wasm", "/tech-app/")).not.toMatch(/^(?:https?:)?\/\//);
+    expect(locateSkiaWebFileWithBase("canvaskit.wasm", "/tech-app/")).not.toMatch(/^(?:https?:)?\/\//);
     const hits = [];
     (function walk(d) {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -460,7 +460,7 @@ describe("QA 0033: Skia locateFile resolves from baseUrl", () => {
     // only doc comments in webAssetBaseUrl.js may name the preview path
     expect(hits.filter((h) => h !== "src/utils/webAssetBaseUrl.js")).toEqual([]);
     const idx = fs.readFileSync(path.join(ROOT, "index.web.tsx"), "utf8");
-    expect(idx).toMatch(/LoadSkiaWeb\(\{ locateFile: locateSkiaWebFile \}\)/);
+    expect(idx).toMatch(/LoadSkiaWeb\(\{ locateFile: \(file: string\) => locateSkiaWebFile\(file\) \}\)/);
     const app = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8"));
     expect(JSON.stringify(app)).not.toMatch(/tech-app/);
   });
