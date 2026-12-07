@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { apiClient, isAuthRequiredError, tokenStorage } from "@/api";
+import { confirmDiscardUnsynced } from "@/utils/unsyncedChanges";
 import { useAuthModal, useAuthStore } from "./store";
 
 /**
@@ -62,13 +63,16 @@ export const useAuth = () => {
     router.push("/sign-in");
   }, [open]);
 
+  // Returns false when the user cancelled the "unsynced changes" warning and stayed signed in.
   const signOut = useCallback(async () => {
+    if (!(await confirmDiscardUnsynced({ kind: "signOut" }))) return false;
     try {
       await apiClient.logout();
     } finally {
       useAuthStore.getState().clearAuth();
       close();
     }
+    return true;
   }, [close]);
 
   return {

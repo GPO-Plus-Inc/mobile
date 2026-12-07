@@ -19,6 +19,7 @@ import {
   setApiEnvironment,
 } from "@/api/environments";
 import { useAuthStore } from "@/utils/auth/store";
+import { confirmDiscardUnsynced } from "@/utils/unsyncedChanges";
 
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
@@ -48,6 +49,8 @@ export default function SignInScreen() {
     setError(null);
     setLoading(true);
     try {
+      // A queue still on the device belongs to an earlier session; warn before a possible user switch.
+      if (!(await confirmDiscardUnsynced({ kind: "signIn" }))) return;
       const result = await apiClient.signIn({ email: username.trim(), password });
       useAuthStore.getState().setAuth({
         isAuthenticated: true,
