@@ -102,10 +102,8 @@ run("v1.2 uploads, proof and delivery-lines against the mock", () => {
     console.log("413/example=signature", e413.status, JSON.stringify(e413.data), sigEx.status);
     // Strict body: the mock must accept every body the app builds (no unknown fields)
     const strict = [
-      await api.timerAction(job, "start", ""),
       await api.postLocation({ latitude: 36.1, longitude: -115.1, accuracy: 5, timestamp: new Date().toISOString(), jobId: job, batteryMode: "balanced", speed: 3 }),
       await api.createActivity(job, { activityType: "note", description: "x", metadata: {}, durationSeconds: 0, locationData: {}, extra: 1 }),
-      await api.createDocument(job, "invoice", ""),
     ].map((r) => r.status);
     console.log("strict-body statuses", JSON.stringify(strict));
     console.log("415 via Prefer", e415.status, JSON.stringify(e415.data));

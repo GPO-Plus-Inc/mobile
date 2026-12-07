@@ -11,7 +11,9 @@ import {
   coalesceChecklistOps,
   ownerFromProfile,
   apiOrigin,
+  dropRetiredOps,
   OWNER_MISMATCH,
+  RETIRED_ROUTE,
 } from "@/api/offlineQueue";
 import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
@@ -169,8 +171,12 @@ export function useOfflineSync() {
       );
       if (stored) {
         // Items queued before /v1 have no Idempotency-Key; ensureKeys adds one.
-        const operations = ensureKeys(JSON.parse(stored));
+        // Ops for routes that are no longer served (time-tracking, service-report / invoice POST) are
+        // dropped unsent; nothing creates them any more.
+        const { kept, retired } = dropRetiredOps(JSON.parse(stored));
+        const operations = ensureKeys(kept);
         await persistOps(operations);
+        if (retired > 0) console.info(`[offlineSync] dropped ${retired} queued op(s) for retired routes`);
       }
     } catch (error) {
       console.error("Error loading pending operations:", error);
@@ -288,7 +294,9 @@ export function useOfflineSync() {
 
       const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
       if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
-      const rejected = dropped.filter((d) => d.reason !== OWNER_MISMATCH);
+      const rejected = dropped.filter(
+        (d) => d.reason !== OWNER_MISMATCH && d.reason !== RETIRED_ROUTE,
+      );
       const readOnlyJobs = rejected
         .filter(
           (d) =>
@@ -413,26 +421,10 @@ export function useOfflineSync() {
     return await queueOperation({ type: "planogram_cell", data, idempotencyKey });
   };
 
-  const queueTimeTrackingUpdate = async (timeData) => {
-    return await queueOperation({
-      type: "time_tracking",
-      data: timeData,
-    });
-  };
-
   const queueActivityLogEntry = async (activityData) => {
     return await queueOperation({
       type: "activity_log",
       data: activityData,
-    });
-  };
-
-  const queueAPICall = async (endpoint, data, method = "POST") => {
-    return await queueOperation({
-      type: "api_call",
-      endpoint,
-      data,
-      method,
     });
   };
 
@@ -487,9 +479,7 @@ export function useOfflineSync() {
     queuePhotoUpload,
     queueSignatureUpload,
     queuePlanogramCell,
-    queueTimeTrackingUpdate,
     queueActivityLogEntry,
-    queueAPICall,
     queueChecklistUpdate,
   };
 }

@@ -92,9 +92,10 @@ describe("page-2 reload", () => {
     expect(new Set(ids(h.api.jobs)).size).toBe(h.api.jobs.length);
     h.unmount();
   });
-  // KNOWN Low (QA-L1, role-lows-dec4): onRefresh() calls setCompanyFallback(false) and query.refetch() in the same tick, so the refetch runs the OLD
-  // (assigned) queryFn; the key then flips to the company key and shows its cached page 1 (staleTime 60 s) with NO company request. test.failing flips red when fixed.
-  test.failing("manual refresh after a fallback re-requests the company list (intended by the code comment)", async () => {
+  // QA-L1 (role-lows-dec4), fixed in the PM-7 small pass: onRefresh() used to call setCompanyFallback(false) and query.refetch() in the same
+  // tick, so the refetch ran the OLD (assigned) queryFn and the company key showed its cached page 1 with NO company request. Now the refresh
+  // re-requests once the key is the company key.
+  test("manual refresh after a fallback re-requests the company list (intended by the code comment)", async () => {
     v1.listCompanyJobs.mockResolvedValueOnce({ ok: true, status: 200, data: { jobs: rows("c", 1, 25), hasMore: true } });
     const h = await mount(DM);
     v1.listCompanyJobs.mockResolvedValueOnce({ ok: false, status: 403, data: {} });

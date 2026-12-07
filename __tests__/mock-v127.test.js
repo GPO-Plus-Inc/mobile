@@ -30,8 +30,6 @@ run("v1.2.7 against the mock (locks overridden on)", () => {
     const out = {};
     const rep = await api.listServiceReports(job);
     out.reports = [rep.status, adaptDocuments({ documents: rep.data.reports }, "report")];
-    const inv = await api.listInvoices(job);
-    out.invoices = [inv.status, adaptDocuments({ documents: inv.data.invoices }, "invoice")];
     const pdfUrl = (rep.data.reports[0] || {}).pdf_url;
     if (pdfUrl) { const h = await fetch(pdfUrl, { method: "HEAD" }); out.pdfHeadNoBearer = h.status; }
     const opened = [];

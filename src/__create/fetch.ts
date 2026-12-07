@@ -3,6 +3,7 @@ import { getApiBaseUrl } from '../api/config';
 import {
   assertUrlAllowedForEnvironment,
   getApiEnvironment,
+  hasNonAsciiAuthority,
   isProductionApiHost,
   isSameApiOrigin,
   stripUrlControls,
@@ -72,14 +73,17 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
     return originalFetch(input, init);
   }
   // QA F4: classify the URL the way the browser will parse it (leading/trailing C0 controls and spaces
-  // stripped, embedded tab/CR/LF removed), so "\u0001//api.prismplus.ai/..." is seen as production.
+  // stripped, embedded tab/CR/LF removed), so a protocol-relative production URL behind a stray control
+  // character (for example "\u0001" before the two slashes) is still seen as production.
   const clean = stripUrlControls(url);
   if (isFileURL(clean)) {
     return originalFetch(input, init);
   }
   // Stage mode must never reach production, even via a raw fetch that
   // skipped the API client (absolute photo / upload / leftover URLs).
-  if (getApiEnvironment() === 'stage' && isProductionApiHost(clean)) {
+  // Security L1: a non-ASCII host is a look-alike risk too (NFKC-folded, then refused), not only a plain
+  // production host.
+  if (getApiEnvironment() === 'stage' && (isProductionApiHost(clean) || hasNonAsciiAuthority(clean))) {
     assertUrlAllowedForEnvironment(clean);
   }
   if (isAppApiURL(url)) {

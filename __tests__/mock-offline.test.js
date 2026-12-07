@@ -34,12 +34,9 @@ run("offline sync against the v1.1 mock", () => {
 
     const ops = [
       createOperation({ type: "location_update", data: { latitude: 36.17, longitude: -115.14, accuracy: 12, jobId: job, batteryMode: "balanced", timestamp: new Date().toISOString() } }),
-      createOperation({ type: "time_tracking", data: { jobId: job, action: "start", notes: "" } }),
       createOperation({ type: "activity_log", data: { jobId: job, activityType: "note", description: "Gate locked", metadata: {}, durationSeconds: 0, locationData: {} } }),
       createOperation({ type: "photo_upload", data: { jobId: job, uri: "file:///a.jpg", caption: "before photo", purpose: "before" } }),
       createOperation({ type: "signature_upload", data: { jobId: job, dataUrl: "data:image/png;base64,AA", signer_name: "Pat Buyer" } }),
-      createOperation({ type: "api_call", endpoint: `/v1/jobs/${job}/service-report`, data: { note: "x" } }),
-      createOperation({ type: "api_call", endpoint: `/v1/jobs/${job}/invoice`, data: {} }),
     ];
     const deps = {
       now: () => Date.now(),
@@ -54,13 +51,6 @@ run("offline sync against the v1.1 mock", () => {
     // Replaying the same items (same keys) is accepted again.
     const again = await processQueue({ ops, api, deps });
     expect(again.dropped).toEqual([]);
-
-    // v1.1 shapes
-    const stopNothing = await api.timerAction(job, "stop", "", { headers: { Prefer: "example=stop_nothing_open" } });
-    expect(stopNothing.data).toMatchObject({ success: true, nothingToStop: true });
-    const stopped = await api.timerAction(job, "stop", "", { headers: { Prefer: "example=stopped" } });
-    expect(stopped.data).toMatchObject({ success: true, nothingToStop: false });
-    expect(stopped.data.totalDuration).toBeGreaterThanOrEqual(0);
 
     const settings = await api.getUserSettings();
     expect(typeof settings.data.settings.showBreakHistory).toBe("boolean");

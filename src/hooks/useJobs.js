@@ -229,12 +229,29 @@ export function useJobs(user) {
     return dedupeJobsById([...(baseJobs || []), ...extraPages.flat()]);
   }, [baseJobs, extraPages]);
 
+  // QA L-1: after a company-list fallback, leaving the fallback flips the query key to the company key. A
+  // refetch fired in the same tick would still run the OLD (assigned) queryFn, and the company key would
+  // show its cached page 1 (fresh for staleTime) without ever asking the server. So the refresh only flips
+  // the flag, and this effect re-requests the list once the key really is the company one.
+  const retryCompanyRef = useRef(false);
+  useEffect(() => {
+    if (retryCompanyRef.current && requestedScope === "company") {
+      retryCompanyRef.current = false;
+      query.refetch();
+    }
+  });
+
   const onRefresh = useCallback(() => {
     setExtraPages([]);
-    setCompanyFallback(false); // a manual refresh may try the company scope again
     queryClient.invalidateQueries({ queryKey: ["work-status"] });
+    if (companyFallback) {
+      // a manual refresh may try the company scope again (it falls back again on 400/403/422)
+      retryCompanyRef.current = true;
+      setCompanyFallback(false);
+      return Promise.resolve();
+    }
     return query.refetch();
-  }, [queryClient, query]);
+  }, [queryClient, query, companyFallback]);
 
   const nextJob = useMemo(() => {
     const now = new Date();

@@ -44,8 +44,6 @@ run("v1 hook layer against the mock", () => {
     const detail = await step("job", api.getJob(id));
     expect(detail.data.checklist.items.length).toBeGreaterThan(0);
     await step("job-in-progress", api.updateJobStatus(id, { status: "in_progress", actual_start: new Date().toISOString(), actual_end: null }));
-    await step("time-get", api.getTimeTracking(id));
-    for (const a of ["start", "pause", "stop"]) await step(`timer-${a}`, api.timerAction(id, a, ""));
     await step("checklist-get", api.getChecklist(id));
     await step("checklist-put", api.putChecklist(id, detail.data.checklist.items.map((i) => ({ ...i, completed: true }))));
     const up = await step("presign", api.presignUpload(id, { contentType: "image/jpeg", byteSize: 1000, purpose: "before" }));

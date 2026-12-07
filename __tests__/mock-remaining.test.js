@@ -26,7 +26,7 @@ run("rewired calls against the v1.2.6 mock", () => {
     const job = "64f0c0a1b2c3d4e5f6a7b810";
     const out = {};
     const rep = await api.listServiceReports(job); out.reports = [rep.status, rep.data.reports];
-    const inv = await api.listInvoices(job); out.invoices = [inv.status, inv.data.invoices];
+   
     const svc = await api.listServices(); out.services = [svc.status, (svc.data.services || []).length, Object.keys((svc.data.services || [])[0] || {})];
     const ns = await api.getNotificationSettings(); out.notifSettings = [ns.status, ns.data];
     const nw = await api.notifyOnWay(job); out.notifyOnWay = [nw.status, nw.data];

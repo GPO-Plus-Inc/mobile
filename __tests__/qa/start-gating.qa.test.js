@@ -183,8 +183,8 @@ describe("QA officeStart through the real useJobActions", () => {
     expect(queueChecklistUpdate).not.toHaveBeenCalled();
     expect(Alert.alert.mock.calls[0][0]).toBe("Error");
   });
-  // KNOWN Low finding (QA-S1): useJobActions.updateJobStatus useCallback deps omit officeStart. test.failing flips red when it is fixed.
-  test.failing("STALE CLOSURE probe: officeStart flips false->true with the same job (me/role loads after job): updateJobStatus must use the new value", async () => {
+  // QA-S1 / L-3 (fixed in this pass): useJobActions.updateJobStatus useCallback deps now include officeStart; was test.failing.
+  test("STALE CLOSURE probe: officeStart flips false->true with the same job (me/role loads after job): updateJobStatus must use the new value", async () => {
     v1.updateJobStatus.mockResolvedValue({ ok: true, status: 200, data: {} });
     const fetchJobDetail = jest.fn(async () => {});
     let t;

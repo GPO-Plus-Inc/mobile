@@ -39,9 +39,8 @@ function fakeApi(responder = () => ({ json: {} })) {
 
 describe("rewired /v1 calls", () => {
   it("exact paths, strict bodies and Idempotency-Key on POSTs", async () => {
-    const { api, calls } = fakeApi((p) => (p.endsWith("service-reports") || p.endsWith("/invoices") ? { json: { documents: [{ id: "64f0aaaaaaaaaaaaaaaaab12", status: "ready" }] } } : { json: {} }));
+    const { api, calls } = fakeApi((p) => (p.endsWith("service-reports") ? { json: { documents: [{ id: "64f0aaaaaaaaaaaaaaaaab12", status: "ready" }] } } : { json: {} }));
     const reports = await api.listServiceReports("j1");
-    const invoices = await api.listInvoices("j1");
     await api.listServices();
     await api.getNotificationSettings();
     await api.notifyOnWay("j1");
@@ -51,7 +50,7 @@ describe("rewired /v1 calls", () => {
     await api.getPlanogram("p1");
     await api.getJobPlanogram("j1");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
-      "GET /v1/jobs/j1/service-reports", "GET /v1/jobs/j1/invoices", "GET /v1/services", "GET /v1/admin/notifications",
+      "GET /v1/jobs/j1/service-reports", "GET /v1/services", "GET /v1/admin/notifications",
       "POST /v1/jobs/j1/notify-on-way", "GET /v1/organization", "POST /v1/send-document", "GET /v1/clients/c1",
       "GET /v1/inventory/planograms/p1", "GET /v1/jobs/j1/planogram",
     ]);
@@ -60,9 +59,7 @@ describe("rewired /v1 calls", () => {
     expect(byPath("/v1/jobs/j1/notify-on-way").body).toBeUndefined();
     for (const c of calls.filter((x) => x.method === "POST")) expect(c.headers["Idempotency-Key"]).toBeTruthy();
     expect(reports.data.reports[0]).toMatchObject({ id: "64f0aaaaaaaaaaaaaaaaab12", report_number: "SR-AAAB12", created_at: null, total: null, pdf_url: null });
-    expect(invoices.data.invoices[0].invoice_number).toBe("INV-AAAB12");
-    expect(api.pdfPath("invoice", "i 1")).toBe("/v1/invoices/i%201/pdf");
-    expect(api.pdfPath("service-report", "r1")).toBe("/v1/service-reports/r1/pdf");
+    // PM-7: the invoice list, the pdf routes and createDocument are gone (not served); see pm7-retired-routes.test.js.
   });
   it("a caller idempotency key is reused for retries", async () => {
     const { api, calls } = fakeApi();

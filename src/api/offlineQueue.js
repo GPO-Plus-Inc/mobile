@@ -106,9 +106,19 @@ export function classify(result) {
   return "drop";
 }
 
-function jobIdFromEndpoint(endpoint = "") {
-  const m = endpoint.match(/\/jobs\/([^/?]+)\/(service-report|invoice)$/);
-  return m ? { jobId: decodeURIComponent(m[1]), kind: m[2] } : null;
+// PM-7 items 8 and 9: these routes are not served (API 1.2.9+), so the app no longer calls them:
+//   GET/POST /v1/jobs/:id/time-tracking, POST /v1/jobs/:id/service-report, POST /v1/jobs/:id/invoice.
+// Ops already stored by an older build for them ("time_tracking", and "api_call" which only ever queued
+// the two document POSTs) are dropped unsent. Nothing creates them any more.
+export const RETIRED_ROUTE = "retired_route";
+export function isRetiredOp(op) {
+  const type = op && op.type;
+  return type === "time_tracking" || type === "api_call";
+}
+export function dropRetiredOps(ops) {
+  const list = Array.isArray(ops) ? ops : [];
+  const kept = list.filter((op) => !isRetiredOp(op));
+  return { kept, retired: list.length - kept.length };
 }
 
 const bad = (message) => ({ ok: false, status: 422, data: { error: message } });
@@ -179,8 +189,8 @@ export async function executeOperation(op, api, deps) {
         key,
       );
     case "time_tracking":
-      if (!d.jobId || !d.action) return bad("Missing jobId or action");
-      return api.timerAction(d.jobId, d.action, d.notes || "", key);
+      // Retired: /v1/jobs/:id/time-tracking is not served. Never sent (dropped before execution).
+      return bad("Retired route: time-tracking is not served");
     case "activity_log": {
       if (!d.jobId) return bad("Missing jobId");
       const { jobId, ...body } = d;
@@ -250,11 +260,9 @@ export async function executeOperation(op, api, deps) {
         { status: d.status, note: d.note },
         key,
       );
-    case "api_call": {
-      const doc = jobIdFromEndpoint(op.endpoint);
-      if (!doc) return bad(`No /v1 route for ${op.endpoint}`);
-      return api.createDocument(doc.jobId, doc.kind, d.note || "", key);
-    }
+    case "api_call":
+      // Retired: only ever queued POST service-report / invoice, neither served. Never sent.
+      return bad("Retired route: service-report and invoice creation are not served");
     default:
       return bad(`Unknown operation type: ${op.type}`);
   }
@@ -343,8 +351,13 @@ export async function processQueue({
 
   for (let i = 0; i < list.length; i++) {
     const op = list[i];
-    const jobKey =
-      op.data?.jobId || (jobIdFromEndpoint(op.endpoint)?.jobId ?? null);
+    const jobKey = op.data?.jobId || null;
+
+    // Retired op from an older build: dropped unsent (PM-7 items 8 and 9), never retried.
+    if (isRetiredOp(op)) {
+      dropped.push({ op, reason: RETIRED_ROUTE });
+      continue;
+    }
 
     if (
       (op.nextAttemptAt || 0) > now() ||

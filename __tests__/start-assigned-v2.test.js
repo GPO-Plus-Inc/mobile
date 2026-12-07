@@ -105,8 +105,13 @@ describe("Start is shown only to an assignee of the job (by user id, for a role 
 });
 
 describe("N2: a failed work-session refetch resets the cached clocked-in state to unknown", () => {
+  // PM-7 item 10: each QueryClient arms garbage-collection timers (gcTime 5 min) that keep jest alive
+  // ("did not exit one second after the test run"). Clear every client this block creates.
+  const clients = [];
+  const makeClient = () => { const c = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(c); return c; };
+  afterEach(() => { while (clients.length) clients.pop().clear(); });
   it("seeded true, refetch fails: not clocked in for Start, GPS and Home", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     client.setQueryData(["work-status"], SESSION);
     const observer = new QueryObserver(client, {
       queryKey: ["work-status"],
@@ -123,7 +128,7 @@ describe("N2: a failed work-session refetch resets the cached clocked-in state t
     expect(queryClockStatus(res) === CLOCK_IN).toBe(false); // GPS / isClockedIn path
   });
   it("a later success trusts the body again; a bad body stays unknown", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const ok = new QueryObserver(client, { queryKey: ["a"], queryFn: async () => SESSION, retry: false });
     await ok.refetch();
     expect(queryClockStatus(ok.getCurrentResult())).toBe(CLOCK_IN);
@@ -141,8 +146,10 @@ describe("useJobActions", () => {
     actions = useJobActions(job, fetchJobDetail, controls);
     return null;
   }
+  // PM-7 item 10: unmount every harness so nothing outlives the test.
+  const trees = [];
   async function start(controls, fetchJobDetail = jest.fn(async () => {})) {
-    await act(async () => { renderer.create(<Harness controls={controls} fetchJobDetail={fetchJobDetail} />); });
+    await act(async () => { trees.push(renderer.create(<Harness controls={controls} fetchJobDetail={fetchJobDetail} />)); });
     await act(async () => { await actions.updateJobStatus("in_progress"); });
     return fetchJobDetail;
   }
@@ -152,7 +159,10 @@ describe("useJobActions", () => {
     jest.spyOn(console, "log").mockImplementation(() => {});
     jest.spyOn(console, "error").mockImplementation(() => {});
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    while (trees.length) { const t = trees.pop(); act(() => t.unmount()); }
+    jest.restoreAllMocks();
+  });
 
   it.each([403, 404, 409, 422])("N1: a rejected start (%s) refetches the job and the work session once, with no retry", async (status) => {
     v1.updateJobStatus.mockResolvedValue({ ok: false, status, data: { error: "no", errorCode: "X" } });
@@ -204,6 +214,7 @@ describe("useJobActions", () => {
     expect(next.totalSecondsToday).toBe(60);
     expect(clockInStatus(next)).toBe(CLOCK_OUT);
     expect(clockInStatus(clockedOutSession(undefined))).toBe(CLOCK_OUT);
+    client.clear(); // PM-7 item 10: the client's gc timer would keep jest alive
   });
   it("isNotClockedInResult only matches 409 + NOT_CLOCKED_IN", () => {
     expect(isNotClockedInResult({ status: 409, data: { errorCode: "NOT_CLOCKED_IN" } })).toBe(true);

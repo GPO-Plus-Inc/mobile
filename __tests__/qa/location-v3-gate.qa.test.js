@@ -182,7 +182,8 @@ describe("Q1 contract: every sender path matches the API schema, route, header",
     await handleBackgroundLocation({ data: { locations: Array.from({ length: 130 }, (_, i) => loc(i)) } }, api);
     expectWire(fake, 4);
     const modes = fake.st.wire.map((w) => JSON.parse(w.body).points[0].batteryMode);
-    expect(modes).toEqual(["low", "balanced", "balanced", "balanced"]);
+    // PM-7 (7/10): normal mode (switch off or never set) reports "high"; low-power mode stays "low". The label only; the sampling config is pinned in the "label matches sampling" test below.
+    expect(modes).toEqual(["low", "high", "high", "high"]);
     expect(JSON.parse(fake.st.wire[3].body).points).toHaveLength(100);
   });
 
@@ -192,15 +193,17 @@ describe("Q1 contract: every sender path matches the API schema, route, header",
       { latitude: 36.1, longitude: -115.1, accuracy: 7, jobId: null, batteryMode: true, speed: 3, heading: 9, battery: 80 },
       { latitude: 36.1, longitude: -115.1, accuracy: null, jobId: OID, batteryMode: false, timestamp: new Date().toISOString() },
       { latitude: 36.1, longitude: -115.1, batteryMode: "high" },
+      { latitude: 36.1, longitude: -115.1, batteryMode: "balanced" },
     ];
     for (const d of shapes) {
       const op = createOperation({ type: "location_update", data: d }, Date.now(), { id: "uA", organizationId: "org1" });
       const r = await executeOperation(op, api, {});
       expect(r.status).toBe(202);
     }
-    expectWire(fake, 3);
+    expectWire(fake, 4);
     const bodies = fake.st.wire.map((w) => JSON.parse(w.body).points[0]);
-    expect(bodies.map((p) => p.batteryMode)).toEqual(["low", "balanced", "high"]);
+    // PM-7 (7/10): a legacy boolean false is normal mode -> "high" (was "balanced"); true -> "low"; a valid string passes through unchanged ("balanced" is still accepted by the API enum).
+    expect(bodies.map((p) => p.batteryMode)).toEqual(["low", "high", "high", "balanced"]);
     expect(bodies[0].jobId).toBeUndefined();
   });
 
@@ -227,9 +230,81 @@ describe("Q1 contract: every sender path matches the API schema, route, header",
     expectWire(fake, 1);
     const p = JSON.parse(fake.st.wire[0].body).points[0];
     expect(p.jobId).toBe(OID);
-    expect(["low", "balanced"]).toContain(p.batteryMode);
+    expect(p.batteryMode).toBe("high"); // PM-7 (7/10): normal mode (no saved setting) reports "high"
     act(() => tree.unmount());
     v1.postLocationBatch.mockRestore();
+  });
+
+  // PM-7 (7/10) gate pin: the batteryMode LABEL must match what the device actually does. Normal mode samples at High accuracy
+  // (30 s / 10 m foreground), Low Battery Mode at Balanced (2 min / 50 m). The API only validates the label (never stores it), so
+  // the PM-7 relabel changes no sampling, battery or privacy behaviour. A change that moves the label or the sampling alone fails here.
+  test.each([
+    ["normal mode (switch off)", { lowBatteryMode: false }, "high", { accuracy: 4, timeInterval: 30000, distanceInterval: 10 }],
+    ["normal mode (switch never set)", null, "high", { accuracy: 4, timeInterval: 30000, distanceInterval: 10 }],
+  ])("label matches sampling: %s -> 'high' + High accuracy", async (_n, saved, label, sampling) => {
+    const fake = makeApi(); const { api } = clientFor(fake, "uA");
+    jest.spyOn(v1, "postLocationBatch").mockImplementation(api.postLocationBatch);
+    if (saved) await AsyncStorage.setItem("locationSettings", JSON.stringify(saved));
+    Location.watchPositionAsync.mockClear();
+    let tree;
+    function H() { useLocationTracking(OID, true); return null; }
+    await act(async () => { tree = renderer.create(<H />); });
+    await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    const calls = Location.watchPositionAsync.mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[calls.length - 1][0]).toEqual(sampling);
+    await act(async () => { await mockWatch.cb({ coords: { latitude: 36.2, longitude: -115.2, accuracy: 4 }, timestamp: Date.now() }); });
+    await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+    expect(JSON.parse(fake.st.wire[fake.st.wire.length - 1].body).points[0].batteryMode).toBe(label);
+    act(() => tree.unmount());
+    v1.postLocationBatch.mockRestore();
+  });
+
+  test("label matches sampling: switching Low Battery Mode on restarts the watch at Balanced 2 min / 50 m and the next point is labelled 'low'; off returns to High / 'high'", async () => {
+    const fake = makeApi(); const { api } = clientFor(fake, "uA");
+    jest.spyOn(v1, "postLocationBatch").mockImplementation(api.postLocationBatch);
+    const alertSpy = jest.spyOn(require("react-native").Alert, "alert").mockImplementation(() => {});
+    Location.watchPositionAsync.mockClear();
+    let tree; const ref = {};
+    function H() { ref.c = useLocationTracking(OID, true); return null; }
+    await act(async () => { tree = renderer.create(<H />); });
+    await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    const last = () => Location.watchPositionAsync.mock.calls[Location.watchPositionAsync.mock.calls.length - 1][0];
+    const point = async () => {
+      await act(async () => { await mockWatch.cb({ coords: { latitude: 36.2, longitude: -115.2, accuracy: 4 }, timestamp: Date.now() }); });
+      await act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+      return JSON.parse(fake.st.wire[fake.st.wire.length - 1].body).points[0].batteryMode;
+    };
+    expect(last()).toEqual({ accuracy: 4, timeInterval: 30000, distanceInterval: 10 });
+    expect(await point()).toBe("high");
+    await act(async () => { await ref.c.toggleBatteryMode(true); });
+    await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    expect(last()).toEqual({ accuracy: 3, timeInterval: 120000, distanceInterval: 50 });
+    expect(await point()).toBe("low");
+    await act(async () => { await ref.c.toggleBatteryMode(false); });
+    await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    expect(last()).toEqual({ accuracy: 4, timeInterval: 30000, distanceInterval: 10 });
+    expect(await point()).toBe("high");
+    act(() => tree.unmount());
+    alertSpy.mockRestore(); v1.postLocationBatch.mockRestore();
+  });
+
+  // The Low Battery Mode path through the hook. PRE-EXISTING at main dbb206c3 (src/hooks/useLocationTracking.js is not touched by PM-7), reported
+  // in the PM-7 gate as Low finding QA-B1: the auto-start effect does not wait for the saved setting, so after a cold start the foreground watch
+  // runs at High accuracy even with Low Battery Mode saved. test.failing flips red when it is fixed.
+  test.failing("KNOWN Low (QA-B1): with Low Battery Mode saved, a cold start samples at Balanced 2 min / 50 m and labels 'low'", async () => {
+    const fake = makeApi(); const { api } = clientFor(fake, "uA");
+    jest.spyOn(v1, "postLocationBatch").mockImplementation(api.postLocationBatch);
+    await AsyncStorage.setItem("locationSettings", JSON.stringify({ lowBatteryMode: true }));
+    Location.watchPositionAsync.mockClear();
+    let tree;
+    function H() { useLocationTracking(OID, true); return null; }
+    await act(async () => { tree = renderer.create(<H />); });
+    await act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+    const calls = Location.watchPositionAsync.mock.calls;
+    try {
+      expect(calls[calls.length - 1][0]).toEqual({ accuracy: 3, timeInterval: 120000, distanceInterval: 50 });
+    } finally { act(() => tree.unmount()); v1.postLocationBatch.mockRestore(); }
   });
 
   test("key format and uniqueness over 5000 generated keys", () => {

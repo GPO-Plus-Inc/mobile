@@ -154,11 +154,11 @@ describe("offline queue: drop and retry rules", () => {
 
   it("a retryable failure holds later items for the same job, not other jobs", async () => {
     const { api, calls } = setup((path) => (path.includes("/jobs/j1/") ? err(503, "X") : { status: 201, json: { id: "a" } }));
-    const t1 = createOperation({ type: "time_tracking", data: { jobId: "j1", action: "start" } }, clock);
-    const t2 = createOperation({ type: "time_tracking", data: { jobId: "j1", action: "stop" } }, clock);
+    const t1 = createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "a" } }, clock);
+    const t2 = createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "b" } }, clock);
     const other = createOperation({ type: "activity_log", data: { jobId: "j2", activityType: "note", description: "d" } }, clock);
     const r = await processQueue({ ops: [t1, t2, other], api, deps });
-    expect(calls.map((c) => c.path)).toEqual(["/v1/jobs/j1/time-tracking", "/v1/jobs/j2/activity-log"]);
+    expect(calls.map((c) => c.path)).toEqual(["/v1/jobs/j1/activity-log", "/v1/jobs/j2/activity-log"]);
     expect(r.remaining.map((o) => o.id)).toEqual([t1.id, t2.id]);
     expect(r.done).toHaveLength(1);
   });
@@ -172,29 +172,19 @@ describe("offline queue: drop and retry rules", () => {
 });
 
 describe("offline queue: replay routes and bodies", () => {
-  it("time tracking, activity, documents use /v1 with the stored key; stop with nothing open is success", async () => {
-    const { api, calls } = setup((path, init, body) => {
-      if (path.endsWith("/time-tracking")) return { json: { stopped: false } };
+  it("activity uses /v1 with the stored key (time-tracking and document POSTs are retired, see pm7-retired-routes.test.js)", async () => {
+    const { api, calls } = setup((path) => {
       if (path.endsWith("/activity-log")) return { status: 201, json: { success: true, activity: { id: "1", activityType: "note", description: "d", at: "t", actor_name: "T" } } };
       return { status: 202, json: { id: "d1", status: "queued" } };
     });
     const ops = [
-      createOperation({ type: "time_tracking", data: { jobId: "j1", action: "stop", notes: "n" } }, clock),
       createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "d", metadata: {}, durationSeconds: 0, locationData: {} } }, clock),
-      createOperation({ type: "api_call", endpoint: "/v1/jobs/j1/service-report", data: { note: "x" } }, clock),
-      createOperation({ type: "api_call", endpoint: "/api/jobs/j1/invoice", data: {} }, clock),
     ];
     const r = await processQueue({ ops, api, deps });
-    expect(r.done).toHaveLength(4);
-    expect(calls.map((c) => c.path)).toEqual([
-      "/v1/jobs/j1/time-tracking",
-      "/v1/jobs/j1/activity-log",
-      "/v1/jobs/j1/service-report",
-      "/v1/jobs/j1/invoice",
-    ]);
+    expect(r.done).toHaveLength(1);
+    expect(calls.map((c) => c.path)).toEqual(["/v1/jobs/j1/activity-log"]);
     expect(calls.map((c) => c.key)).toEqual(ops.map((o) => o.idempotencyKey));
-    expect(calls[0].body).toEqual({ action: "stop", notes: "n" });
-    expect(calls[1].body.jobId).toBeUndefined();
+    expect(calls[0].body.jobId).toBeUndefined();
   });
 
   it("unknown types and unmapped /api endpoints are dropped as invalid", async () => {

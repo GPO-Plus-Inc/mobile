@@ -13,7 +13,6 @@ import {
   Minus,
   Trash2,
   FileText,
-  Receipt,
   Eye,
   Share2,
 } from "lucide-react-native";
@@ -27,16 +26,9 @@ export function InventorySection({
   onRemoveItem,
   scanningInventory = false,
   showPricing = true,
-  onCreateServiceReport,
-  onCreateInvoice,
-  creatingReport = false,
-  creatingInvoice = false,
   serviceReports = [],
-  invoices = [],
   onViewServiceReport,
-  onViewInvoice,
   onShareServiceReport,
-  onShareInvoice,
 }) {
   const [editingItem, setEditingItem] = useState(null);
 
@@ -370,224 +362,11 @@ export function InventorySection({
         </TouchableOpacity>
       )}
 
-      {/* Service Report and Invoice Buttons */}
-      <View style={{ flexDirection: "row", marginTop: 12, gap: 8 }}>
-        <View style={{ flex: 1 }}>
-          <TouchableOpacity
-            onPress={onCreateServiceReport}
-            disabled={creatingReport || lineItems.length === 0}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor:
-                creatingReport || lineItems.length === 0
-                  ? "#F3F4F6"
-                  : "#10B981",
-              paddingVertical: 12,
-              paddingHorizontal: 16,
-              borderRadius: 12,
-            }}
-          >
-            {creatingReport ? (
-              <ActivityIndicator size="small" color="#6B7280" />
-            ) : (
-              <FileText
-                size={18}
-                color={lineItems.length === 0 ? "#9CA3AF" : "white"}
-              />
-            )}
-            <Text
-              style={{
-                color:
-                  creatingReport || lineItems.length === 0
-                    ? "#9CA3AF"
-                    : "white",
-                fontSize: 14,
-                fontWeight: "600",
-                marginLeft: 6,
-              }}
-            >
-              {creatingReport ? "Creating..." : "Service Report"}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Service Report Links */}
-          {serviceReports.length > 0 && (
-            <View style={{ marginTop: 8 }}>
-              {serviceReports.slice(0, 2).map((report, index) => (
-                <TouchableOpacity
-                  key={`service-${index}`}
-                  onPress={() => onViewServiceReport(report)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingVertical: 8,
-                    paddingHorizontal: 12,
-                    borderRadius: 8,
-                    backgroundColor: "#F0FDF4",
-                    borderWidth: 1,
-                    borderColor: "#10B981",
-                    marginBottom: 4,
-                  }}
-                >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      flex: 1,
-                    }}
-                  >
-                    <Eye size={14} color="#10B981" />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: "600",
-                        color: "#10B981",
-                        marginLeft: 6,
-                      }}
-                    >
-                      {report.report_number}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      onShareServiceReport?.(report);
-                    }}
-                    style={{ padding: 4 }}
-                  >
-                    <Share2 size={14} color="#10B981" />
-                  </TouchableOpacity>
-                </TouchableOpacity>
-              ))}
-              {serviceReports.length > 2 && (
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: "#6B7280",
-                    textAlign: "center",
-                    marginTop: 2,
-                  }}
-                >
-                  +{serviceReports.length - 2} more
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
-
-        <View style={{ flex: 1 }}>
-          <TouchableOpacity
-            onPress={onCreateInvoice}
-            disabled={creatingInvoice || lineItems.length === 0}
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor:
-                creatingInvoice || lineItems.length === 0
-                  ? "#F3F4F6"
-                  : "#8B5CF6",
-              paddingVertical: 12,
-              paddingHorizontal: 16,
-              borderRadius: 12,
-            }}
-          >
-            {creatingInvoice ? (
-              <ActivityIndicator size="small" color="#6B7280" />
-            ) : (
-              <Receipt
-                size={18}
-                color={lineItems.length === 0 ? "#9CA3AF" : "white"}
-              />
-            )}
-            <Text
-              style={{
-                color:
-                  creatingInvoice || lineItems.length === 0
-                    ? "#9CA3AF"
-                    : "white",
-                fontSize: 14,
-                fontWeight: "600",
-                marginLeft: 6,
-              }}
-            >
-              {creatingInvoice ? "Creating..." : "Create Invoice"}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Invoice Links */}
-          {invoices.length > 0 && (
-            <View style={{ marginTop: 8 }}>
-              {invoices.slice(0, 2).map((invoice, index) => (
-                <TouchableOpacity
-                  key={`invoice-${index}`}
-                  onPress={() => onViewInvoice(invoice)}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    paddingVertical: 8,
-                    paddingHorizontal: 12,
-                    borderRadius: 8,
-                    backgroundColor: "#FAF5FF",
-                    borderWidth: 1,
-                    borderColor: "#8B5CF6",
-                    marginBottom: 4,
-                  }}
-                >
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      flex: 1,
-                    }}
-                  >
-                    <Eye size={14} color="#8B5CF6" />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: "600",
-                        color: "#8B5CF6",
-                        marginLeft: 6,
-                      }}
-                    >
-                      {invoice.invoice_number}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      onShareInvoice?.(invoice);
-                    }}
-                    style={{ padding: 4 }}
-                  >
-                    <Share2 size={14} color="#8B5CF6" />
-                  </TouchableOpacity>
-                </TouchableOpacity>
-              ))}
-              {invoices.length > 2 && (
-                <Text
-                  style={{
-                    fontSize: 11,
-                    color: "#6B7280",
-                    textAlign: "center",
-                    marginTop: 2,
-                  }}
-                >
-                  +{invoices.length - 2} more
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
-      </View>
-
-      {/* Existing Generated Reports Section - Keep for additional reports beyond first 2 */}
-      {(serviceReports.length > 2 || invoices.length > 2) && (
-        <View style={{ marginTop: 24 }}>
+      {/* Service reports (PM-7 item 9). POST /v1/jobs/:id/service-report and the invoice routes are not
+          served, so there are no create buttons and no invoice section. A completed job's report comes
+          from GET /v1/jobs/:id/service-reports; tapping a row opens its signed pdf_url (job screen). */}
+      {serviceReports.length > 0 && (
+        <View testID="service-report-list" style={{ marginTop: 16 }}>
           <Text
             style={{
               fontSize: 16,
@@ -596,13 +375,13 @@ export function InventorySection({
               marginBottom: 12,
             }}
           >
-            All Generated Reports
+            Service Reports
           </Text>
-
-          {serviceReports.slice(2).map((report, index) => (
+          {serviceReports.map((report, index) => (
             <TouchableOpacity
-              key={`report-${index + 2}`}
-              onPress={() => onViewServiceReport(report)}
+              key={`report-${report.id ?? index}`}
+              testID={`service-report-${report.id ?? index}`}
+              onPress={() => onViewServiceReport?.(report)}
               style={{
                 backgroundColor: "white",
                 padding: 16,
@@ -641,52 +420,17 @@ export function InventorySection({
                   </Text>
                 </View>
               </View>
-              <Eye size={20} color="#6B7280" />
-            </TouchableOpacity>
-          ))}
-
-          {invoices.slice(2).map((invoice, index) => (
-            <TouchableOpacity
-              key={`invoice-${index + 2}`}
-              onPress={() => onViewInvoice(invoice)}
-              style={{
-                backgroundColor: "white",
-                padding: 16,
-                marginBottom: 8,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: "#E5E7EB",
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-              }}
-            >
-              <View
-                style={{ flexDirection: "row", alignItems: "center", flex: 1 }}
-              >
-                <Receipt size={20} color="#8B5CF6" />
-                <View style={{ marginLeft: 12, flex: 1 }}>
-                  <Text
-                    style={{
-                      fontSize: 16,
-                      fontWeight: "600",
-                      color: "#111827",
-                    }}
-                  >
-                    {invoice.invoice_number}
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: 14,
-                      color: "#6B7280",
-                      marginTop: 2,
-                    }}
-                  >
-                    Invoice • ${parseFloat(invoice.total || 0).toFixed(2)} •{" "}
-                    {invoice.created_at ? new Date(invoice.created_at).toLocaleDateString() : ""}
-                  </Text>
-                </View>
-              </View>
+              {onShareServiceReport ? (
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    onShareServiceReport(report);
+                  }}
+                  style={{ padding: 4, marginRight: 8 }}
+                >
+                  <Share2 size={18} color="#10B981" />
+                </TouchableOpacity>
+              ) : null}
               <Eye size={20} color="#6B7280" />
             </TouchableOpacity>
           ))}

@@ -1,196 +1,65 @@
 import { useState, useEffect, useRef } from "react";
-import { Alert } from "react-native";
-import { v1 } from "@/api/v1";
 
-export function useTimeTracking(jobId) {
-  const [timeData, setTimeData] = useState({
-    activeSession: null,
-    allSessions: [],
-    totalTime: 0,
-    isActive: false,
-  });
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
+// PM-7 item 8: LOCAL-ONLY job timer. GET and POST /v1/jobs/:id/time-tracking are not served (API contract
+// 1.2.9+), so this hook makes no network call. The clock the header shows comes from the job itself:
+//   in_progress + actual_start -> running, elapsed since actual_start
+//   completed with actual_start and actual_end -> the fixed duration
+//   anything else (pending, paused, cancelled, no start time) -> 0:00, not running
+// Paying or reporting time belongs to clock-in/out (work sessions), not to this display.
+// startTimer / stopTimer / pauseTimer stay as local no-ops so job flows (useJobActions) that call them
+// keep working: the job's own status update is what really starts, pauses and completes it.
+
+export function jobElapsedSeconds(job, nowMs = Date.now()) {
+  const start = Date.parse(job?.actual_start || "");
+  if (!Number.isFinite(start)) return 0;
+  const status = String(job?.status || "").toLowerCase();
+  if (status === "in_progress") return Math.max(0, Math.floor((nowMs - start) / 1000));
+  if (status === "completed") {
+    const end = Date.parse(job?.actual_end || "");
+    return Number.isFinite(end) ? Math.max(0, Math.floor((end - start) / 1000)) : 0;
+  }
+  return 0;
+}
+
+export function formatElapsed(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hours > 0) {
+    return `${hours}:${minutes.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+  }
+  return `${minutes}:${secs.toString().padStart(2, "0")}`;
+}
+
+export function useTimeTracking(job) {
+  const isActive = String(job?.status || "").toLowerCase() === "in_progress" && !!job?.actual_start;
+  const [now, setNow] = useState(() => Date.now());
   const intervalRef = useRef(null);
-  // Track the base server-reported total seconds at last fetch and the fetch timestamp
-  const baseTotalSecondsRef = useRef(0);
-  const baseFetchMsRef = useRef(0);
 
-  // Fetch time tracking data
-  const fetchTimeData = async () => {
-    try {
-      setLoading(true);
-      const response = await v1.getTimeTracking(jobId);
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch time tracking data");
-      }
-
-      const data = response.data;
-      setTimeData(data);
-
-      // Always trust server-calculated totalTime, including active session progress
-      baseTotalSecondsRef.current = Math.max(0, Number(data.totalTime) || 0);
-      baseFetchMsRef.current = Date.now();
-      setCurrentTime(baseTotalSecondsRef.current);
-
-      if (data.isActive) {
-        startLiveTimer();
-      } else {
-        stopLiveTimer();
-      }
-    } catch (error) {
-      console.error("Error fetching time data:", error);
-      Alert.alert("Error", "Failed to load time tracking data");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Start live timer for active sessions using wall-clock to avoid drift
-  const startLiveTimer = () => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-    }
-
-    intervalRef.current = setInterval(() => {
-      const elapsedSinceFetch = Math.floor(
-        (Date.now() - baseFetchMsRef.current) / 1000,
-      );
-      setCurrentTime(baseTotalSecondsRef.current + elapsedSinceFetch);
-    }, 1000);
-  };
-
-  // Stop live timer
-  const stopLiveTimer = () => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  };
-
-  // Clean up timer on unmount
   useEffect(() => {
+    setNow(Date.now());
+    if (!isActive) return undefined;
+    intervalRef.current = setInterval(() => setNow(Date.now()), 1000);
     return () => {
-      stopLiveTimer();
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      intervalRef.current = null;
     };
-  }, []);
+  }, [isActive, job?.actual_start]);
 
-  // Initial data fetch
-  useEffect(() => {
-    if (jobId) {
-      fetchTimeData();
-    }
-  }, [jobId]);
-
-  // Time tracking actions
-  const startTimer = async (notes = "") => {
-    try {
-      setActionLoading(true);
-
-      const { data: result } = await v1.timerAction(jobId, "start", notes);
-
-      if (result.success) {
-        await fetchTimeData(); // Refresh data and begin accurate ticking
-        Alert.alert(
-          "Timer Started",
-          "Job timer has been started successfully.",
-        );
-      } else {
-        throw new Error(result.error || "Failed to start timer");
-      }
-    } catch (error) {
-      console.error("Error starting timer:", error);
-      Alert.alert("Error", error.message || "Failed to start timer");
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const stopTimer = async (notes = "") => {
-    try {
-      setActionLoading(true);
-
-      const { data: result } = await v1.timerAction(jobId, "stop", notes);
-
-      if (result.success) {
-        stopLiveTimer();
-        await fetchTimeData(); // Refresh data
-
-        // v1.1: nothing was open ({ stopped: false }). Success, no alert.
-        if (result.nothingToStop) {
-          return;
-        }
-
-        const hours = Math.floor(result.totalDuration / 3600);
-        const minutes = Math.floor((result.totalDuration % 3600) / 60);
-        const timeStr = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
-
-        Alert.alert("Timer Stopped", `Job completed in ${timeStr}.`);
-      } else {
-        throw new Error(result.error || "Failed to stop timer");
-      }
-    } catch (error) {
-      console.error("Error stopping timer:", error);
-      Alert.alert("Error", error.message || "Failed to stop timer");
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const pauseTimer = async (notes = "") => {
-    try {
-      setActionLoading(true);
-
-      const { data: result } = await v1.timerAction(jobId, "pause", notes);
-
-      if (result.success) {
-        stopLiveTimer();
-        await fetchTimeData(); // Refresh data
-        Alert.alert("Timer Paused", "Job timer has been paused.");
-      } else {
-        throw new Error(result.error || "Failed to pause timer");
-      }
-    } catch (error) {
-      console.error("Error pausing timer:", error);
-      Alert.alert("Error", error.message || "Failed to pause timer");
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  // Format time display
-  const formatTime = (seconds) => {
-    const s = Math.max(0, Number(seconds) || 0);
-    const hours = Math.floor(s / 3600);
-    const minutes = Math.floor((s % 3600) / 60);
-    const secs = s % 60;
-
-    if (hours > 0) {
-      return `${hours}:${minutes.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-    }
-    return `${minutes}:${secs.toString().padStart(2, "0")}`;
-  };
+  const currentTime = jobElapsedSeconds(job, now);
+  const noop = async () => {};
 
   return {
-    // Data
-    timeData,
     currentTime,
-    formattedTime: formatTime(currentTime),
-    isActive: timeData.isActive,
-
-    // Loading states
-    loading,
-    actionLoading,
-
-    // Actions
-    startTimer,
-    stopTimer,
-    pauseTimer,
-    refreshData: fetchTimeData,
-
-    // Utilities
-    formatTime,
+    formattedTime: formatElapsed(currentTime),
+    isActive,
+    loading: false,
+    actionLoading: false,
+    startTimer: noop,
+    stopTimer: noop,
+    pauseTimer: noop,
+    refreshData: noop,
+    formatTime: formatElapsed,
   };
 }

@@ -270,19 +270,21 @@ describe("QA 0031 (B) queued ops from before the change (no owner) are dropped s
     const content = LEGACY("photo_upload", { jobId: "j1", uri: "content://media/external/images/media/9" }, { id: "old3", idempotencyKey: "key-old-photo-03" });
     const UPGRADE = [LEGACY("photo_upload", { jobId: "j1", uri: `${CACHE}ImageManipulator/l1.jpg` }), SECOND, content, LEGACY("time_tracking", { jobId: "j1", action: "start" }, { id: "old4", idempotencyKey: "key-old-time-04" })];
 
-    test("B6 same user upgrades with 4 legacy ops queued: sync sends nothing, empties the queue, deletes only app-owned photo files, logs counts only, shows no 'rejected by server' error", async () => {
+    test("B6 same user upgrades with 4 legacy ops queued (1 retired time_tracking purged at load, 3 dropped at sync): sync sends nothing, empties the queue, deletes only app-owned photo files, logs counts only, shows no 'rejected by server' error", async () => {
       await putQueue(UPGRADE); signInAs(A);
       const h = await mountHook();
-      expect(h.current.pendingCount).toBe(4);
+      // PM-7 (8+9/10): the legacy time_tracking op (old4) is a retired route and is purged at LOAD, so only the 3 owner-less photo ops are left to drop at sync.
+      expect(h.current.pendingCount).toBe(3);
+      expect((await stored()).map((o) => o.id)).toEqual(["old-photo_upload", "old2", "old3"]);
       let out;
       await act(async () => { out = await h.current.syncWhenOnline(); });
       expect(apiCalls()).toBe(0);
-      expect(out).toMatchObject({ done: 0, dropped: 4, remaining: 0 });
+      expect(out).toMatchObject({ done: 0, dropped: 3, remaining: 0 });
       expect(await stored()).toEqual([]);
       expect(h.current.pendingCount).toBe(0);
       expect(FileSystem.deleteAsync.mock.calls.map((c) => c[0]).sort()).toEqual([`${CACHE}ImageManipulator/l1.jpg`, `${DOCS}photos/l2.jpg`].sort());
       const logs = warn.mock.calls.map((c) => c.join(" ")).join("\n");
-      expect(logs).toMatch(/dropped 4 queued op/);
+      expect(logs).toMatch(/dropped 3 queued op/);
       expect(logs).not.toMatch(/uA|org1|key-|ImageManipulator|content:/);
       expect(h.current.syncError).toBeNull();      // PIN (finding M1): the drop is silent - the user is not told their pre-update work was discarded
       expect(err).not.toHaveBeenCalled();
@@ -302,10 +304,50 @@ describe("QA 0031 (B) queued ops from before the change (no owner) are dropped s
       useAuthStore.setState({ isReady: true, isAuthenticated: false, user: null });
       const h = await mountHook();
       await act(async () => { await h.current.syncWhenOnline(); });
-      expect(await stored()).toHaveLength(4); expect(apiCalls()).toBe(0); expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+      // PM-7: the retired time_tracking op is purged at load even with no session; every other legacy op is kept untouched (3 photos) until the owner session exists.
+      expect((await stored()).map((o) => o.id)).toEqual(["old-photo_upload", "old2", "old3"]); expect(apiCalls()).toBe(0); expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
       signInAs(A);
       await act(async () => { await h.current.syncWhenOnline(); });
       expect(await stored()).toEqual([]); expect(apiCalls()).toBe(0);
+    });
+
+    // PM-7 (8+9/10) gate pins (placed before B9/B10 on purpose: B10 leaves a late storage write that races a following test's mount): the retired-route purge is by op TYPE only, never by owner, and it never costs another op or another user's file.
+    test("B14 purge at load removes retired ops of EVERY owner (A, B, none) unsent and keeps every other op byte-for-byte; then the owner rule runs as before (A replays, B's and the owner-less photo are dropped and their app-owned files discarded); nothing crosses users", async () => {
+      const rA = OWNED(A, { id: "rA", type: "time_tracking", data: { jobId: "j1", action: "stop" } });
+      const rB = OWNED(B, { id: "rB", type: "api_call", endpoint: "/v1/jobs/j1/invoice", data: { note: "x" } });
+      const rL = LEGACY("time_tracking", { jobId: "j1", action: "start" }, { id: "rL" });
+      const kA = OWNED(A, { id: "kA", idempotencyKey: "key-kA-00000001", data: { latitude: 1, longitude: 2, jobId: "j1" } });
+      const kB = OWNED(B, { id: "kB", type: "photo_upload", idempotencyKey: "key-kB-00000001", data: { jobId: "j1", uri: `${CACHE}ImageManipulator/b.jpg` } });
+      const kL = LEGACY("photo_upload", { jobId: "j1", uri: `${DOCS}photos/l9.jpg` }, { id: "kL", idempotencyKey: "key-kL-00000001" });
+      await putQueue([rA, kB, rL, kA, rB, kL]); signInAs(A);
+      v1.headMe.mockImplementation(async () => ({ status: 503 }));   // offline at launch, so mount cannot auto-sync before we look
+      const h = await mountHook();
+      expect(await stored()).toEqual([kB, kA, kL]);          // exactly the 3 non-retired ops, same order, untouched
+      expect(h.current.pendingCount).toBe(3);
+      expect(apiCalls()).toBe(0);                             // the purge itself sent nothing
+      expect(FileSystem.deleteAsync).not.toHaveBeenCalled();  // and deleted no file
+      v1.headMe.mockImplementation(async () => ({ status: 200 }));
+      await act(async () => { await h.current.forceSync(); });
+      await act(async () => { await h.current.syncWhenOnline(); });
+      expect(v1.postLocationBatch).toHaveBeenCalledTimes(1);  // only A's own location op went out
+      expect(v1.postLocationBatch.mock.calls[0][1].idempotencyKey).toBe("key-kA-00000001");
+      expect(apiCalls()).toBe(1);                             // no photo upload, no timer, no document call for anyone
+      expect(FileSystem.deleteAsync.mock.calls.map((c) => c[0]).sort()).toEqual([`${CACHE}ImageManipulator/b.jpg`, `${DOCS}photos/l9.jpg`].sort());
+      expect(await stored()).toEqual([]);
+      expect(h.current.syncError).toBeNull();                 // retired ops are dropped silently, never reported as 'rejected by the server'
+      expect(err).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map((c) => c.join(" ")).join("\n")).not.toMatch(/uA|uB|org1|key-|ImageManipulator|photos\//);
+    });
+
+    test("B15 processQueue: a retired op owned by the CURRENT user is never sent, is dropped as retired_route (not owner_mismatch, no file discard), and does not block or reorder the ops around it", async () => {
+      const a1 = OWNED(A, { idempotencyKey: "key-a1-00000001", data: { latitude: 1, longitude: 1, jobId: "j1" } });
+      const a2 = OWNED(A, { idempotencyKey: "key-a2-00000002", data: { latitude: 2, longitude: 2, jobId: "j1" } });
+      const r = await processQueue({ ops: [a1, OWNED(A, { type: "time_tracking", data: { jobId: "j1", action: "start" } }), OWNED(A, { type: "api_call", endpoint: "/v1/jobs/j1/service-report", data: { note: "n" } }), a2], api: v1, deps, session });
+      expect(v1.postLocationBatch.mock.calls.map((c) => c[1].idempotencyKey)).toEqual(["key-a1-00000001", "key-a2-00000002"]);
+      expect(v1.timerAction).not.toHaveBeenCalled(); expect(v1.createDocument).not.toHaveBeenCalled();
+      expect(r.done).toHaveLength(2);
+      expect(r.dropped.map((d) => d.reason)).toEqual(["retired_route", "retired_route"]);
+      expect(r.remaining).toEqual([]);
     });
 
     test("B9 a file delete that throws does not undo the drop or crash: queue already persisted empty, nothing sent", async () => {

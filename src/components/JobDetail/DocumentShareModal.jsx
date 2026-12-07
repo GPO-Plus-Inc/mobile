@@ -144,12 +144,9 @@ export function DocumentShareModal({
     try {
       setSending(true);
       const result = await openDocumentPdf({
-        kind: documentType === "invoice" ? "invoice" : "service-report",
+        kind: "service-report", // invoices have no served route (PM-7 item 9)
         id: document?.id,
-        list: () =>
-          documentType === "invoice"
-            ? v1.listInvoices(jobId)
-            : v1.listServiceReports(jobId),
+        list: () => v1.listServiceReports(jobId),
         open: linkingOpen,
         probe: headProbe,
       });
