@@ -12,9 +12,9 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
+import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   LOCATION_STOP,
-  locationStopReason,
   stopLocationForRefusal,
   subscribeLocationStop,
 } from "@/utils/locationStop";
@@ -245,7 +245,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
       // Send location to server if job is active
       if (jobId) {
-        await sendLocationUpdate(location.coords, jobId);
+        await sendLocationUpdate(location.coords, jobId, location.timestamp);
       }
 
       return location;
@@ -256,8 +256,10 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
-  // Send location update to server
-  const sendLocationUpdate = async (coords, currentJobId = jobId) => {
+  // Send location update to server. QA F3: through the same saved-batch buffer as the background task, so a
+  // failed send is kept (stable Idempotency-Key, owner bound, retried on a later send or wake) instead of being
+  // lost, and the fix2 owner / epoch / wipe-gate guards apply. The point carries the time it was sampled.
+  const sendLocationUpdate = async (coords, currentJobId = jobId, sampledAt = null) => {
     try {
       const locationData = {
         latitude: coords.latitude,
@@ -265,26 +267,18 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         accuracy: coords.accuracy,
         jobId: currentJobId,
         batteryMode: toBatteryMode(batteryMode), // contract string, never a bool
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(Number.isFinite(sampledAt) ? sampledAt : Date.now()).toISOString(),
       };
 
       // Contract #44 v3: one-point batch on /v1/location-batches (the legacy /v1/location
-      // is not used). Idempotency-Key is added by the client.
-      const response = await v1.postLocationBatch([locationData]);
+      // is not used). The buffer saves it with its Idempotency-Key before the first send.
+      const res = await sendLocationPoints([locationData], { api: v1 });
 
-      const stop = locationStopReason(response);
-      if (stop) {
-        await stopLocationForRefusal(stop);
-        return;
-      }
-      if (!response.ok) {
-        throw new Error("Failed to update location");
+      if (res.stopped) {
+        await stopLocationForRefusal(res.stopped);
       }
     } catch (error) {
-      console.error("Error sending location update:", error);
-      // Store location update for offline sync
-      // This will be handled by the offline functionality in the calling component
-      // The location data will be automatically queued if the app detects offline status
+      console.error("Error sending location update:", error?.message || error);
     }
   };
 
@@ -381,7 +375,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
           // Send location update to server
           if (currentJobId) {
-            sendLocationUpdate(newLocation.coords, currentJobId);
+            sendLocationUpdate(newLocation.coords, currentJobId, newLocation.timestamp);
           }
         },
       );
