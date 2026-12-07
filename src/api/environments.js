@@ -76,6 +76,29 @@ export function rawAuthority(url) {
   return match ? match[1] : null;
 }
 
+const NON_ASCII = /[^\u0000-\u007f]/;
+
+/**
+ * Security L1 (pr24-r3-review): a host with ANY non-ASCII character (fullwidth or ideographic dots,
+ * fullwidth letters, a soft hyphen ...) is a look-alike of a named API host. Native stacks that apply
+ * IDNA (and Node's URL) fold such a host to ascii, while react-native-url-polyfill reads it literally,
+ * so the two disagree. NFKC folds the compatibility forms (fullwidth letters and dots); everything
+ * else that is still non-ASCII is unsafe by itself.
+ */
+export function foldHostLookalikes(authority) {
+  if (typeof authority !== "string") return "";
+  try {
+    return authority.normalize("NFKC");
+  } catch {
+    return authority;
+  }
+}
+
+export function hasNonAsciiAuthority(url) {
+  const authority = rawAuthority(url);
+  return authority !== null && NON_ASCII.test(authority);
+}
+
 export function hasUnsafeAuthority(url) {
   const stripped = stripUrlControls(url);
   // Prefer the pre-map authority so `https://api.prismplus.ai\\@x/...`
@@ -84,6 +107,7 @@ export function hasUnsafeAuthority(url) {
   const unmapped = stripped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
   if (unmapped) {
     const authority = unmapped[1];
+    if (NON_ASCII.test(authority)) return true;
     if (authority.includes("@") || authority.includes("\\")) return true;
     if (/:\d+/.test(authority)) return true;
     return false;
@@ -94,6 +118,7 @@ export function hasUnsafeAuthority(url) {
   const match = mapped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
   if (!match) return false;
   const authority = match[1];
+  if (NON_ASCII.test(authority)) return true;
   if (authority.includes("@")) return true;
   if (/:\d+/.test(authority)) return true;
   return false;
@@ -106,11 +131,14 @@ function parseApiUrl(url) {
   // https-only). This never treats `//host` as a same-document path.
   const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
   const authority = rawAuthority(url);
+  const foldedAbsolute = authority && NON_ASCII.test(authority)
+    ? absolute.replace(authority, foldHostLookalikes(authority))
+    : absolute;
   const unsafe = hasUnsafeAuthority(url);
   try {
     // WHATWG treats "\" as "/", so normalize only for effective-host
     // comparison after we have already flagged the raw authority.
-    const parsed = new URL(absolute.replace(/\\/g, "/"));
+    const parsed = new URL(foldedAbsolute.replace(/\\/g, "/"));
     return {
       scheme: parsed.protocol.replace(/:$/, "").toLowerCase(),
       hostname: parsed.hostname.replace(/\.$/, "").toLowerCase(),
@@ -363,6 +391,13 @@ export function assertUrlAllowedForEnvironment(url, env = getApiEnvironment()) {
     if (isProductionApiHost(trimmed)) {
       throw new Error(
         "Stage mode must not contact production (api.prismplus.ai)",
+      );
+    }
+    // Security L1: NFKC-fold the host, then refuse any host that still (or originally) carries a
+    // non-ASCII character. Such a host can resolve to production on a stack that applies IDNA.
+    if (hasNonAsciiAuthority(trimmed)) {
+      throw new Error(
+        "Stage mode refuses a host with non-ASCII characters (look-alike of a named API host)",
       );
     }
     if (hasUnsafeAuthority(trimmed) && isNamedProductionHost(
