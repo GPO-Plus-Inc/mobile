@@ -231,7 +231,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (foregroundStatus !== "granted") {
         Alert.alert(
           "Location Permission Required",
-          "This app needs location access to track your position during jobs. While your account is active, your location history has no expiry. It is deleted when your account is deleted.",
+          "This app needs location access to track your position while you're clocked in. While your account is active, your location history has no expiry. It is deleted when your account is deleted.",
           [{ text: "OK" }],
         );
         return false;
