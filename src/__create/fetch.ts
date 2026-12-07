@@ -72,7 +72,8 @@ const fetchToWeb: typeof fetch = async function fetchToWeb(input, init) {
     return originalFetch(input, init);
   }
   // QA F4: classify the URL the way the browser will parse it (leading/trailing C0 controls and spaces
-  // stripped, embedded tab/CR/LF removed), so "\u0001//api.prismplus.ai/..." is seen as production.
+  // stripped, embedded tab/CR/LF removed), so a protocol-relative production URL behind a stray control
+  // character (for example "\u0001" before the two slashes) is still seen as production.
   const clean = stripUrlControls(url);
   if (isFileURL(clean)) {
     return originalFetch(input, init);
