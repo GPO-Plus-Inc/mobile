@@ -17,8 +17,9 @@
 //  - Retry (same key, same body): network error, 408, 429, 5xx, 409 IDEMPOTENCY_IN_PROGRESS.
 //    Bounded: MAX_BATCH_ATTEMPTS with backoff, at most MAX_PENDING_BATCHES kept (oldest dropped),
 //    and a batch older than 7 days is dropped (the server would skip its points anyway).
-//  - Stop (utils/locationStop): 401 or NOT_CLOCKED_IN clears every saved batch of that owner.
-//  - Any other 4xx (400, 403, 409 IDEMPOTENCY_CONFLICT, 422): that batch is dropped.
+//  - Stop (utils/locationStop): 401, 403 (role may not send location) or NOT_CLOCKED_IN clears every saved
+//    batch of that owner.
+//  - Any other 4xx (400, 409 IDEMPOTENCY_CONFLICT, 422): that batch is dropped.
 // Nothing is logged except counts and status codes.
 import { newIdempotencyKey } from "@/api/client";
 import { apiOrigin, ownerFromProfile, ownerMatches } from "@/api/offlineQueue";

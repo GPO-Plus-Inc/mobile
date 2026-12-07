@@ -340,17 +340,15 @@ describe("Q2 error contract: stops, drops, retries", () => {
     expect(await AsyncStorage.getItem(LOCATION_BATCHES_KEY)).toBeNull();
   });
 
-  test("400 bad payload / 422 / 403 office / IDEMPOTENCY_CONFLICT: that batch dropped, never retried", async () => {
-    for (const mk of [
-      (f) => { f.st.users.uA.office = true; },                       // 403
-    ]) {
-      const fake = makeApi(); mk(fake); const { api } = clientFor(fake, "uA");
-      const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, api);
-      expect(r).toMatchObject({ status: 403 });
-      expect(r.stopped).toBeUndefined();
-      expect(await loadLocationBatches()).toEqual([]);
-      expect(fake.st.hits).toHaveLength(1);
-    }
+  // QA F4 (fixed): a 403 for an office role used to be a per-batch drop (one refused request on every wake). It is now a stop:
+  // the task stops after exactly 1 request and the owner's saved batches are cleared.
+  test("403 office (QA F4): tracking STOPS after exactly 1 request, nothing is kept", async () => {
+    const fake = makeApi(); fake.st.users.uA.office = true; const { api } = clientFor(fake, "uA");
+    const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, api);
+    expect(r).toMatchObject({ status: 403, stopped: "forbidden" });
+    expect(Location.stopLocationUpdatesAsync).toHaveBeenCalled();
+    expect(await loadLocationBatches()).toEqual([]);
+    expect(fake.st.hits).toHaveLength(1);
   });
 
   test("outage: one request per wake, backoff grows, bounded storage, no storm over 200 wakes", async () => {
@@ -601,7 +599,7 @@ describe("Q6 errorCodeOf / locationStopReason read every body shape (r2)", () =>
     [{ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_IN_PROGRESS" } }, null],
     [{ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_CONFLICT" } }, null],
     [{ ok: false, status: 400, data: { errorCode: "VALIDATION_ERROR", error: "User not clocked in" } }, null],
-    [{ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } }, null],
+    [{ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } }, LOCATION_STOP.FORBIDDEN], // QA F4: a stop now
     [{ ok: false, status: 429, data: {} }, null],
     [{ ok: false, status: 503, data: {} }, null],
     [{ ok: true, status: 202, data: { accepted: 1 } }, null],

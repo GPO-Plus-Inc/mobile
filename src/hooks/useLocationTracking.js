@@ -22,6 +22,7 @@ import {
 const STOP_MESSAGES = {
   [LOCATION_STOP.UNAUTHORIZED]: "Location sharing stopped. Sign in again to continue.",
   [LOCATION_STOP.NOT_CLOCKED_IN]: "Location sharing stopped because you are not clocked in.",
+  [LOCATION_STOP.FORBIDDEN]: "Location sharing stopped because your role does not share location.",
 };
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {

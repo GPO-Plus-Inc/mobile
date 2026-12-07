@@ -64,7 +64,8 @@ describe("refusals read from error.code (normalized to errorCode) and the legacy
   test("other answers are not a clock-in stop", () => {
     expect(locationStopReason({ ok: false, status: 400, data: { error: "Invalid request", errorCode: "VALIDATION_ERROR" } })).toBeNull();
     expect(locationStopReason({ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_CONFLICT" } })).toBeNull();
-    expect(locationStopReason({ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } })).toBeNull();
+    // QA F4: 403 is its own stop (role may not send location); see location-forbidden-stop.test.js
+    expect(locationStopReason({ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } })).toBe(LOCATION_STOP.FORBIDDEN);
   });
 });
 
