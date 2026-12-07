@@ -12,6 +12,7 @@ import {
   ownerFromProfile,
   apiOrigin,
   dropRetiredOps,
+  isRetiredOp,
   OWNER_MISMATCH,
   RETIRED_ROUTE,
 } from "@/api/offlineQueue";
@@ -27,6 +28,7 @@ import {
   dismissLegacyQueueNotice,
 } from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
+import { isDeletionPending } from "@/utils/pendingDeletion";
 
 // F2: identity of the signed-in user, from the session profile (/v1/me).
 // The API origin is part of the identity (F6): the same user id on stage and prod is not the same session.
@@ -173,10 +175,46 @@ export function useOfflineSync() {
         // Items queued before /v1 have no Idempotency-Key; ensureKeys adds one.
         // Ops for routes that are no longer served (time-tracking, service-report / invoice POST) are
         // dropped unsent; nothing creates them any more.
-        const { kept, retired } = dropRetiredOps(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        const { kept, retired } = dropRetiredOps(parsed);
         const operations = ensureKeys(kept);
+        // QA #36 I2: while an account deletion may be pending, sign-out keeps everything on the device, so the
+        // load must not rewrite the stored queue either. Safe to skip: a retired op is never sent (processQueue
+        // drops it unsent) and is not counted as unsynced work, so it only waits in storage until the next
+        // normal write. Memory still holds the filtered list so the screen is right.
+        // Only a load that WOULD purge (a retired op, or a stored value that is not a list) is held back; a plain
+        // load still persists as before.
+        const wouldPurge = retired > 0 || !Array.isArray(parsed);
+        let deletionPending = false;
+        if (wouldPurge) {
+          try {
+            deletionPending = await isDeletionPending();
+          } catch {
+            deletionPending = true; // cannot tell: leave the data alone
+          }
+        }
+        if (deletionPending) {
+          if (!isLocalWipeInProgress()) {
+            opsRef.current = operations;
+            setPendingOperations(operations);
+          }
+          if (typeof __DEV__ !== "undefined" && __DEV__) {
+            console.log(`[offlineSync] purge of ${retired} retired queued op(s) skipped: an account deletion may be pending`);
+          }
+          return;
+        }
         await persistOps(operations);
-        if (retired > 0) console.info(`[offlineSync] dropped ${retired} queued op(s) for retired routes`);
+        if (retired > 0) {
+          console.info(`[offlineSync] dropped ${retired} queued op(s) for retired routes`);
+          if (typeof __DEV__ !== "undefined" && __DEV__) {
+            // QA #36 info: dev-only breakdown by op type. Counts only: no ids, no data, no user information.
+            const byType = {};
+            for (const op of Array.isArray(parsed) ? parsed : []) {
+              if (isRetiredOp(op)) byType[String(op.type)] = (byType[String(op.type)] || 0) + 1;
+            }
+            console.log(`[offlineSync] purge dropped ${retired} retired queued op(s): ${JSON.stringify(byType)}`);
+          }
+        }
       }
     } catch (error) {
       console.error("Error loading pending operations:", error);

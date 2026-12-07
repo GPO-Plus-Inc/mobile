@@ -78,6 +78,15 @@ export async function readDeletionMarkerSafe() {
   }
 }
 
+// True when an account deletion may be pending: a deletion request is being classified right now, a marker is
+// stored, or the marker cannot be read (cannot tell). Used to leave local data alone (the same "hold" rule as
+// signOutCleanup); it never writes. Resolves false only when no deletion is pending for certain.
+export async function isDeletionPending() {
+  if (deletionAttemptInFlight) return true;
+  const { state } = await readDeletionMarkerSafe();
+  return state !== "absent";
+}
+
 export async function recordWipeFailures(failedSteps) {
   const existing = (await readDeletionMarkerSafe()).marker || {
     startedAt: new Date().toISOString(),
