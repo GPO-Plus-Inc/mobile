@@ -7,6 +7,10 @@
 const fs = require("fs");
 const path = require("path");
 
+// QA (PR #43 gate): the first job/[id] render compiles a large module graph; under a loaded full-suite run it
+// exceeded the 5 s default (2/2 full runs), which also failed the /v1/me check after it. Give renders room.
+jest.setTimeout(30000);
+
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
 // The real Sentry SDK starts a timer on import that keeps jest alive.
 jest.mock("@sentry/react-native", () => ({ init: jest.fn(), wrap: jest.fn((C) => C), setUser: jest.fn(), nativeCrash: jest.fn() }));
