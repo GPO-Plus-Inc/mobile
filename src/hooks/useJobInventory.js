@@ -1,6 +1,10 @@
 import { useState, useEffect } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
+import {
+  SERVICE_NOT_FOUND_TITLE,
+  SERVICE_NOT_FOUND_MESSAGE,
+} from "@/utils/serviceVisibility";
 
 export function useJobInventory(jobId) {
   const [lineItems, setLineItems] = useState([]);
@@ -63,6 +67,11 @@ export function useJobInventory(jobId) {
         itemType: "service",
       });
       if (!response.ok) {
+        // 404: the service no longer exists or is hidden from this driver. Not found, not an error.
+        if (response.status === 404) {
+          Alert.alert(SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE);
+          return false;
+        }
         throw new Error(response.data?.error || "Failed to add service");
       }
       await fetchLineItems();
