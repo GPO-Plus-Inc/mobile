@@ -91,15 +91,11 @@ describe("strict request bodies (v1.2.1)", () => {
   it("payload keys snapshot", async () => {
     const { api, calls } = fakeApi();
     await api.workAction("clock_in", { latitude: 1, longitude: 2, accuracy: 3, extra: "x", jobId: "j" });
-    await api.timerAction("j1", "start", "");
-    await api.timerAction("j1", "stop", "done");
     await api.postLocation({ latitude: 1, longitude: 2, accuracy: 3, timestamp: "t", batteryMode: "b", jobId: "j", speed: 9, heading: null });
     await api.postLocationBatch([{ latitude: 1, longitude: 2, accuracy: 3, timestamp: "t", altitude: 4 }]);
     await api.createActivity("j1", { activityType: "note", description: "d", metadata: {}, durationSeconds: 0, locationData: {}, timestamp_occurred: "x", jobId: "j1" });
     await api.createLineItem("j1", { barcode: "1", quantity: 1, junk: 1 });
     await api.createLineItemsBulk("j1", [{ inventoryItemId: "i", quantity: 2, description: "d", name: "n" }]);
-    await api.createDocument("j1", "invoice", "");
-    await api.createDocument("j1", "service-report", "n");
     await api.createAttachment("j1", { storage_key: "k", file_url: "u", caption: "c", purpose: "before" });
     await api.createAttachment("j1", { file_url: "u" });
     await api.createSignature("j1", { storage_key: "k", signature_url: "u", signer_name: "P", kind: "proof_of_delivery" });
@@ -108,15 +104,11 @@ describe("strict request bodies (v1.2.1)", () => {
     expect(snap).toMatchInlineSnapshot(`
       [
         "POST /v1/clock-in ["accuracy","latitude","longitude"]",
-        "POST /v1/jobs/j1/time-tracking ["action"]",
-        "POST /v1/jobs/j1/time-tracking ["action","notes"]",
         "POST /v1/location ["accuracy","batteryMode","jobId","latitude","longitude","timestamp"]",
         "POST /v1/location-batches {"points":[["accuracy","batteryMode","latitude","longitude","timestamp"]]}",
         "POST /v1/jobs/j1/activity-log ["activityType","description","durationSeconds","locationData","metadata"]",
         "POST /v1/jobs/j1/line-items ["barcode","quantity"]",
         "POST /v1/jobs/j1/line-items/bulk {"items":[["description","inventoryItemId","quantity"]]}",
-        "POST /v1/jobs/j1/invoice []",
-        "POST /v1/jobs/j1/service-report ["note"]",
         "POST /v1/jobs/j1/attachments ["caption","file_type","purpose","storage_key"]",
         "POST /v1/jobs/j1/attachments ["file_type","file_url"]",
         "POST /v1/jobs/j1/signatures ["kind","signer_name","storage_key"]",

@@ -45,7 +45,7 @@ describe("v1.2.2 HEIC and integration errors", () => {
     const r = await api.call("/v1/send-document", { method: "POST", body: {} });
     expect(r.data.error).toBe("Email is not set up for this organization.");
     expect(r.data.errorCode).toBe("NOT_CONFIGURED");
-    const op = createOperation({ type: "api_call", endpoint: "/v1/jobs/j1/invoice", data: {} }, 1e6);
+    const op = createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "d" } }, 1e6);
     const run = async (status, code) => {
       const { api: a } = fakeApi(() => ({ status, json: { error: { code, message: "m" } } }));
       return processQueue({ ops: [op], api: a, deps: { now: () => 1e6 } });

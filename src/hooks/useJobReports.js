@@ -1,19 +1,20 @@
 import { useState, useEffect } from "react";
 import { v1 } from "@/api/v1";
-import { mockOnlyRoutesEnabled } from "@/utils/featureLocks";
+import { PDF_DOWNLOAD_ENABLED, mockOnlyRoutesEnabled } from "@/utils/featureLocks";
 
+// Service reports for a job: GET /v1/jobs/:id/service-reports (a completed job has one, rendered on demand,
+// with a signed pdf_url). Invoices have no served route (GET /v1/jobs/:id/invoices answers 404), so they are
+// never requested. The list is only fetched where the app can show it: PDF_DOWNLOAD_ENABLED (Bryan's scope
+// lock, off) or a dev/jest smoke run against the contract mock.
 export function useJobReports(jobId) {
   const [serviceReports, setServiceReports] = useState([]);
-  const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchReports = async () => {
     if (!jobId) return;
-    // The lists exist only in the contract mock today: no call against a real server.
-    if (!mockOnlyRoutesEnabled()) {
+    if (!PDF_DOWNLOAD_ENABLED && !mockOnlyRoutesEnabled()) {
       setServiceReports([]);
-      setInvoices([]);
       return;
     }
 
@@ -26,12 +27,6 @@ export function useJobReports(jobId) {
         throw new Error(reports.data?.error || "Failed to fetch service reports");
       }
       setServiceReports(reports.data.reports);
-
-      const inv = await v1.listInvoices(jobId);
-      if (!inv.ok) {
-        throw new Error(inv.data?.error || "Failed to fetch invoices");
-      }
-      setInvoices(inv.data.invoices);
     } catch (err) {
       console.error("Error fetching reports:", err);
       setError(err.message);
@@ -46,7 +41,6 @@ export function useJobReports(jobId) {
 
   return {
     serviceReports,
-    invoices,
     loading,
     error,
     refetch: fetchReports,

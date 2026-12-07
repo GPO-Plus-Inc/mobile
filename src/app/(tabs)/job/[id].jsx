@@ -28,8 +28,6 @@ import { ChecklistSection } from "@/components/JobDetail/ChecklistSection";
 import { ActivityTimeline } from "@/components/JobDetail/ActivityTimeline";
 import { ActionButtons } from "@/components/JobDetail/ActionButtons";
 import { SignatureModal } from "@/components/JobDetail/SignatureModal";
-import { ServiceReportViewer } from "@/components/JobDetail/ServiceReportViewer";
-import { InvoiceViewer } from "@/components/JobDetail/InvoiceViewer";
 import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
@@ -39,7 +37,6 @@ import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/Plano
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
 import {
   EQUIPMENT_AI_ENABLED,
-  PDF_DOWNLOAD_ENABLED,
   mockOnlyRoutesEnabled,
   notifyOnWayEnabled,
 } from "@/utils/featureLocks";
@@ -59,12 +56,6 @@ export default function JobDetailScreen() {
   const { data: user, loading: userLoading } = useUser();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
   const [showServicePicker, setShowServicePicker] = useState(false);
-  const [creatingReport, setCreatingReport] = useState(false);
-  const [creatingInvoice, setCreatingInvoice] = useState(false);
-  const [showServiceReportViewer, setShowServiceReportViewer] = useState(false);
-  const [showInvoiceViewer, setShowInvoiceViewer] = useState(false);
-  const [selectedServiceReport, setSelectedServiceReport] = useState(null);
-  const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [showDocumentShareModal, setShowDocumentShareModal] = useState(false);
   const [shareDocument, setShareDocument] = useState(null);
   const [shareDocumentType, setShareDocumentType] = useState(null);
@@ -108,9 +99,7 @@ export default function JobDetailScreen() {
     queuePhotoUpload,
     queueSignatureUpload,
     queuePlanogramCell,
-    queueTimeTrackingUpdate,
     queueActivityLogEntry,
-    queueAPICall,
     queueChecklistUpdate,
     readOnlyChecklistJobIds = [],
   } = useOfflineSync();
@@ -144,16 +133,14 @@ export default function JobDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replayLocked]);
 
-  // Add time tracking hook first so we can pass timer functions to job actions
+  // Local-only job timer (PM-7 item 8): derived from the job's actual_start / actual_end. The old
+  // /v1/jobs/:id/time-tracking route is not served (API 1.2.9+), so nothing here calls the network.
   const {
     formattedTime,
     isActive: timerActive,
-    actionLoading: timerLoading,
     startTimer,
     stopTimer,
-    pauseTimer,
-    timeData,
-  } = useTimeTracking(id);
+  } = useTimeTracking(job);
 
   // Office start (Dispatch Manager / Admin on an UNASSIGNED job): no clock-in and no personal timer,
   // the server does not require them for an office start and logs who started the job.
@@ -208,12 +195,9 @@ export default function JobDetailScreen() {
     removeItem,
   } = useJobInventory(id);
 
-  const {
-    serviceReports,
-    invoices,
-    loading: reportsLoading,
-    refetch: refetchReports,
-  } = useJobReports(id);
+  // Service reports for a completed job (GET /v1/jobs/:id/service-reports, signed pdf_url). Nothing is
+  // created from the app: POST service-report and the invoice routes are not served.
+  const { serviceReports } = useJobReports(id);
 
   const {
     activities,
@@ -347,178 +331,23 @@ export default function JobDetailScreen() {
     }
   };
 
-  const handleCreateServiceReport = async () => {
-    if (lineItems.length === 0) return;
-
-    setCreatingReport(true);
-    try {
-      const requestData = {
-        lineItems: lineItems,
-        signatures: signatures,
-      };
-
-      if (isOnline) {
-        const response = await v1.createDocument(
-          id,
-          "service-report",
-          "Generated from the job screen.",
-        );
-
-        if (!response.ok) {
-          throw new Error(
-            response.data?.error || "Failed to create service report",
-          );
-        }
-
-        const result = response.data;
-
-        // Log document creation activity
-        logDocumentAction(
-          "service-report",
-          "created",
-          result.serviceReport?.report_number || "N/A",
-        );
-
-        // Refresh reports list
-        await refetchReports();
-
-        Alert.alert(
-          "Service Report Created",
-          "The service report has been generated successfully.",
-          [{ text: "OK" }],
-        );
-      } else {
-        // Queue for offline sync
-        await queueAPICall(`/v1/jobs/${id}/service-report`, {
-          note: "Generated from the job screen.",
-        });
-
-        // Queue activity log
-        await queueActivityLogEntry({
-          jobId: id,
-          activityType: "document_create",
-          description: "Service report creation queued for sync",
-        });
-
-        Alert.alert(
-          "Service Report Queued",
-          "The service report has been queued and will be created when connection is restored.",
-          [{ text: "OK" }],
-        );
-      }
-    } catch (error) {
-      console.error("Error creating service report:", error);
-      Alert.alert(
-        "Error",
-        "Failed to create service report. Please try again.",
-      );
-    } finally {
-      setCreatingReport(false);
-    }
-  };
-
-  const handleCreateInvoice = async () => {
-    if (lineItems.length === 0) return;
-
-    setCreatingInvoice(true);
-    try {
-      const requestData = {
-        lineItems: lineItems,
-        signatures: signatures,
-      };
-
-      if (isOnline) {
-        const response = await v1.createDocument(
-          id,
-          "invoice",
-          "Generated from the job screen.",
-        );
-
-        if (!response.ok) {
-          throw new Error(response.data?.error || "Failed to create invoice");
-        }
-
-        const result = response.data;
-
-        // Log document creation activity
-        logDocumentAction(
-          "invoice",
-          "created",
-          result.invoice?.invoice_number || "N/A",
-        );
-
-        // Refresh reports list
-        await refetchReports();
-
-        Alert.alert(
-          "Invoice Created",
-          "The invoice has been generated successfully.",
-          [{ text: "OK" }],
-        );
-      } else {
-        // Queue for offline sync
-        await queueAPICall(`/v1/jobs/${id}/invoice`, {
-          note: "Generated from the job screen.",
-        });
-
-        // Queue activity log
-        await queueActivityLogEntry({
-          jobId: id,
-          activityType: "document_create",
-          description: "Invoice creation queued for sync",
-        });
-
-        Alert.alert(
-          "Invoice Queued",
-          "The invoice has been queued and will be created when connection is restored.",
-          [{ text: "OK" }],
-        );
-      }
-    } catch (error) {
-      console.error("Error creating invoice:", error);
-      Alert.alert("Error", "Failed to create invoice. Please try again.");
-    } finally {
-      setCreatingInvoice(false);
-    }
-  };
-
-  // With the PDF lock on, a tap opens the signed pdf_url (list read fresh, expired
-  // link refetched once). Otherwise the in-app viewer opens as before.
-  const openPdf = async (kind, doc) => {
+  // A service report opens its signed pdf_url (no Bearer; the list is read fresh right before, an expired
+  // link is refetched once). The GET /v1/service-reports/:id/pdf route is not served and never called.
+  const handleViewServiceReport = async (report) => {
     const result = await openDocumentPdf({
-      kind,
-      id: doc.id,
-      list: () =>
-        kind === "invoice" ? v1.listInvoices(id) : v1.listServiceReports(id),
+      kind: "service-report",
+      id: report.id,
+      list: () => v1.listServiceReports(id),
       open: linkingOpen,
       probe: headProbe,
     });
     if (!result.ok) Alert.alert("PDF", result.error);
   };
-  const pdfOpensOnTap = PDF_DOWNLOAD_ENABLED && mockOnlyRoutesEnabled();
 
-  const handleViewServiceReport = (report) => {
-    if (pdfOpensOnTap) return openPdf("service-report", report);
-    setSelectedServiceReport(report);
-    setShowServiceReportViewer(true);
-  };
-
-  const handleViewInvoice = (invoice) => {
-    if (pdfOpensOnTap) return openPdf("invoice", invoice);
-    setSelectedInvoice(invoice);
-    setShowInvoiceViewer(true);
-  };
-
-  // Add handlers for new functionality
+  // Sharing needs POST /v1/send-document, which only the contract mock serves today.
   const handleShareServiceReport = (report) => {
     setShareDocument(report);
     setShareDocumentType("service-report");
-    setShowDocumentShareModal(true);
-  };
-
-  const handleShareInvoice = (invoice) => {
-    setShareDocument(invoice);
-    setShareDocumentType("invoice");
     setShowDocumentShareModal(true);
   };
 
@@ -652,16 +481,9 @@ export default function JobDetailScreen() {
           onRemoveItem={removeItem}
           scanningInventory={scanningInventory}
           showPricing={true}
-          onCreateServiceReport={handleCreateServiceReport}
-          onCreateInvoice={handleCreateInvoice}
-          creatingReport={creatingReport}
-          creatingInvoice={creatingInvoice}
           serviceReports={serviceReports}
-          invoices={invoices}
           onViewServiceReport={handleViewServiceReport}
-          onViewInvoice={handleViewInvoice}
-          onShareServiceReport={handleShareServiceReport}
-          onShareInvoice={handleShareInvoice}
+          onShareServiceReport={mockOnlyRoutesEnabled() ? handleShareServiceReport : undefined}
         />
         )}
 
@@ -727,18 +549,6 @@ export default function JobDetailScreen() {
         visible={showServicePicker}
         onClose={() => setShowServicePicker(false)}
         onSelect={handleServiceSelected}
-      />
-
-      <ServiceReportViewer
-        visible={showServiceReportViewer}
-        onClose={() => setShowServiceReportViewer(false)}
-        serviceReport={selectedServiceReport}
-      />
-
-      <InvoiceViewer
-        visible={showInvoiceViewer}
-        onClose={() => setShowInvoiceViewer(false)}
-        invoice={selectedInvoice}
       />
 
       {/* Add the new modals at the end */}

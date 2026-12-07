@@ -376,34 +376,6 @@ export async function putChecklistAndRecover(api, jobId, items) {
   return { result, conflict: !closed, closed, forbidden: false, refreshed };
 }
 
-export function entrySeconds(entry, now = Date.now()) {
-  if (!entry) return 0;
-  if (entry.ended_at) {
-    if (Number.isFinite(entry.duration_minutes))
-      return entry.duration_minutes * 60;
-    return Math.max(
-      0,
-      Math.floor(
-        (Date.parse(entry.ended_at) - Date.parse(entry.started_at)) / 1000,
-      ),
-    );
-  }
-  return Math.max(0, Math.floor((now - Date.parse(entry.started_at)) / 1000));
-}
-
-// Spec { entries, running } -> the shape useTimeTracking already uses.
-export function adaptTimeData(list, now = Date.now()) {
-  const entries = list?.entries || [];
-  const running = list?.running || entries.find((e) => !e.ended_at) || null;
-  return {
-    activeSession: running,
-    allSessions: entries,
-    totalTime: entries.reduce((sum, e) => sum + entrySeconds(e, now), 0),
-    isActive: !!running,
-    flags: entries.flatMap((e) => e.flags || []),
-  };
-}
-
 // Retry-After as seconds (number or HTTP date), or null.
 export function parseRetryAfter(value, now = Date.now()) {
   if (value == null || value === "") return null;
@@ -806,32 +778,8 @@ export function createV1Api(
     },
 
     // --- proof of work
-    async getTimeTracking(jobId) {
-      const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`);
-      if (r.ok) r.data = adaptTimeData(r.data);
-      return r;
-    },
-    // v1.1: stop with nothing open is 200 { stopped: false } (success, no
-    // alert); a real stop is { stopped: true, ...entry }.
-    async timerAction(jobId, action, notes = "", opts = {}) {
-      const r = await call(`/v1/jobs/${jid(jobId)}/time-tracking`, {
-        method: "POST",
-        body: { action, ...(notes ? { notes } : {}) },
-        ...opts,
-      });
-      return {
-        ...r,
-        data: r.ok
-          ? {
-              ...r.data,
-              success: true,
-              nothingToStop: r.data.stopped === false,
-              totalDuration:
-                r.data.stopped === false ? 0 : entrySeconds(r.data),
-            }
-          : { ...r.data, success: false },
-      };
-    },
+    // GET/POST /v1/jobs/:id/time-tracking are not served (API 1.2.9+): the job timer is local-only
+    // (useTimeTracking) and there is no getTimeTracking / timerAction client call.
     async getChecklist(jobId) {
       const r = await call(`/v1/jobs/${jid(jobId)}/checklist`);
       if (r.ok) r.data = adaptChecklist(r.data);
@@ -1002,11 +950,9 @@ export function createV1Api(
       if (r.ok) r.data = { ...r.data, reports: adaptDocuments(r.data, "report") };
       return r;
     },
-    async listInvoices(jobId) {
-      const r = await call(`/v1/jobs/${jid(jobId)}/invoices`);
-      if (r.ok) r.data = { ...r.data, invoices: adaptDocuments(r.data, "invoice") };
-      return r;
-    },
+    // GET /v1/jobs/:id/invoices, POST /v1/jobs/:id/invoice and POST /v1/jobs/:id/service-report are not
+    // served (404): there is no listInvoices / createDocument client call. A completed job's service report
+    // is read here; its signed pdf_url is the only way to open it.
     listServices: () => call("/v1/services"),
     getNotificationSettings: () => call("/v1/admin/notifications"),
     // Optional strict snake_case body (v1.2.7). estimated_arrival: ISO 8601 with a zone,
@@ -1028,10 +974,7 @@ export function createV1Api(
         body: { documentId, channel: "email", ...(to ? { to } : {}) },
         ...opts,
       }),
-    pdfPath: (kind, id) =>
-      kind === "invoice"
-        ? `/v1/invoices/${jid(id)}/pdf`
-        : `/v1/service-reports/${jid(id)}/pdf`,
+    // GET /v1/invoices/:id/pdf and GET /v1/service-reports/:id/pdf are not served (404): use pdf_url.
     getClient: (clientId) => call(`/v1/clients/${jid(clientId)}`),
     getPlanogram: (planogramId) =>
       call(`/v1/inventory/planograms/${jid(planogramId)}`),
@@ -1057,13 +1000,6 @@ export function createV1Api(
       call("/v1/user/settings", {
         method: "PATCH",
         body: { settings },
-        ...opts,
-      }),
-    // kind: "service-report" | "invoice"
-    createDocument: (jobId, kind, note = "", opts = {}) =>
-      call(`/v1/jobs/${jid(jobId)}/${kind}`, {
-        method: "POST",
-        body: note ? { note } : {},
         ...opts,
       }),
     headMe: (timeout = 5000) => call("/v1/me", { method: "HEAD", timeout }),

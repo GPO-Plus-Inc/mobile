@@ -191,10 +191,9 @@ describe("job_type and planogram_id on the job", () => {
 });
 
 describe("mock-only routes gating", () => {
-  it("useJobReports makes no call by default, and loads the lists when overridden on", async () => {
+  it("useJobReports makes no call by default, and loads the service reports when overridden on", async () => {
     const { v1 } = require("../src/api/v1");
     const rep = jest.spyOn(v1, "listServiceReports").mockResolvedValue({ ok: true, data: { reports: [{ id: "r" }] } });
-    const inv = jest.spyOn(v1, "listInvoices").mockResolvedValue({ ok: true, data: { invoices: [] } });
     const { useJobReports } = require("../src/hooks/useJobReports");
     const run = async () => { const ref = {}; function H() { ref.v = useJobReports("j1"); return null; } await act(async () => { renderer.create(<H />); }); return ref.v; };
     expect((await run()).serviceReports).toEqual([]);
@@ -203,7 +202,6 @@ describe("mock-only routes gating", () => {
     const on = await run();
     expect(rep).toHaveBeenCalledWith("j1");
     expect(on.serviceReports).toEqual([{ id: "r" }]);
-    expect(inv).toHaveBeenCalled();
   });
   it("DocumentShareModal is hidden by default; when on it offers Email only (SMS and PDF locks off)", () => {
     const { DocumentShareModal } = require("../src/components/JobDetail/DocumentShareModal");

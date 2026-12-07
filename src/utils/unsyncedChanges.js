@@ -5,6 +5,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Alert } from "react-native";
 import { OFFLINE_STORAGE_KEYS } from "@/api/offlineStorage";
+import { dropRetiredOps } from "@/api/offlineQueue";
 
 // Number of queued operations still waiting to sync. 0 when there is none or the store can't be read.
 export async function countUnsyncedChanges(storage = AsyncStorage) {
@@ -12,7 +13,8 @@ export async function countUnsyncedChanges(storage = AsyncStorage) {
     const raw = await storage.getItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS);
     if (!raw) return 0;
     const ops = JSON.parse(raw);
-    return Array.isArray(ops) ? ops.length : 0;
+    // Ops for retired routes are dropped unsent at the next load, so they are not "unsynced work".
+    return Array.isArray(ops) ? dropRetiredOps(ops).kept.length : 0;
   } catch {
     return 0;
   }

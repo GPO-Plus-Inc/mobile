@@ -7,7 +7,6 @@ jest.mock("expo-secure-store", () => ({
 import {
   createV1Api,
   adaptJob,
-  adaptTimeData,
   checklistBody,
   normalizeError,
 } from "../src/api/v1";
@@ -119,38 +118,6 @@ describe("v1 hooks wire format", () => {
     const r = await createV1Api(request).completeJob("j1");
     expect(r.data.errorCode).toBe("PROOF_MISSING");
     expect(r.data.errorDetails[0].code).toBe("PHOTO_REQUIRED");
-  });
-
-  it("timer: adapts entries, posts action/notes, reports success", async () => {
-    const now = Date.parse("2026-11-18T18:00:00Z");
-    const list = {
-      entries: [
-        { id: "e1", started_at: "2026-11-17T12:00:00Z", ended_at: "2026-11-17T22:30:00Z", duration_minutes: 630, notes: "", flags: ["over_10h"] },
-        { id: "e2", started_at: "2026-11-18T17:00:00Z", ended_at: null, duration_minutes: null, notes: "", flags: [] },
-      ],
-      running: { id: "e2", started_at: "2026-11-18T17:00:00Z", ended_at: null },
-    };
-    const t = adaptTimeData(list, now);
-    expect(t.isActive).toBe(true);
-    expect(t.totalTime).toBe(630 * 60 + 3600);
-    expect(t.flags).toEqual(["over_10h"]);
-
-    const { request, calls } = fakeRequest(() => ({
-      json: { id: "e2", started_at: "2026-11-18T17:00:00Z", ended_at: "2026-11-18T17:30:00Z", duration_minutes: 30, notes: "", flags: [] },
-    }));
-    const r = await createV1Api(request).timerAction("j1", "stop", "done");
-    expect(calls[0]).toMatchObject({ path: "/v1/jobs/j1/time-tracking", method: "POST", body: { action: "stop", notes: "done" } });
-    expect(r.data.success).toBe(true);
-    expect(r.data.totalDuration).toBe(1800);
-  });
-
-  it("timer conflict returns success false and the message", async () => {
-    const { request } = fakeRequest(() => ({
-      status: 409,
-      json: { error: { code: "TIME_ENTRY_ALREADY_RUNNING", message: "Stop the timer that is already running." } },
-    }));
-    const r = await createV1Api(request).timerAction("j1", "start");
-    expect(r.data).toMatchObject({ success: false, error: "Stop the timer that is already running." });
   });
 
   it("checklist PUT sends only id and is_completed", () => {
