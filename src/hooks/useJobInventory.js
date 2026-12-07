@@ -1,10 +1,8 @@
 import { useState, useEffect } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
-import {
-  SERVICE_NOT_FOUND_TITLE,
-  SERVICE_NOT_FOUND_MESSAGE,
-} from "@/utils/serviceVisibility";
+import { errorCodeOf } from "@/api/errorCode";
+import { serviceAdd404Alert } from "@/utils/serviceVisibility";
 
 export function useJobInventory(jobId) {
   const [lineItems, setLineItems] = useState([]);
@@ -67,9 +65,10 @@ export function useJobInventory(jobId) {
         itemType: "service",
       });
       if (!response.ok) {
-        // 404: the service no longer exists or is hidden from this driver. Not found, not an error.
+        // 404 is not found, not an error. SERVICE_UNAVAILABLE: the service is hidden from this driver or
+        // gone ("no longer available"). Any other 404 (NOT_FOUND, e.g. the job is missing): generic copy.
         if (response.status === 404) {
-          Alert.alert(SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE);
+          Alert.alert(...serviceAdd404Alert(errorCodeOf(response)));
           return false;
         }
         throw new Error(response.data?.error || "Failed to add service");
