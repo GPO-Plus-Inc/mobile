@@ -15,6 +15,7 @@ import { apiClient } from "@/api";
 import {
   API_ENVIRONMENTS,
   getApiEnvironment,
+  isApiEnvironmentLocked,
   isStageToggleAllowed,
   setApiEnvironment,
 } from "@/api/environments";
@@ -28,7 +29,7 @@ export default function SignInScreen() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [apiEnv, setApiEnv] = useState(() => getApiEnvironment());
-  const canSwitchEnv = Platform.OS === "web" && isStageToggleAllowed();
+  const canSwitchEnv = Platform.OS === "web" && isStageToggleAllowed() && !isApiEnvironmentLocked();
 
   const onSelectEnv = (env) => {
     if (loading) return;
