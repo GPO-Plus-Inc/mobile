@@ -1,17 +1,47 @@
 // Open a document PDF from the list's pdf_url: signed, valid 5 minutes at most, no
 // Bearer header, downloads as an attachment. The URL is never stored: the list is
 // read fresh right before opening, and an expired link is refetched once.
+import { getApiBaseUrl } from "../api/config";
+import { isSameApiOrigin } from "../api/environments";
+
 export const PDF_NOT_READY = "The PDF isn't ready yet.";
 export const PDF_BAD_LINK = "This document link can't be opened safely. Please try again later or contact support.";
 
-// Only https: links may be opened (no http:, file:, javascript:, intent:, tel:, app schemes).
-export function isSafePdfUrl(url) {
-  return (
-    typeof url === "string" &&
-    /^https:\/\/[^/?#\s@]+(?:[/?#]|$)/i.test(url) &&
-    // eslint-disable-next-line no-control-regex
-    !/[\u0000-\u0020\u007f]/.test(url)
-  );
+export const PDF_PATH_PREFIX = "/v1/documents/pdf/";
+
+function apiBaseForPdf() {
+  try {
+    return getApiBaseUrl();
+  } catch {
+    return null;
+  }
+}
+
+// Security L2 (#36 review): a pdf_url is accepted only when it points at OUR API host over https and
+// under /v1/documents/pdf/<token>. No other host (including look-alike or non-ASCII hosts), scheme, port,
+// userinfo, backslash, dot-segment or fragment passes. With no resolvable API base the link is refused.
+// baseUrl is a test seam; the app always uses the active API origin.
+export function isSafePdfUrl(url, baseUrl = apiBaseForPdf()) {
+  if (typeof url !== "string" || typeof baseUrl !== "string" || !baseUrl) return false;
+  // No controls, spaces, backslashes or non-ASCII anywhere in the link.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f\\]|[^\u0000-\u007f]/.test(url)) return false;
+  const m = url.match(/^https:\/\/([^/?#@]+)(\/[^?#]*)(\?[^#]*)?$/i);
+  if (!m) return false;
+  // Same host, same port, same scheme as the active API origin (https only, even if a dev base is http).
+  if (!/^https:\/\//i.test(baseUrl.trim())) return false;
+  if (!isSameApiOrigin(url, baseUrl)) return false;
+  // Exact authority too: no trailing-dot host, no explicit :443.
+  const baseAuthority = (baseUrl.trim().match(/^https:\/\/([^/?#]+)/i) || [])[1];
+  if (!baseAuthority || baseAuthority.toLowerCase() !== m[1].toLowerCase()) return false;
+  const basePath = baseUrl.trim().replace(/^https:\/\/[^/?#]+/i, "").replace(/\/+$/, "").replace(/\/v1$/i, "");
+  const path = m[2];
+  const prefix = `${basePath}${PDF_PATH_PREFIX}`;
+  if (!path.startsWith(prefix)) return false;
+  const token = path.slice(prefix.length);
+  // Exactly one non-empty segment: no extra slashes, encoded slashes or backslashes, or dot-segments.
+  if (!token || token === "." || token === ".." || /[/]|%2f|%5c|%2e%2e|%00/i.test(token)) return false;
+  return true;
 }
 
 const EXPIRED = new Set([401, 403, 404, 410]);
