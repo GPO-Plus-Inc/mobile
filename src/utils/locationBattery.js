@@ -3,15 +3,16 @@
 // The app's only battery setting is the Settings "Low Battery Mode" switch
 // (AsyncStorage "locationSettings".lowBatteryMode). It maps to:
 //   on  -> "low"
-//   off, unset or anything unknown -> "balanced" (the default)
-// A valid string passes through, so a future three-way setting needs no API change.
+//   off, unset or anything unknown -> "high" (normal mode; Grokbot ruling, PM-7)
+// A valid string ("balanced", "high", "low") passes through, so a future three-way setting needs no
+// API change. The app itself no longer produces "balanced".
 // Pure module: v1.js imports it, so AsyncStorage is required lazily (readBatteryMode only).
 
 export const BATTERY_MODES = Object.freeze(["balanced", "high", "low"]);
-export const DEFAULT_BATTERY_MODE = "balanced";
+export const DEFAULT_BATTERY_MODE = "high";
 export const LOCATION_SETTINGS_KEY = "locationSettings";
 
-// -> "balanced" | "high" | "low". Never returns a boolean.
+// -> "balanced" | "high" | "low". Never returns a boolean. Normal mode (switch off or unset) is "high".
 export function toBatteryMode(value) {
   if (typeof value === "string") {
     const v = value.trim().toLowerCase();

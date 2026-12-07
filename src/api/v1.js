@@ -41,7 +41,7 @@ export const CELL_STATUSES = ["pending", "done", "issue"];
 export const MAX_CELL_NOTE = 500;
 
 // A location point for the wire: spec fields only, and batteryMode always the
-// contract string ("balanced" | "high" | "low", default "balanced"), never a boolean.
+// contract string ("balanced" | "high" | "low", default "high" = normal mode), never a boolean.
 export function locationPoint(p) {
   return { ...pickFields(p, BODY_FIELDS.location), batteryMode: toBatteryMode(p?.batteryMode) };
 }

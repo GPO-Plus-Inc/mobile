@@ -95,7 +95,7 @@ describe("queued location ops replay on location-batches", () => {
     expect(r.done).toHaveLength(1);
     expect(calls[0].path).toBe("/v1/location-batches");
     expect(calls[0].headers["Idempotency-Key"]).toBe(op.idempotencyKey);
-    expect(calls[0].body).toEqual({ points: [{ latitude: 1, longitude: 2, jobId: "507f1f77bcf86cd799439011", batteryMode: "balanced", timestamp: op.timestamp }] });
+    expect(calls[0].body).toEqual({ points: [{ latitude: 1, longitude: 2, jobId: "507f1f77bcf86cd799439011", batteryMode: "high", timestamp: op.timestamp }] });
   });
   test("NOT_CLOCKED_IN and the legacy refusal drop the op (never retried)", async () => {
     for (const [status, json] of [[409, NOT_CLOCKED_IN], [400, LEGACY_REFUSAL]]) {
