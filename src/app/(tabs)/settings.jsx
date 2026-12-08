@@ -2,7 +2,7 @@ import { View, Text, TouchableOpacity, ScrollView, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useAuth } from "@/utils/auth/useAuth";
-import useUser from "@/utils/useUser";
+import { useUser } from "@/utils/useUser";
 import { useLocationTracking } from "@/hooks/useLocationTracking";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { LocationControl } from "@/components/LocationControl";
