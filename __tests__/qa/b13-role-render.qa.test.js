@@ -108,11 +108,10 @@ afterAll(() => { require("fs").writeFileSync(require("path").join(__dirname, "..
 describe.each(Object.keys(ROLES))("QA B13 role render: %s", (roleName) => {
   beforeEach(() => { signIn(roleName); mockRequests.length = 0; mockState.listPriority = "Medium"; });
 
-  // B15 (found by this gate, pre-existing, not from #43): JobsList does `job.priority !== "normal" &&
-  // job.priority.toUpperCase()`, but the API's list items (contract JobSummary) never carry `priority`, so
-  // the Jobs tab throws "Cannot read properties of undefined (reading 'toUpperCase')" as soon as the list
-  // has a job. test.failing pins the bug; when Mobile fixes it this starts failing: flip it to test().
-  test.failing("B15: Jobs tab renders contract-shaped list items (no priority) without a runtime error", async () => {
+  // B15 / B16 (found by this gate): JobsList did `job.priority !== "normal" && job.priority.toUpperCase()`, but
+  // the API's list items (contract JobSummary) never carry `priority`, so the Jobs tab threw "Cannot read
+  // properties of undefined (reading 'toUpperCase')". Fixed in mobile/b16-jobs-tab: the pin is now a plain test().
+  test("B15: Jobs tab renders contract-shaped list items (no priority) without a runtime error", async () => {
     mockState.listPriority = undefined;
     for (const n of ["index", "jobs"]) {
       const r = await render(n);

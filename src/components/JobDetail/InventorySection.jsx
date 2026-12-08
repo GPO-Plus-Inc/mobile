@@ -26,6 +26,7 @@ export function InventorySection({
   onRemoveItem,
   scanningInventory = false,
   showPricing = true,
+  readOnly = false, // view-only roles (Sales Manager): rows and prices only, no quantity / remove / add controls
   serviceReports = [],
   onViewServiceReport,
   onShareServiceReport,
@@ -115,6 +116,14 @@ export function InventorySection({
                 justifyContent: "space-between",
               }}
             >
+              {readOnly ? (
+                <Text
+                  testID={`line-item-qty-${item.id}`}
+                  style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}
+                >
+                  Qty {parseFloat(item.quantity).toFixed(0)}
+                </Text>
+              ) : (
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <TouchableOpacity
                   onPress={() =>
@@ -161,7 +170,9 @@ export function InventorySection({
                   <Plus size={16} color="white" />
                 </TouchableOpacity>
               </View>
+              )}
 
+              {!readOnly && (
               <TouchableOpacity
                 onPress={() => onRemoveItem(item.id)}
                 style={{
@@ -171,6 +182,7 @@ export function InventorySection({
               >
                 <Trash2 size={16} color="#EF4444" />
               </TouchableOpacity>
+              )}
             </View>
 
             {showPricing && item.unit_price && (
@@ -265,7 +277,9 @@ export function InventorySection({
               textAlign: "center",
             }}
           >
-            Tap the button below to scan or search for inventory
+            {readOnly
+              ? "Nothing has been added to this job"
+              : "Tap the button below to scan or search for inventory"}
           </Text>
         </View>
       ) : (
@@ -302,6 +316,7 @@ export function InventorySection({
         </View>
       )}
 
+      {!readOnly && (
       <TouchableOpacity
         onPress={onAddInventory}
         disabled={scanningInventory}
@@ -332,9 +347,10 @@ export function InventorySection({
           {scanningInventory ? "Adding..." : "Add Inventory"}
         </Text>
       </TouchableOpacity>
+      )}
 
       {/* NEW Add Services button */}
-      {typeof onAddService === "function" && (
+      {!readOnly && typeof onAddService === "function" && (
         <TouchableOpacity
           onPress={onAddService}
           style={{
