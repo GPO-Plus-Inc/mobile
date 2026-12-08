@@ -190,7 +190,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (foregroundStatus !== "granted") {
         Alert.alert(
           "Location Permission Required",
-          "This app needs location access to track your position during jobs. While your account is active, your location history has no expiry. It is deleted when your account is deleted.",
+          "This app needs location access to track your position during jobs. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.",
           [{ text: "OK" }],
         );
         return false;
@@ -202,7 +202,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (backgroundStatus !== "granted") {
         Alert.alert(
           "Background Location",
-          'For the best experience, allow location access "Always" so we can track your progress even when the app is in the background. While your account is active, your location history has no expiry. It is deleted when your account is deleted.',
+          'For the best experience, allow location access "Always" so we can track your progress even when the app is in the background. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
           [{ text: "OK" }],
         );
       }
