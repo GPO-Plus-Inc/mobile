@@ -61,7 +61,7 @@ describe("(A) KEY RISK: real API seed role names vs the mobile role gate", () =>
     expect(normalizeRole("Dispatch Manager")).toBe("dispatchManager");
     const caps = getRoleCapabilities("Dispatch Manager");
     const on = Object.entries(caps).filter(([, v]) => v).map(([k]) => k).sort();
-    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs"]);
+    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabs("Dispatch Manager", [], true)).toEqual(["home", "jobs", "settings"]);
     const un = { id: "j", status: "pending", assignee_ids: [] };
     expect(canStartJob({ role: "Dispatch Manager", job: un, userId: "dm" })).toBe(true);
@@ -70,7 +70,7 @@ describe("(A) KEY RISK: real API seed role names vs the mobile role gate", () =>
   });
   test("Billing Manager: assigned list, view only, no actions", () => {
     const on = Object.entries(getRoleCapabilities("Billing Manager")).filter(([, v]) => v).map(([k]) => k);
-    expect(on).toEqual(["viewJobs"]);
+    expect(on).toEqual(["viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabs("Billing Manager", PERM_STRINGS, true)).toEqual(["home", "jobs", "settings"]);
   });
   test("Admin: Start unassigned, list stays assigned-only (flagged with Bryan); Technician and DSD Driver keep the field behaviour", () => {

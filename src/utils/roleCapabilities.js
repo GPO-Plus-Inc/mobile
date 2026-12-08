@@ -39,12 +39,14 @@ const FIELD = freeze({ ...all(), listCompanyJobs: false, startUnassignedJobs: fa
 // inventory.view, web.access). No attendance.clock / tracking.report -> clock and GPS would be 403.
 // FINAL RULE (Bryan, Dec 4): sees ALL company jobs, READ-ONLY (edits happen in the web admin). The only
 // action open in the app is Start on UNASSIGNED jobs (job.update is org-wide on the server and an
-// office Start has no clock-in requirement; the API logs the actor). Everything else stays off.
-const DISPATCH_MANAGER = freeze({ ...none(), viewJobs: true, listCompanyJobs: true, startUnassignedJobs: true });
+// office Start has no clock-in requirement; the API logs the actor). Everything else stays off, except
+// READ-ONLY line items with prices (Bryan, Dec 8: "Yes, Dispatch and Billing should see line-item prices too.").
+const DISPATCH_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true });
 
 // Billing Manager (seed: invoice.view/create/update, account.view, job.view, estimate.view, web.access).
-// job.view only: every job write, clock-in and GPS call would be 403.
-const BILLING_MANAGER = freeze({ ...none(), viewJobs: true });
+// job.view only: every job write, clock-in and GPS call would be 403. READ-ONLY line items with prices
+// (Bryan, Dec 8: "Yes, Dispatch and Billing should see line-item prices too."); GET line-items needs job.view.
+const BILLING_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true });
 
 // Legacy roles (QA Low, Dec 4): fail closed to VIEW-ONLY (assigned list, no actions) because nothing
 // authorizes field actions for them:
@@ -58,7 +60,7 @@ const LEGACY_VIEW_ONLY = freeze({ ...none(), viewJobs: true });
 // Sales Manager (Bryan, via Grokbot, Dec 8: "Technicians and Sales can see line-item prices"): view-only like
 // above, plus a READ-ONLY line-items section with prices. GET line-items needs job.view, which the seed
 // Sales Manager has. Still no add / edit / remove (editLineItems stays off). Dispatch Manager and Billing
-// Manager stay with NO line items or prices until Bryan confirms.
+// Manager got the same read-only view on Dec 8 (see above).
 const SALES_MANAGER = freeze({ ...LEGACY_VIEW_ONLY, viewLineItems: true });
 // FIELD (technician / DSD) deliberately has startUnassignedJobs=false and listCompanyJobs=false.
 

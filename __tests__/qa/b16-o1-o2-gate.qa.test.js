@@ -112,7 +112,7 @@ describe("QA #44 (2) O1: line-item capability matrix and the Sales Manager read-
   const { getRoleCapabilities, CAPABILITY_KEYS } = require("../../src/utils/roleCapabilities");
   const WANT = { // [viewLineItems, editLineItems]
     Technician: [true, true], "DSD Driver": [true, true], Admin: [true, true], "Sales Manager": [true, false],
-    "Dispatch Manager": [false, false], "Billing Manager": [false, false], "Office Dispatcher": [false, false], "": [false, false], "made-up": [false, false],
+    "Dispatch Manager": [true, false], "Billing Manager": [true, false], /* Dec 8 ruling: read-only prices */ "Office Dispatcher": [false, false], "": [false, false], "made-up": [false, false],
   };
   test.each(Object.entries(WANT))("%s: viewLineItems/editLineItems", (role, [v, e]) => {
     const c = getRoleCapabilities(role);
@@ -144,12 +144,30 @@ describe("QA #44 (2) O1: line-item capability matrix and the Sales Manager read-
     await act(async () => tree.unmount()); client.clear();
     expect(mockRequests.filter(([p, m]) => m !== "GET" && m !== "HEAD" && !/^\/v1\/(location|push-token|devices)/.test(p))).toEqual([]);
   });
-  test("Dispatch/Billing show no line items (open question for Bryan: see report)", async () => {
+  // Dec 8, Bryan: "Yes, Dispatch and Billing should see line-item prices too." Read-only, like Sales Manager.
+  test("Dispatch/Billing see line items and prices, read-only (no pressable in the section, no write sent)", async () => {
+    const { InventorySection } = require("../../src/components/JobDetail/InventorySection");
     for (const role of ["Dispatch Manager", "Billing Manager"]) {
       signIn(role);
+      mockRequests.length = 0;
       const r = await render("job/[id]");
       expect(r.errors).toEqual([]);
-      expect(r.txt).not.toMatch(/Filter 20x20|\$12\.50|Subtotal/);
+      expect(r.txt).toMatch(/Filter 20x20/);
+      expect(r.txt).toMatch(/\$12\.50\s*each/);
+      expect(r.txt).toMatch(/Subtotal \$25\.00/);
+      expect(r.txt).not.toMatch(/Add Inventory|Add Services|Complete Job/);
+      const Screen = require("../../src/app/(tabs)/job/[id]").default;
+      const QC = require("@tanstack/react-query");
+      const client = new QC.QueryClient({ defaultOptions: { queries: { retry: false } } });
+      let tree;
+      await act(async () => { tree = renderer.create(React.createElement(QC.QueryClientProvider, { client }, React.createElement(Screen))); });
+      for (let i = 0; i < 4; i++) await act(async () => { await new Promise((res) => setTimeout(res, 0)); });
+      const sec = tree.root.findAllByType(InventorySection)[0];
+      expect(sec.props.readOnly).toBe(true);
+      for (const k of ["onAddInventory", "onAddService", "onUpdateQuantity", "onRemoveItem"]) expect(sec.props[k]).toBeUndefined();
+      expect(sec.findAll((n) => typeof n.props.onPress === "function" || typeof n.props.onChangeText === "function")).toEqual([]);
+      await act(async () => tree.unmount()); client.clear();
+      expect(mockRequests.filter(([p, m]) => m !== "GET" && m !== "HEAD" && !/^\/v1\/(location|push-token|devices)/.test(p))).toEqual([]);
     }
   });
 });

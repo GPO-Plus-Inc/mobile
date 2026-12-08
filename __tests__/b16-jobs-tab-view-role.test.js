@@ -1,7 +1,7 @@
 // QA B16 / O1 / O2 (mobile/b16-jobs-tab), all rendered with the REAL screens, hooks, role code and createV1Api
 // over a fake transport (no network).
 //  B16: the Jobs list crashed on API-shaped JobSummary items (no `priority`): job.priority.toUpperCase().
-//  O1 : Sales Manager sees line items + prices, READ-ONLY. Dispatch Manager and Billing Manager still see none.
+//  O1 : Sales Manager, Dispatch Manager and Billing Manager see line items + prices, READ-ONLY (Dec 8 rulings).
 //  O2 : the view mode is derived from the signed-in role (it used to be a store value nothing ever set), so a
 //       DSD Driver lists with role=dsd and sees Planogram; a Technician does not.
 jest.setTimeout(30000);
@@ -151,19 +151,35 @@ describe("O1: line items and prices by role on a job the user can see", () => {
     const writes = mockRequests.filter(([p, m]) => m !== "GET" && m !== "HEAD" && !/^\/v1\/(location|push-token|devices)/.test(p));
     expect(writes).toEqual([]);
   });
-  test.each(["Dispatch Manager", "Billing Manager"])("%s: still NO line items and NO prices", async (role) => {
+  // Dec 8, Bryan: "Yes, Dispatch and Billing should see line-item prices too." Read-only, like Sales Manager.
+  test.each(["Dispatch Manager", "Billing Manager"])("%s: sees line items and prices, read-only (no write controls or handlers)", async (role) => {
     signIn(role);
     const r = await render("job/[id]");
     expect(r.errors).toEqual([]);
-    expect(r.txt).not.toMatch(/Filter 20x20|\$12\.50|Subtotal|Inventory Used/);
+    expect(r.txt).toMatch(/Filter 20x20/);
+    expect(price(r)).toBe(true);
+    expect(r.txt).toMatch(/Subtotal \$25\.00/);
+    expect(r.txt).toMatch(/Qty 2/);
     expect(writeControls(r)).toBe(false);
+    const Screen = require("../src/app/(tabs)/job/[id]").default;
+    const QC = require("@tanstack/react-query");
+    const client = new QC.QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let tree;
+    await act(async () => { tree = renderer.create(React.createElement(QC.QueryClientProvider, { client }, React.createElement(Screen))); });
+    for (let i = 0; i < 4; i++) await act(async () => { await new Promise((res) => setTimeout(res, 0)); });
+    const { InventorySection } = require("../src/components/JobDetail/InventorySection");
+    const sec = tree.root.findAllByType(InventorySection)[0];
+    expect(sec.props.readOnly).toBe(true);
+    for (const k of ["onAddInventory", "onAddService", "onUpdateQuantity", "onRemoveItem"]) expect(sec.props[k]).toBeUndefined();
+    expect(sec.findAll((n) => typeof n.props.onPress === "function")).toEqual([]);
+    await act(async () => tree.unmount());
+    client.clear();
   });
-  test("capabilities: only Sales Manager gained viewLineItems among the view-only roles; editLineItems is unchanged", () => {
+  test("capabilities: Sales, Dispatch and Billing view line items read-only; editLineItems is unchanged for every role", () => {
     const { getRoleCapabilities } = require("../src/utils/roleCapabilities");
     const on = (r, k) => getRoleCapabilities(r)[k] === true;
-    expect(on("Sales Manager", "viewLineItems")).toBe(true);
-    expect(on("Sales Manager", "editLineItems")).toBe(false);
-    for (const r of ["Dispatch Manager", "Billing Manager", "Office Dispatcher", "something-new"]) { expect(on(r, "viewLineItems")).toBe(false); expect(on(r, "editLineItems")).toBe(false); }
+    for (const r of ["Sales Manager", "Dispatch Manager", "Billing Manager"]) { expect(on(r, "viewLineItems")).toBe(true); expect(on(r, "editLineItems")).toBe(false); }
+    for (const r of ["Office Dispatcher", "something-new"]) { expect(on(r, "viewLineItems")).toBe(false); expect(on(r, "editLineItems")).toBe(false); }
     for (const r of ["Technician", "DSD Driver", "Admin"]) { expect(on(r, "viewLineItems")).toBe(true); expect(on(r, "editLineItems")).toBe(true); }
   });
   test("InventorySection readOnly hides every write control; default still shows them", () => {
