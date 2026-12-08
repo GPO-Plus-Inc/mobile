@@ -19,6 +19,15 @@ import {
   getPriorityColor,
 } from "@/utils/jobHelpers";
 
+// A badge only for a non-empty string that is not "normal" (case-insensitive). Missing / null / non-string -> none.
+export function hasPriorityBadge(priority) {
+  return (
+    typeof priority === "string" &&
+    priority.trim() !== "" &&
+    priority.trim().toLowerCase() !== "normal"
+  );
+}
+
 export function JobsList({
   jobs,
   refreshing,
@@ -157,7 +166,8 @@ export function JobsList({
                   </Text>
                 </View>
 
-                {job.priority !== "normal" && (
+                {/* The API's JobSummary has no `priority` (QA B16): show the badge only for a real, non-normal value. */}
+                {hasPriorityBadge(job.priority) && (
                   <View
                     style={{
                       paddingHorizontal: 8,
@@ -173,7 +183,7 @@ export function JobsList({
                         color: getPriorityColor(job.priority),
                       }}
                     >
-                      {job.priority.toUpperCase()}
+                      {job.priority.trim().toUpperCase()}
                     </Text>
                   </View>
                 )}

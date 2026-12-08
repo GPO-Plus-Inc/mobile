@@ -224,10 +224,11 @@ describe("(C) the REAL job-detail screen: Sales Manager / Billing / Dispatch get
       expect(s.sigCapture).toBeFalsy();
     }
   });
-  test("Sales Manager capabilities: viewJobs only (no write, no clock-in, no GPS, no photo, no start)", () => {
+  test("Sales Manager capabilities: viewJobs + read-only line items (no write, no clock-in, no GPS, no photo, no start)", () => {
     const { getRoleCapabilities, canStartJob } = require("../../src/utils/roleCapabilities");
     const caps = getRoleCapabilities("Sales Manager");
-    expect(Object.entries(caps).filter(([, v]) => v).map(([k]) => k)).toEqual(["viewJobs"]);
+    expect(Object.entries(caps).filter(([, v]) => v).map(([k]) => k)).toEqual(["viewJobs", "viewLineItems"]); // O1 (Dec 8 ruling): Sales sees line items + prices, read-only
+    expect(caps.editLineItems).toBe(false);
     for (const ids of [[], ["sm1"]]) for (const st of ["pending", "assigned", "scheduled"]) expect(canStartJob({ role: "Sales Manager", job: { id: "j", status: st, assignee_ids: ids }, userId: "sm1" })).toBe(false);
   });
 });

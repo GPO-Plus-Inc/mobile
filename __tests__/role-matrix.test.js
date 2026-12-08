@@ -122,6 +122,7 @@ const ROUTE_KEYS = {
   uploadPhotos: ["job.update", "job.update.assigned"],
   captureSignature: ["job.update", "job.update.assigned"],
   addNotes: ["job.update", "job.update.assigned"],
+  viewLineItems: ["job.view", "job.view.assigned"],
   editLineItems: ["job.update", "job.update.assigned"],
   notifyOnWay: ["job.update", "job.update.assigned"],
   listCompanyJobs: ["job.view"], // full key only: assigned-only roles may not list company jobs
@@ -190,7 +191,8 @@ describe("view-only UI", () => {
     expect(job).toMatch(/canCapture=\{caps\.uploadPhotos\}/);
     expect(job).toMatch(/canCapture=\{caps\.captureSignature\}/);
     expect(job).toMatch(/readOnly=\{!caps\.editChecklist\}/);
-    expect(job).toMatch(/caps\.editLineItems &&/);
+    expect(job).toMatch(/caps\.editLineItems \|\| caps\.viewLineItems/);
+    expect(job).toMatch(/readOnly=\{!caps\.editLineItems\}/);
     expect(job).toMatch(/caps\.notifyOnWay && notifyOnWayEnabled\(\)/);
     expect(job).toMatch(/enabled: caps\.clockInOut/);
     const layout = read("src/app/(tabs)/_layout.jsx");
