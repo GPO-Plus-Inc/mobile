@@ -96,6 +96,12 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const senderTokenRef = useRef({});
   const pausedForBackgroundRef = useRef(null);
   const lastStartJobRef = useRef(jobId);
+  // QA #38 L-3: only the live watch may send. Every watch gets a token; removing the watch (stop,
+  // clock-out, background pause, server stop, unmount) or switching tracking off invalidates it, so a
+  // callback the OS already queued for a removed watch sends nothing. The sample is still shown.
+  const watchTokenRef = useRef(0);
+  const liveWatchRef = useRef(0);
+  const fromRemovedWatch = (watchToken) => watchToken !== liveWatchRef.current;
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -327,6 +333,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // Always safe to call: removes the foreground watch and stops the background task
   // (if it was started). Used on stop, on a failed start, and on unmount.
   const cleanupTracking = async () => {
+    liveWatchRef.current = 0; // QA #38 L-3: a queued callback of this watch no longer sends
     if (locationSubscription.current) {
       try {
         locationSubscription.current.remove();
@@ -408,6 +415,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       const config = getLocationConfig();
 
       // Start location subscription for real-time updates
+      const watchToken = ++watchTokenRef.current;
+      liveWatchRef.current = watchToken;
       locationSubscription.current = await Location.watchPositionAsync(
         {
           accuracy: config.foreground.accuracy,
@@ -416,6 +425,11 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         },
         (newLocation) => {
           setLocation(newLocation);
+
+          // QA #38 L-3: drop a point from a watch that was removed (stop, clock-out, background pause,
+          // server stop, unmount). Same guard for the job-bound branch. The Settings hook is created
+          // with trackingEnabled false and started by hand, so the live watch, not the prop, decides.
+          if (fromRemovedWatch(watchToken)) return;
 
           // Send location update to server
           if (currentJobId) {

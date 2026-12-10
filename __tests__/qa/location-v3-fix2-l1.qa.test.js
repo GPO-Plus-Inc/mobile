@@ -71,8 +71,10 @@ test("L1b: session changes while the stop path reads storage: nothing is written
   let releaseRead;
   const storage = {
     getItem: jest.fn(async (k) => {
-      reads += 1;
-      if (reads === 2) await new Promise((res) => { releaseRead = res; }); // the stop path's read
+      // Re-pinned (location-rate-budget, Dec 7): count only the batch-list reads. The C1 send budget
+      // reads its own key (locationSendBudget:v1) before each send; that read is not the stop path's.
+      if (k === LOCATION_BATCHES_KEY) reads += 1;
+      if (k === LOCATION_BATCHES_KEY && reads === 2) await new Promise((res) => { releaseRead = res; }); // the stop path's read
       return AsyncStorage.getItem(k);
     }),
     setItem: jest.fn((k, v) => AsyncStorage.setItem(k, v)),

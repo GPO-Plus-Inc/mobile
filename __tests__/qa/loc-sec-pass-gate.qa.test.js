@@ -112,13 +112,14 @@ describe("F5 limits: values and consistency", () => {
     expect((await stored()).length).toBe(100);
   });
 
-  test("[known condition, pinned] draining a full 120-batch backlog at 1 wake/min makes 20 requests on each of 6 wakes = 120 in ~6 min, over the API's 60 per 15 min per user", async () => {
+  // Re-pinned by the builder (location-rate-budget, Dec 7) to the fixed behaviour; see __tests__/location-rate-budget.test.js.
+  test("[C1 fixed] draining a full 120-batch backlog at 1 wake/min stays within the rolling 15-min client budget (45), under the API's 60 per 15 min per user", async () => {
     const hits = [];
     const api = { postLocationBatch: jest.fn(async () => { hits.push(clock); return { ok: true, status: 202, data: { accepted: 1 } }; }) };
     await AsyncStorage.setItem(LOCATION_BATCHES_KEY, JSON.stringify(Array.from({ length: 120 }, (_, i) => batch(`k${i}`, A, [pt(i)]))));
     for (let w = 0; w < 8; w++) { await sendLocationPoints([pt(1000 + w)], { api, owner: A, now }); clock += MIN; }
     const inWindow = hits.filter((t) => t < T0 + 15 * MIN).length;
-    expect(inWindow).toBeGreaterThan(60);
+    expect(inWindow).toBe(45);
   });
 
   test("429 (rate limited) is retried with backoff and is NOT a stop; the batch survives and is not counted as a drop", async () => {
@@ -147,7 +148,8 @@ describe("F2 headless owner", () => {
   const headless = () => useAuthStore.setState({ user: null, isAuthenticated: false });
   const net = () => ({ ok: false, status: 0, network: true });
 
-  test("offline headless save at the batch cap trims the OLDEST batch even when it belongs to another owner (comment says other owners are left alone)", async () => {
+  // Re-pinned by the builder (location-rate-budget, Dec 7) to the fixed behaviour; see __tests__/location-rate-budget.test.js.
+  test("offline headless save at the batch cap leaves another owner's batches alone (L-1 fixed)", async () => {
     headless();
     await AsyncStorage.setItem(LOCATION_OWNER_HINT_KEY, JSON.stringify(A));
     await AsyncStorage.setItem(LOCATION_BATCHES_KEY, JSON.stringify(Array.from({ length: MAX_PENDING_BATCHES }, (_, i) => batch(`z${i}`, Z, [pt(i)]))));
@@ -156,17 +158,18 @@ describe("F2 headless owner", () => {
     const s = await stored();
     const zCount = s.filter((b) => b.owner.user_id === "uZ").length;
     expect(api.postLocationBatch).not.toHaveBeenCalled();
-    expect(r.droppedOverflow).toBe(1);
-    expect(zCount).toBe(MAX_PENDING_BATCHES - 1);
+    expect(r.droppedOverflow).toBeUndefined();
+    expect(zCount).toBe(MAX_PENDING_BATCHES);
   });
 
-  test("offline headless save drops another owner's batch that is older than 7 days", async () => {
+  // Re-pinned by the builder (location-rate-budget, Dec 7) to the fixed behaviour; see __tests__/location-rate-budget.test.js.
+  test("offline headless save leaves another owner's batch that is older than 7 days alone (L-1 fixed)", async () => {
     headless();
     await AsyncStorage.setItem(LOCATION_OWNER_HINT_KEY, JSON.stringify(A));
     await AsyncStorage.setItem(LOCATION_BATCHES_KEY, JSON.stringify([batch("zold", Z, [pt(1)], { createdAt: T0 - 8 * 24 * 3600_000 })]));
     const api = { call: jest.fn(async () => net()), postLocationBatch: jest.fn(async () => net()) };
     await sendLocationPoints([pt(2)], { api, now });
-    expect((await stored()).map((b) => b.key)).not.toContain("zold");
+    expect((await stored()).map((b) => b.key)).toContain("zold");
   });
 
   test("a headless wake with saved batches but no new points still asks /v1/me once (so it can drain) and sends with the verified owner", async () => {

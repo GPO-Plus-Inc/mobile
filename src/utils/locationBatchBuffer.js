@@ -37,6 +37,7 @@ import { errorCodeOf } from "@/api/errorCode";
 import { locationStopReason } from "@/utils/locationStop";
 import { getSessionEpoch } from "@/utils/sessionReset";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { reserveLocationSend, pauseLocationSends, retryAfterMsOf } from "@/utils/locationSendBudget";
 
 export const LOCATION_BATCHES_KEY = "locationBatches:v1";
 // Last owner verified by a foreground or headless run: ids and origin only, no token, no name. Used only to
@@ -105,13 +106,19 @@ export async function clearLocationBatches(owner = null, storage = defaultStorag
   await saveLocationBatches(list.filter((b) => !ownerMatches(b.owner, owner)), storage);
 }
 
+const pointCount = (b) => (Array.isArray(b?.points) ? b.points.length : 0);
+
 // Oldest first dropped until both caps hold. The newest batch is always kept.
 function trimPending(list) {
-  let out = list.length > MAX_PENDING_BATCHES ? list.slice(-MAX_PENDING_BATCHES) : list;
-  let points = out.reduce((n, b) => n + (Array.isArray(b.points) ? b.points.length : 0), 0);
+  return trimTo(list, MAX_PENDING_BATCHES, MAX_PENDING_POINTS);
+}
+
+function trimTo(list, maxBatches, maxPoints) {
+  let out = list.length > maxBatches ? list.slice(-maxBatches) : list;
+  let points = out.reduce((n, b) => n + pointCount(b), 0);
   let i = 0;
-  while (points > MAX_PENDING_POINTS && i < out.length - 1) {
-    points -= Array.isArray(out[i].points) ? out[i].points.length : 0;
+  while (points > maxPoints && i < out.length - 1) {
+    points -= pointCount(out[i]);
     i += 1;
   }
   return i > 0 ? out.slice(i) : out;
@@ -268,14 +275,19 @@ export function sendLocationPoints(points, opts = {}) {
 
     if (unverified) {
       // Offline headless wake: keep the points under the last verified owner and send nothing. Other
-      // owners' batches are left exactly as they are; the next verified run sorts them out.
+      // owners' batches are left exactly as they are (QA #38 L-1: neither the 7-day age filter nor the
+      // overflow trim touches them); the next verified run sorts them out. The F5 caps apply to the
+      // hinted owner's own batches.
       if (!fresh) return out;
       const t0 = now();
-      let kept = (await loadLocationBatches(storage)).filter((b) => t0 - (b.createdAt || 0) < MAX_AGE_MS);
-      kept.push({ key: newIdempotencyKey(), owner, points: fresh, attempts: 0, nextAttemptAt: 0, createdAt: t0 });
-      const before = kept.length;
-      kept = trimPending(kept);
-      if (kept.length < before) out.droppedOverflow = before - kept.length;
+      const stored = await loadLocationBatches(storage);
+      const others = stored.filter((b) => !ownerMatches(b.owner, owner));
+      let mine = stored.filter((b) => ownerMatches(b.owner, owner) && t0 - (b.createdAt || 0) < MAX_AGE_MS);
+      mine.push({ key: newIdempotencyKey(), owner, points: fresh, attempts: 0, nextAttemptAt: 0, createdAt: t0 });
+      const before = mine.length;
+      mine = trimPending(mine);
+      if (mine.length < before) out.droppedOverflow = before - mine.length;
+      const kept = [...others, ...mine];
       if (stale()) return out;
       await saveLocationBatches(kept, storage);
       out.pending = kept.length;
@@ -298,11 +310,22 @@ export function sendLocationPoints(points, opts = {}) {
 
     const remaining = [];
     let requests = 0;
+    let budgetBlocked = false;
     for (let i = 0; i < list.length; i++) {
       if (stale()) return out; // session changed mid-run: send nothing more, write nothing
       const b = list[i];
-      if ((b.nextAttemptAt || 0) > t || requests >= MAX_SENDS_PER_RUN) {
+      if ((b.nextAttemptAt || 0) > t || requests >= MAX_SENDS_PER_RUN || budgetBlocked) {
         remaining.push(b); // not due yet, or this wake already made its share of requests
+        continue;
+      }
+      // QA #38 C1: rolling 15-minute budget per owner (persisted), and a 429 Retry-After pause.
+      // Blocked batches are kept as they are (no attempt counted) and go out on a later run.
+      const slot = await reserveLocationSend(owner, t, storage, stale);
+      if (stale() || slot.reason === "stale") return out;
+      if (!slot.allowed) {
+        budgetBlocked = true;
+        out.deferred = slot.reason;
+        remaining.push(b);
         continue;
       }
       requests += 1;
@@ -325,6 +348,12 @@ export function sendLocationPoints(points, opts = {}) {
         return out;
       }
       if (v === "retry") {
+        const retryAfter = retryAfterMsOf(res, t);
+        if (retryAfter != null) {
+          // QA #38 C1: the server said when to try again; every send of this owner waits until then.
+          await pauseLocationSends(owner, t + retryAfter, storage, stale);
+          budgetBlocked = true;
+        }
         const attempts = (b.attempts || 0) + 1;
         if (attempts < MAX_BATCH_ATTEMPTS) {
           remaining.push({ ...b, attempts, nextAttemptAt: t + batchBackoffMs(attempts) });
