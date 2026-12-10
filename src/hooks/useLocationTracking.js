@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { v1 } from "@/api/v1";
 import * as Location from "expo-location";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
 import * as TaskManager from "expo-task-manager";
@@ -12,9 +12,9 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
+import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   LOCATION_STOP,
-  locationStopReason,
   stopLocationForRefusal,
   subscribeLocationStop,
 } from "@/utils/locationStop";
@@ -22,7 +22,37 @@ import {
 const STOP_MESSAGES = {
   [LOCATION_STOP.UNAUTHORIZED]: "Location sharing stopped. Sign in again to continue.",
   [LOCATION_STOP.NOT_CLOCKED_IN]: "Location sharing stopped because you are not clocked in.",
+  [LOCATION_STOP.FORBIDDEN]: "Location sharing stopped because your role does not share location.",
 };
+
+// Bryan, Dec 7: send location while the app is open, even with no "Always" grant and no active job.
+// More than one hook can be mounted (tabs layout + Settings), so for job-less points only one mounted
+// hook sends at a time; the other only shows its own sample. A job-bound watch sends as before.
+let foregroundSender = null;
+function claimForegroundSender(token) {
+  if (foregroundSender === null || foregroundSender === token) {
+    foregroundSender = token;
+    return true;
+  }
+  return false;
+}
+function releaseForegroundSender(token) {
+  if (foregroundSender === token) foregroundSender = null;
+}
+export function __resetForegroundSenderForTests() {
+  foregroundSender = null;
+}
+
+const isAppBackgrounded = () => AppState.currentState === "background";
+
+async function hasBackgroundGrant() {
+  try {
+    const bg = await Location.getBackgroundPermissionsAsync();
+    return bg?.status === "granted";
+  } catch {
+    return false;
+  }
+}
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -34,6 +64,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [manualOverride, setManualOverride] = useState(false);
   const [privacyMode, setPrivacyMode] = useState(false);
   const [batteryMode, setBatteryMode] = useState(false);
+  // QA-B1: the saved settings load asynchronously. Auto-start waits for that load so a cold start with
+  // Low Battery Mode saved samples at Balanced, not at the High default.
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [locationSettings, setLocationSettings] = useState({
     manualControlEnabled: false,
     privacyModeEnabled: false,
@@ -51,13 +84,18 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const failuresRef = useRef(0);
   const retryTimerRef = useRef(null);
   const [retryTick, setRetryTick] = useState(0);
-  const [trackingState, setTrackingState] = useState("idle"); // idle | starting | tracking | retrying | failed
+  const [trackingState, setTrackingState] = useState("idle"); // idle | starting | tracking | retrying | failed | paused (backgrounded, foreground-only)
   const [startFailures, setStartFailures] = useState(0);
   const [retryAt, setRetryAt] = useState(null);
   const [backgroundActive, setBackgroundActive] = useState(false);
   // Contract #44 v3: set when the server refused location (utils/locationStop). Auto-start stays
   // off until tracking is switched off and on again, so a refusal is never retried in a loop.
   const serverStopRef = useRef(null);
+  // Job-less foreground sends: this hook's claim token, and the job id to resume with when the
+  // foreground-only watch was paused because the app went to the background.
+  const senderTokenRef = useRef({});
+  const pausedForBackgroundRef = useRef(null);
+  const lastStartJobRef = useRef(jobId);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -76,6 +114,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
     } catch (error) {
       console.error("Error loading location settings:", error);
+    } finally {
+      // Loaded, empty or failed: the defaults are final from here on, so auto-start may go.
+      if (mountedRef.current) setSettingsLoaded(true);
     }
   };
 
@@ -190,7 +231,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (foregroundStatus !== "granted") {
         Alert.alert(
           "Location Permission Required",
-          "This app needs location access to track your position during jobs. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.",
+          "This app needs location access to track your position while you're clocked in. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.",
           [{ text: "OK" }],
         );
         return false;
@@ -238,7 +279,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
       // Send location to server if job is active
       if (jobId) {
-        await sendLocationUpdate(location.coords, jobId);
+        await sendLocationUpdate(location.coords, jobId, location.timestamp);
       }
 
       return location;
@@ -249,8 +290,10 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
-  // Send location update to server
-  const sendLocationUpdate = async (coords, currentJobId = jobId) => {
+  // Send location update to server. QA F3: through the same saved-batch buffer as the background task, so a
+  // failed send is kept (stable Idempotency-Key, owner bound, retried on a later send or wake) instead of being
+  // lost, and the fix2 owner / epoch / wipe-gate guards apply. The point carries the time it was sampled.
+  const sendLocationUpdate = async (coords, currentJobId = jobId, sampledAt = null) => {
     try {
       const locationData = {
         latitude: coords.latitude,
@@ -258,26 +301,18 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         accuracy: coords.accuracy,
         jobId: currentJobId,
         batteryMode: toBatteryMode(batteryMode), // contract string, never a bool
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(Number.isFinite(sampledAt) ? sampledAt : Date.now()).toISOString(),
       };
 
       // Contract #44 v3: one-point batch on /v1/location-batches (the legacy /v1/location
-      // is not used). Idempotency-Key is added by the client.
-      const response = await v1.postLocationBatch([locationData]);
+      // is not used). The buffer saves it with its Idempotency-Key before the first send.
+      const res = await sendLocationPoints([locationData], { api: v1 });
 
-      const stop = locationStopReason(response);
-      if (stop) {
-        await stopLocationForRefusal(stop);
-        return;
-      }
-      if (!response.ok) {
-        throw new Error("Failed to update location");
+      if (res.stopped) {
+        await stopLocationForRefusal(res.stopped);
       }
     } catch (error) {
-      console.error("Error sending location update:", error);
-      // Store location update for offline sync
-      // This will be handled by the offline functionality in the calling component
-      // The location data will be automatically queued if the app detects offline status
+      console.error("Error sending location update:", error?.message || error);
     }
   };
 
@@ -300,6 +335,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
       locationSubscription.current = null;
     }
+    releaseForegroundSender(senderTokenRef.current);
     if (backgroundStarted.current) {
       backgroundStarted.current = false;
       try {
@@ -347,6 +383,14 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const startTracking = async (currentJobId = jobId) => {
     if (isTracking || privacyMode || startingRef.current) return;
 
+    // Foreground-only permission: no sampling while the app is in the background. Resume when it
+    // comes back (AppState listener below). With the "Always" grant, start as before.
+    if (isAppBackgrounded() && !(await hasBackgroundGrant())) {
+      pausedForBackgroundRef.current = { jobId: currentJobId };
+      if (mountedRef.current) setTrackingState("paused");
+      return;
+    }
+
     if (!hasPermission) {
       const granted = await requestPermissions();
       if (!granted) {
@@ -356,6 +400,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
 
     startingRef.current = true;
+    lastStartJobRef.current = currentJobId;
     setTrackingState("starting");
     try {
       setError(null);
@@ -374,7 +419,15 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
           // Send location update to server
           if (currentJobId) {
-            sendLocationUpdate(newLocation.coords, currentJobId);
+            sendLocationUpdate(newLocation.coords, currentJobId, newLocation.timestamp);
+          } else if (
+            // No job: send while the app is open. When the background task runs it already
+            // delivers these points, so the foreground watch does not send them twice.
+            !backgroundStarted.current &&
+            !isAppBackgrounded() &&
+            claimForegroundSender(senderTokenRef.current)
+          ) {
+            sendLocationUpdate(newLocation.coords, null, newLocation.timestamp);
           }
         },
       );
@@ -382,13 +435,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       // Background collection needs the "Always" grant and a task defined at module
       // scope (src/tasks/backgroundLocationTask.js). Without the grant, track in the
       // foreground only; any other failure to start the task is a failed start.
-      let bgGranted = false;
-      try {
-        const bg = await Location.getBackgroundPermissionsAsync();
-        bgGranted = bg?.status === "granted";
-      } catch {
-        bgGranted = false;
-      }
+      const bgGranted = await hasBackgroundGrant();
       if (bgGranted) {
         if (!TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
           throw new Error("Background location task is not defined");
@@ -440,6 +487,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
   // Stop location tracking
   const stopTracking = async () => {
+    pausedForBackgroundRef.current = null;
     if (!isTracking && !locationSubscription.current && !backgroundStarted.current) return;
 
     try {
@@ -462,6 +510,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
     if (!trackingEnabled) {
       serverStopRef.current = null;
+      pausedForBackgroundRef.current = null; // clocked out while backgrounded: nothing to resume
       failuresRef.current = 0;
       setStartFailures(0);
       clearRetryTimer();
@@ -469,12 +518,13 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       else setTrackingState("idle");
       return;
     }
+    if (!settingsLoaded) return; // QA-B1: wait for the saved Low Battery Mode before the first start
     if (isTracking || startingRef.current) return;
     if (hasGivenUp(failuresRef.current)) return;
     if (serverStopRef.current) return; // the server refused location: no auto-restart
     if (retryTimerRef.current) return; // waiting out the backoff
     startTracking();
-  }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick]);
+  }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick, settingsLoaded]);
 
   // A server refusal (from this hook, another mounted hook or the background task) stops the
   // foreground watch too.
@@ -494,6 +544,44 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }),
     [],
   );
+
+  // Going to the background with foreground-only permission removes the watch (nothing is
+  // sampled or sent); coming back to the foreground starts it again. With the background task
+  // running, nothing changes here. Clock-in gating, server stops and privacy mode still apply.
+  const appStateHandlerRef = useRef(null);
+  appStateHandlerRef.current = async (next) => {
+    if (next === "background") {
+      if (!locationSubscription.current || backgroundStarted.current) return;
+      pausedForBackgroundRef.current = { jobId: lastStartJobRef.current };
+      await cleanupTracking();
+      if (!mountedRef.current) return;
+      setIsTracking(false);
+      setTrackingState("paused");
+      return;
+    }
+    if (next === "active" && pausedForBackgroundRef.current) {
+      const { jobId: resumeJobId } = pausedForBackgroundRef.current;
+      pausedForBackgroundRef.current = null;
+      if (!mountedRef.current) return;
+      if (serverStopRef.current || privacyMode) {
+        setTrackingState("idle");
+        return;
+      }
+      // Auto mode: only while tracking is still enabled (clocked in + gpsTracking).
+      if (autoRef.current && !manualOverride) {
+        setTrackingState("idle");
+        setRetryTick((t) => t + 1); // the auto-start effect re-runs its gates and starts
+        return;
+      }
+      await startTracking(resumeJobId === undefined ? jobId : resumeJobId);
+    }
+  };
+  useEffect(() => {
+    const sub = AppState.addEventListener?.("change", (next) => {
+      Promise.resolve(appStateHandlerRef.current?.(next)).catch(() => {});
+    });
+    return () => sub?.remove?.();
+  }, []);
 
   // Cleanup on unmount
   useEffect(() => {

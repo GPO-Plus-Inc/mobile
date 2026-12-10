@@ -64,7 +64,8 @@ describe("refusals read from error.code (normalized to errorCode) and the legacy
   test("other answers are not a clock-in stop", () => {
     expect(locationStopReason({ ok: false, status: 400, data: { error: "Invalid request", errorCode: "VALIDATION_ERROR" } })).toBeNull();
     expect(locationStopReason({ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_CONFLICT" } })).toBeNull();
-    expect(locationStopReason({ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } })).toBeNull();
+    // QA F4: 403 is its own stop (role may not send location); see location-forbidden-stop.test.js
+    expect(locationStopReason({ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } })).toBe(LOCATION_STOP.FORBIDDEN);
   });
 });
 
@@ -77,8 +78,11 @@ describe("background task on NOT_CLOCKED_IN", () => {
     const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, createV1Api(request));
     unsub();
     expect(r).toMatchObject({ sent: 0, status: 409, stopped: "not_clocked_in" });
-    expect(calls).toHaveLength(1);
-    expect(calls[0].path).toBe("/v1/location-batches");
+    // QA F2: with no hydrated profile (headless) the run first asks GET /v1/me for the owner; the location
+    // route itself is still called exactly once.
+    const location = calls.filter((c) => c.path === "/v1/location-batches");
+    expect(location).toHaveLength(1);
+    expect(calls.filter((c) => c.path !== "/v1/location-batches").map((c) => c.path)).toEqual(["/v1/me"]);
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledTimes(1);
     expect(inval).toHaveBeenCalledWith({ queryKey: ["work-status"] });
     expect(heard).toEqual(["not_clocked_in"]);

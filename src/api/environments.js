@@ -72,8 +72,17 @@ export function normalizeUrlForClassification(url) {
   return stripUrlControls(url).replace(/\\/g, "/");
 }
 
+/**
+ * Security L1 (#36 review): WHATWG parsers read `https:/host`, `https:host` and `https:///host` as the
+ * host `host`, so any `http(s):` followed by ANY number of slashes (after backslash mapping) is absolute.
+ * A bare protocol-relative URL needs two or more slashes. One pattern, used by every classifier below.
+ */
+const ABSOLUTE_PREFIX = "(?:https?:[/]*|[/]{2,})";
+const ABSOLUTE_PREFIX_RE = new RegExp(`^${ABSOLUTE_PREFIX}`, "i");
+const AUTHORITY_RE = new RegExp(`^${ABSOLUTE_PREFIX}([^/?#]*)`, "i");
+
 export function isAbsoluteHttpUrl(url) {
-  return typeof url === "string" && /^(?:https?:)?\/\//i.test(
+  return typeof url === "string" && ABSOLUTE_PREFIX_RE.test(
     normalizeUrlForClassification(url),
   );
 }
@@ -81,9 +90,9 @@ export function isAbsoluteHttpUrl(url) {
 /** Raw authority (between :// and the first / ? #), after F1 normalization. */
 export function rawAuthority(url) {
   const trimmed = normalizeUrlForClassification(url);
-  // Protocol-relative URLs (`//host/...`) are absolute: take the authority
-  // after the leading `//`, same as after `https://`.
-  const match = trimmed.match(/^(?:https?:)?\/\/([^/?#]*)/i);
+  // Protocol-relative URLs (`//host/...`) and `https:/host`, `https:host` are absolute: take the
+  // authority after the scheme and its slashes.
+  const match = trimmed.match(AUTHORITY_RE);
   return match ? match[1] : null;
 }
 
@@ -115,7 +124,7 @@ export function hasUnsafeAuthority(url) {
   // Prefer the pre-map authority so `https://api.prismplus.ai\\@x/...`
   // keeps the backslash inside the authority (Security #22 F1). Mapping
   // `\\` to `/` first would turn that into a path slash and hide it.
-  const unmapped = stripped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
+  const unmapped = stripped.match(AUTHORITY_RE);
   if (unmapped) {
     const authority = unmapped[1];
     if (NON_ASCII.test(authority)) return true;
@@ -126,7 +135,7 @@ export function hasUnsafeAuthority(url) {
   // Backslash-disguised absolute URLs (`https:\\host`, `\\host`) are
   // classified after mapping; their mapped authority is checked here.
   const mapped = stripped.replace(/\\/g, "/");
-  const match = mapped.match(/^(?:https?:)?\/\/([^/?#]*)/i);
+  const match = mapped.match(AUTHORITY_RE);
   if (!match) return false;
   const authority = match[1];
   if (NON_ASCII.test(authority)) return true;
@@ -140,7 +149,7 @@ function parseApiUrl(url) {
   if (!isAbsoluteHttpUrl(trimmed)) return null;
   // Resolve protocol-relative URLs against https (named API origins are
   // https-only). This never treats `//host` as a same-document path.
-  const absolute = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+  const absolute = /^[/]{2,}/.test(trimmed) ? `https:${trimmed}` : trimmed;
   const authority = rawAuthority(url);
   const foldedAbsolute = authority && NON_ASCII.test(authority)
     ? absolute.replace(authority, foldHostLookalikes(authority))

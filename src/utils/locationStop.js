@@ -9,6 +9,10 @@
 //       (no code): the user has no open time entry / attendance row. Location is only accepted
 //       while clocked in, so collection stops and the work-status query is refreshed so the tabs
 //       layout sees the clock-out instead of restarting tracking.
+//   403 (any code, QA F4): the signed-in role may not send location (an office role). It never becomes
+//       valid by retrying, so collection stops and the owner's saved batches are cleared, instead of
+//       sending one refused batch on every wake. The tabs layout already gates tracking on
+//       caps.gpsTracking, so this is only reachable when that gate is wrong.
 // The background task and the foreground hook both route these through stopLocationForRefusal:
 // the background task is stopped and every mounted useLocationTracking hook drops its watch and
 // stays stopped until tracking is switched off and on again (sign-in, clock-in).
@@ -18,6 +22,7 @@ import { errorCodeOf } from "@/api/errorCode";
 export const LOCATION_STOP = Object.freeze({
   UNAUTHORIZED: "unauthorized",
   NOT_CLOCKED_IN: "not_clocked_in",
+  FORBIDDEN: "forbidden",
 });
 
 const NOT_CLOCKED_IN_MESSAGE = /not clocked in/i;
@@ -33,6 +38,7 @@ export function subscribeLocationStop(listener) {
 export function locationStopReason(result) {
   if (!result || result.ok) return null;
   if (result.status === 401) return LOCATION_STOP.UNAUTHORIZED;
+  if (result.status === 403) return LOCATION_STOP.FORBIDDEN;
   const d = result.data || {};
   const code = errorCodeOf(result); // errorCode, code or error.code
   if (code === "NOT_CLOCKED_IN") return LOCATION_STOP.NOT_CLOCKED_IN;

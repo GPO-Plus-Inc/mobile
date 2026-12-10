@@ -24,7 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useState } from "react";
 import { v1, describeFailure } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
-import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
+import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
 import {
   PDF_DOWNLOAD_ENABLED,
   SMS_DOCUMENT_SHARE_ENABLED,
@@ -138,8 +138,7 @@ export function DocumentShareModal({
     }
   };
 
-  // Open the signed pdf_url (no Bearer). The list is read fresh right before, and
-  // an expired link is refetched once.
+  // Open the signed pdf_url (no Bearer). The list is read fresh right before. No pre-open request is made.
   const handleDownload = async () => {
     try {
       setSending(true);
@@ -148,7 +147,6 @@ export function DocumentShareModal({
         id: document?.id,
         list: () => v1.listServiceReports(jobId),
         open: linkingOpen,
-        probe: headProbe,
       });
       if (!result.ok) Alert.alert("PDF", result.error);
     } catch (error) {

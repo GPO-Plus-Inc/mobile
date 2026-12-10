@@ -37,7 +37,7 @@ import { handleBackgroundLocation } from "../../src/tasks/backgroundLocationTask
 import { useLocationTracking } from "../../src/hooks/useLocationTracking";
 import { startTrackingIfClockedIn } from "../../src/utils/locationClockGate";
 import {
-  LOCATION_BATCHES_KEY, MAX_BATCH_ATTEMPTS, MAX_PENDING_BATCHES, batchBackoffMs,
+  LOCATION_BATCHES_KEY, MAX_BATCH_ATTEMPTS, MAX_PENDING_BATCHES, MAX_SENDS_PER_RUN, batchBackoffMs,
   loadLocationBatches, sendLocationPoints,
 } from "../../src/utils/locationBatchBuffer";
 import { clearUserDataOnSignOut } from "../../src/utils/signOutCleanup";
@@ -289,10 +289,10 @@ describe("Q1 contract: every sender path matches the API schema, route, header",
     alertSpy.mockRestore(); v1.postLocationBatch.mockRestore();
   });
 
-  // The Low Battery Mode path through the hook. PRE-EXISTING at main dbb206c3 (src/hooks/useLocationTracking.js is not touched by PM-7), reported
-  // in the PM-7 gate as Low finding QA-B1: the auto-start effect does not wait for the saved setting, so after a cold start the foreground watch
-  // runs at High accuracy even with Low Battery Mode saved. test.failing flips red when it is fixed.
-  test.failing("KNOWN Low (QA-B1): with Low Battery Mode saved, a cold start samples at Balanced 2 min / 50 m and labels 'low'", async () => {
+  // The Low Battery Mode path through the hook. Reported in the PM-7 gate as Low finding QA-B1: the auto-start effect did not wait for the
+  // saved setting, so after a cold start the foreground watch ran at High accuracy even with Low Battery Mode saved. Fixed: auto-start now waits
+  // for the settings load (this was a test.failing; it is a normal test now).
+  test("QA-B1 (fixed): with Low Battery Mode saved, a cold start samples at Balanced 2 min / 50 m and labels 'low'", async () => {
     const fake = makeApi(); const { api } = clientFor(fake, "uA");
     jest.spyOn(v1, "postLocationBatch").mockImplementation(api.postLocationBatch);
     await AsyncStorage.setItem("locationSettings", JSON.stringify({ lowBatteryMode: true }));
@@ -340,17 +340,15 @@ describe("Q2 error contract: stops, drops, retries", () => {
     expect(await AsyncStorage.getItem(LOCATION_BATCHES_KEY)).toBeNull();
   });
 
-  test("400 bad payload / 422 / 403 office / IDEMPOTENCY_CONFLICT: that batch dropped, never retried", async () => {
-    for (const mk of [
-      (f) => { f.st.users.uA.office = true; },                       // 403
-    ]) {
-      const fake = makeApi(); mk(fake); const { api } = clientFor(fake, "uA");
-      const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, api);
-      expect(r).toMatchObject({ status: 403 });
-      expect(r.stopped).toBeUndefined();
-      expect(await loadLocationBatches()).toEqual([]);
-      expect(fake.st.hits).toHaveLength(1);
-    }
+  // QA F4 (fixed): a 403 for an office role used to be a per-batch drop (one refused request on every wake). It is now a stop:
+  // the task stops after exactly 1 request and the owner's saved batches are cleared.
+  test("403 office (QA F4): tracking STOPS after exactly 1 request, nothing is kept", async () => {
+    const fake = makeApi(); fake.st.users.uA.office = true; const { api } = clientFor(fake, "uA");
+    const r = await handleBackgroundLocation({ data: { locations: [loc()] } }, api);
+    expect(r).toMatchObject({ status: 403, stopped: "forbidden" });
+    expect(Location.stopLocationUpdatesAsync).toHaveBeenCalled();
+    expect(await loadLocationBatches()).toEqual([]);
+    expect(fake.st.hits).toHaveLength(1);
   });
 
   test("outage: one request per wake, backoff grows, bounded storage, no storm over 200 wakes", async () => {
@@ -454,15 +452,17 @@ describe("Q3 rate: worst realistic cadence vs 60 batches / 15 min / user", () =>
     expect(times.length).toBeLessThanOrEqual(60);
   });
 
-  test("burst after reconnect: <=21 requests in one wake (20 saved + 1 new) so a single wake stays under 60", async () => {
+  // QA F5: the cap is MAX_PENDING_BATCHES (raised) and one wake makes at most MAX_SENDS_PER_RUN requests, so the old "<=21 per wake"
+  // bound still holds however many batches are saved.
+  test("burst after reconnect: at most MAX_SENDS_PER_RUN (20) requests in one wake, so a single wake stays under 60", async () => {
     let t = Date.parse("2026-12-04T20:00:00.000Z");
     const fake = makeApi({ now: () => t }); fake.st.down = true; const { api } = clientFor(fake, "uA");
-    for (let i = 0; i < 30; i++) { t += 1000; await sendLocationPoints([{ latitude: 1 + i / 100, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t }); }
+    for (let i = 0; i < MAX_PENDING_BATCHES + 10; i++) { t += 1000; await sendLocationPoints([{ latitude: 1 + i / 1000, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t }); }
     expect((await loadLocationBatches()).length).toBe(MAX_PENDING_BATCHES); // 10 oldest dropped (documented bound)
     await dueNow(); fake.st.down = false; fake.st.hits.length = 0;
     t += 1000;
     await sendLocationPoints([{ latitude: 9, longitude: 2, timestamp: new Date(t).toISOString() }], { api, now: () => t });
-    expect(fake.st.hits.length).toBeLessThanOrEqual(21);
+    expect(fake.st.hits.length).toBeLessThanOrEqual(MAX_SENDS_PER_RUN);
     expect(fake.st.hits.filter((h) => h.status === 429)).toHaveLength(0);
   });
 });
@@ -601,7 +601,7 @@ describe("Q6 errorCodeOf / locationStopReason read every body shape (r2)", () =>
     [{ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_IN_PROGRESS" } }, null],
     [{ ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_CONFLICT" } }, null],
     [{ ok: false, status: 400, data: { errorCode: "VALIDATION_ERROR", error: "User not clocked in" } }, null],
-    [{ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } }, null],
+    [{ ok: false, status: 403, data: { errorCode: "FORBIDDEN" } }, LOCATION_STOP.FORBIDDEN], // QA F4: a stop now
     [{ ok: false, status: 429, data: {} }, null],
     [{ ok: false, status: 503, data: {} }, null],
     [{ ok: true, status: 202, data: { accepted: 1 } }, null],

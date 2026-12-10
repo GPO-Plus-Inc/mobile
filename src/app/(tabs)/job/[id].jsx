@@ -40,7 +40,7 @@ import {
   mockOnlyRoutesEnabled,
   notifyOnWayEnabled,
 } from "@/utils/featureLocks";
-import { openDocumentPdf, linkingOpen, headProbe } from "@/utils/openPdf";
+import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { canStartJob, isUnassignedJob } from "@/utils/roleCapabilities";
@@ -331,15 +331,14 @@ export default function JobDetailScreen() {
     }
   };
 
-  // A service report opens its signed pdf_url (no Bearer; the list is read fresh right before, an expired
-  // link is refetched once). The GET /v1/service-reports/:id/pdf route is not served and never called.
+  // A service report opens its signed pdf_url (no Bearer; the list is read fresh right before, and no
+  // pre-open request is made). The GET /v1/service-reports/:id/pdf route is not served and never called.
   const handleViewServiceReport = async (report) => {
     const result = await openDocumentPdf({
       kind: "service-report",
       id: report.id,
       list: () => v1.listServiceReports(id),
       open: linkingOpen,
-      probe: headProbe,
     });
     if (!result.ok) Alert.alert("PDF", result.error);
   };

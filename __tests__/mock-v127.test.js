@@ -33,7 +33,7 @@ run("v1.2.7 against the mock (locks overridden on)", () => {
     const pdfUrl = (rep.data.reports[0] || {}).pdf_url;
     if (pdfUrl) { const h = await fetch(pdfUrl, { method: "HEAD" }); out.pdfHeadNoBearer = h.status; }
     const opened = [];
-    out.openPdf = await openDocumentPdf({ kind: "service-report", id: (rep.data.reports[0] || {}).id, list: () => api.listServiceReports(job), open: async (u) => opened.push(u), probe: async (u) => (await fetch(u, { method: "HEAD" })).status });
+    out.openPdf = await openDocumentPdf({ kind: "service-report", id: (rep.data.reports[0] || {}).id, list: () => api.listServiceReports(job), open: async (u) => opened.push(u) });
     out.openedCount = opened.length;
     const nw1 = await api.notifyOnWay(job, { template_key: "running_late", estimated_arrival: new Date(Date.now() + 20 * 60000).toISOString() }); out.notifyBody = [nw1.status];
     const nw0 = await api.notifyOnWay(job); out.notifyNoBody = [nw0.status];

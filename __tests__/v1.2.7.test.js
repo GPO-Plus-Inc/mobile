@@ -153,23 +153,30 @@ describe("document lists with real number, date, total and pdf_url", () => {
 });
 
 describe("openDocumentPdf", () => {
+  // Security L2: only our API host under /v1/documents/pdf/ is opened.
+  const prevBase = process.env.EXPO_PUBLIC_API_BASE_URL;
+  beforeAll(() => { process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.prismplus.ai"; });
+  afterAll(() => { if (prevBase === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL; else process.env.EXPO_PUBLIC_API_BASE_URL = prevBase; });
+  const OK = "https://api.prismplus.ai/v1/documents/pdf/";
   const mkList = (urls) => { let i = 0; const fn = jest.fn(async () => ({ ok: true, data: { invoices: [{ id: "i1", pdf_url: urls[Math.min(i++, urls.length - 1)] }] } })); return fn; };
   it("reads the list fresh and opens pdf_url with no headers", async () => {
-    const list = mkList(["https://s/pdf?t=a"]); const open = jest.fn(async () => {});
+    const list = mkList([`${OK}a?t=1`]); const open = jest.fn(async () => {});
     const r = await openDocumentPdf({ kind: "invoice", id: "i1", list, open });
-    expect(r).toEqual({ ok: true, refetched: false });
+    expect(r).toEqual({ ok: true });
     expect(list).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith("https://s/pdf?t=a");
+    expect(open).toHaveBeenCalledWith(`${OK}a?t=1`);
     expect(open.mock.calls[0]).toHaveLength(1);
   });
-  it("an expired link is refetched once", async () => {
-    const list = mkList(["https://s/old", "https://s/new"]); const open = jest.fn(async () => {});
-    const probe = jest.fn(async (u) => (u.endsWith("old") ? 403 : 200));
-    const r = await openDocumentPdf({ kind: "invoice", id: "i1", list, open, probe });
-    expect(r.refetched).toBe(true);
-    expect(list).toHaveBeenCalledTimes(2);
-    expect(probe).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith("https://s/new");
+  it("makes no pre-open request and does not refetch: the list is read once and the link is opened as is", async () => {
+    const list = mkList([`${OK}old`, `${OK}new`]); const open = jest.fn(async () => {});
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("", { status: 403 }));
+    const r = await openDocumentPdf({ kind: "invoice", id: "i1", list, open, probe: jest.fn(async () => 403) });
+    expect(r).toEqual({ ok: true });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(`${OK}old`);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
   it("null pdf_url, unknown doc and a failed list give a message and never open", async () => {
     const open = jest.fn();
