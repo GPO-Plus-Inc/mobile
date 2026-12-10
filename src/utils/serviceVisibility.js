@@ -19,7 +19,7 @@ export function isServiceHiddenFromDrivers(service) {
 }
 
 // The signed-in role is a DSD Driver (same normalization as tabs and capabilities: "DSD Driver",
-// "dsd_driver", "dsd" ...). The admin demo view switch (useViewMode) is not the signed-in role.
+// "dsd_driver", "dsd" ...). The admin demo view switch (the view-mode switch) is not the signed-in role.
 export function isDsdDriverRole(role) {
   return normalizeRole(role) === "dsd driver";
 }
