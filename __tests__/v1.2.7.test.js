@@ -35,8 +35,20 @@ const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } }
 
 describe("locks", () => {
   it("defaults: everything off; flips are one-line constants", () => {
-    expect([locks.SALES_TAB_ENABLED, locks.SMS_DOCUMENT_SHARE_ENABLED, locks.EQUIPMENT_AI_ENABLED, locks.PLANOGRAM_GRID_ENABLED, locks.PDF_DOWNLOAD_ENABLED, locks.MOCK_ONLY_ROUTES_ENABLED]).toEqual([false, false, false, false, false, false]);
+    expect([locks.SALES_TAB_ENABLED, locks.SMS_DOCUMENT_SHARE_ENABLED, locks.EQUIPMENT_AI_ENABLED, locks.PLANOGRAM_GRID_ENABLED, locks.PDF_DOWNLOAD_ENABLED, locks.MOCK_ONLY_ROUTES_ENABLED, locks.NOTIFY_ON_WAY_ENABLED]).toEqual([false, false, false, false, false, false, false]);
     expect(locks.mockOnlyRoutesEnabled()).toBe(false);
+  });
+  it("notify-on-way is off in a release build; an env var cannot turn it on", () => {
+    expect(locks.NOTIFY_ON_WAY_ENABLED).toBe(false);
+    const prev = global.__DEV__;
+    process.env[ENV] = "1";
+    process.env.EXPO_PUBLIC_NOTIFY_ON_WAY = "1";
+    global.__DEV__ = false;
+    try { expect(locks.notifyOnWayEnabled()).toBe(false); }
+    finally {
+      global.__DEV__ = prev;
+      delete process.env.EXPO_PUBLIC_NOTIFY_ON_WAY;
+    }
   });
   it("mock-only routes turn on only through the env override, in dev/jest", () => {
     process.env[ENV] = "1";
@@ -110,7 +122,7 @@ describe("notify-on-way body", () => {
     expect(buildNotifyBody("running_late", "")).toEqual({ template_key: "running_late" });
     expect(buildNotifyBody("arrived", "5000")).toEqual({});
   });
-  it("the modal is on by default (notify-on-way is served), and it sends the template and ETA, with no custom-text box", async () => {
+  it("dev/jest still sends the template and ETA, with no custom-text box; a release build renders nothing", async () => {
     const { OnTheWayModal } = require("../src/components/JobDetail/OnTheWayModal");
     const { v1 } = require("../src/api/v1");
     jest.spyOn(v1, "getNotificationSettings").mockResolvedValue({ ok: true, data: { onTheWayEnabled: true } });
@@ -136,6 +148,16 @@ describe("notify-on-way body", () => {
     expect(body.template_key).toBe("on_my_way");
     expect(Date.parse(body.estimated_arrival)).toBeGreaterThan(Date.now());
     expect(opts.idempotencyKey).toBeTruthy();
+    const prev = global.__DEV__;
+    global.__DEV__ = false;
+    try {
+      let hidden;
+      await act(async () => { hidden = renderer.create(el); });
+      expect(hidden.toJSON()).toBeNull();
+      expect(notify).toHaveBeenCalledTimes(1);
+    } finally {
+      global.__DEV__ = prev;
+    }
   });
 });
 
