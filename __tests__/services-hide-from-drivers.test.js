@@ -165,8 +165,8 @@ describe("adding a service: a 404 is not found", () => {
     jest.clearAllMocks();
   });
 
-  it("404 (hidden from this driver or gone) shows the not-found alert and returns false", async () => {
-    v1.createLineItem.mockResolvedValue({ ok: false, status: 404, data: { success: false, error: { code: "NOT_FOUND" } } });
+  it("404 SERVICE_UNAVAILABLE (hidden from this driver or gone) shows the not-found alert and returns false", async () => {
+    v1.createLineItem.mockResolvedValue({ ok: false, status: 404, data: { success: false, error: { code: "SERVICE_UNAVAILABLE" } } });
     let ok;
     await act(async () => {
       ok = await ref.current.addService("s1", 1, "Hidden Svc");

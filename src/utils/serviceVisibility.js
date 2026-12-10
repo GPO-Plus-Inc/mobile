@@ -7,7 +7,8 @@ import { normalizeRole } from "./staffAccess";
  * services from what a DSD Driver gets back, so this is defense in depth only: the picker never shows a
  * flagged service to a DSD Driver even if one slips through.
  *
- * The field name is not confirmed by API yet. It lives ONLY in this constant; rename it here.
+ * The field is `hiddenFromDrivers`, a strict boolean on each services-list item (Prism API #77,
+ * contract 1.2.12). The name lives ONLY in this constant.
  */
 export const SERVICE_HIDDEN_FROM_DRIVERS_FIELD = "hiddenFromDrivers";
 
@@ -32,7 +33,22 @@ export function servicesVisibleToRole(services, role) {
   return services.filter((s) => !isServiceHiddenFromDrivers(s));
 }
 
-// Not-found message for a service the server no longer returns (deleted, or hidden from this driver).
-// Same title as the existing inventory not-found alerts.
+// Adding a service line (POST /v1/jobs/:id/line-items) can answer 404 with two codes (Prism API #77):
+//  - SERVICE_UNAVAILABLE: the service is hidden from this driver (or no longer offered).
+//  - NOT_FOUND (or no code): something else is missing, for example the job itself (QA L-1 on #37).
+export const SERVICE_UNAVAILABLE_CODE = "SERVICE_UNAVAILABLE";
+
+// SERVICE_UNAVAILABLE only. Same title as the existing inventory not-found alerts.
 export const SERVICE_NOT_FOUND_TITLE = "Item Not Found";
 export const SERVICE_NOT_FOUND_MESSAGE = "This service is no longer available.";
+
+// Any other 404: generic, because it may be the job that is gone, not the service.
+export const GENERIC_NOT_FOUND_TITLE = "Not Found";
+export const GENERIC_NOT_FOUND_MESSAGE = "This could not be found. It may have been removed. Refresh and try again.";
+
+// The alert [title, message] for a 404 on adding a service, keyed on the API error code.
+export function serviceAdd404Alert(code) {
+  return code === SERVICE_UNAVAILABLE_CODE
+    ? [SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE]
+    : [GENERIC_NOT_FOUND_TITLE, GENERIC_NOT_FOUND_MESSAGE];
+}

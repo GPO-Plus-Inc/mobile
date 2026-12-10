@@ -15,6 +15,13 @@ import {
 import { X, Search, Plus } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
 
+// GET /v1/services items carry {id, name, price} (contract 1.2.11+): the field is
+// `price`, not `unit_price`. A missing or non-numeric price shows 0.00.
+export function servicePriceText(service) {
+  const n = Number(service?.price);
+  return (Number.isFinite(n) ? n : 0).toFixed(2);
+}
+
 export default function ServicePickerModal({ visible, onClose, onSelect }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -192,7 +199,7 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
                     }}
                   >
                     <Text style={{ fontSize: 14, color: "#6B7280" }}>
-                      ${parseFloat(item.unit_price || 0).toFixed(2)}
+                      ${servicePriceText(item)}
                     </Text>
                     <View
                       style={{

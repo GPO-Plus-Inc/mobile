@@ -22,7 +22,7 @@ import path from "path";
 import React from "react";
 import renderer, { act } from "react-test-renderer";
 import { Alert, Text, TouchableOpacity } from "react-native";
-import { SERVICE_HIDDEN_FROM_DRIVERS_FIELD as F, SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE, servicesVisibleToRole } from "../../src/utils/serviceVisibility";
+import { SERVICE_HIDDEN_FROM_DRIVERS_FIELD as F, SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE, GENERIC_NOT_FOUND_TITLE, GENERIC_NOT_FOUND_MESSAGE, servicesVisibleToRole } from "../../src/utils/serviceVisibility";
 import ServicePickerModal from "../../src/components/JobDetail/ServicePickerModal";
 import { useJobInventory } from "../../src/hooks/useJobInventory";
 import { useAuthStore } from "../../src/utils/auth/store";
@@ -215,8 +215,17 @@ describe("G5 add service: 404 handling (pinned, incl. conflation with a missing 
   afterEach(() => { alertSpy.mockRestore(); errSpy.mockRestore(); });
   const add = async (res) => { v1.createLineItem.mockResolvedValue(res); let ok; await act(async () => { ok = await ref.current.addService("s1", 1, "X"); }); return ok; };
 
-  it("404 with any body shape (empty, null, string, no data) shows exactly the not-found alert, returns false, no refresh, no console.error", async () => {
+  // Re-pinned by mobile/service-picker-price-404 (API #77): only 404 SERVICE_UNAVAILABLE says "no longer available";
+  // a 404 with any other body (incl. NOT_FOUND) gets the generic not-found alert.
+  it("404 with any body shape (empty, null, string, no data) shows exactly one not-found alert, returns false, no refresh, no console.error", async () => {
     for (const data of [undefined, null, {}, "Not Found", { error: "boom" }, { error: { code: "NOT_FOUND", message: "That record was not found." } }]) {
+      alertSpy.mockClear(); errSpy.mockClear(); v1.listLineItems.mockClear();
+      expect(await add({ ok: false, status: 404, data })).toBe(false);
+      expect(alertSpy.mock.calls).toEqual([[GENERIC_NOT_FOUND_TITLE, GENERIC_NOT_FOUND_MESSAGE]]);
+      expect(v1.listLineItems).not.toHaveBeenCalled();
+      expect(errSpy).not.toHaveBeenCalled();
+    }
+    for (const data of [{ success: false, error: { code: "SERVICE_UNAVAILABLE", message: "x" } }, { errorCode: "SERVICE_UNAVAILABLE" }]) {
       alertSpy.mockClear(); errSpy.mockClear(); v1.listLineItems.mockClear();
       expect(await add({ ok: false, status: 404, data })).toBe(false);
       expect(alertSpy.mock.calls).toEqual([[SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE]]);
@@ -241,10 +250,10 @@ describe("G5 add service: 404 handling (pinned, incl. conflation with a missing 
     await add({ ok: true, status: 201, data: {} });
     expect(v1.createLineItem).toHaveBeenCalledWith("j1", { serviceId: "s1", quantity: 1, description: "X", itemType: "service" });
   });
-  it("[known limitation, pinned] the same 404 on this POST also fires for a job that is missing/not accessible, and then says 'This service is no longer available.'", async () => {
-    // API (lineItemsController) answers 404 NOT_FOUND for a job the caller cannot see; an unknown/archived service answers a validation error today.
+  it("[L-1 fixed, re-pinned] a 404 NOT_FOUND for a job that is missing/not accessible no longer says 'This service is no longer available.'", async () => {
+    // API (lineItemsController) answers 404 NOT_FOUND for a job the caller cannot see; a hidden service answers 404 SERVICE_UNAVAILABLE (#77).
     expect(await add({ ok: false, status: 404, data: { success: false, error: { code: "NOT_FOUND", message: "That record was not found." } } })).toBe(false);
-    expect(alertSpy.mock.calls).toEqual([[SERVICE_NOT_FOUND_TITLE, SERVICE_NOT_FOUND_MESSAGE]]);
+    expect(alertSpy.mock.calls).toEqual([[GENERIC_NOT_FOUND_TITLE, GENERIC_NOT_FOUND_MESSAGE]]);
   });
   it("the barcode/inventory not-found alerts are unchanged", async () => {
     v1.createLineItem.mockResolvedValue({ ok: false, status: 404, data: {} });
