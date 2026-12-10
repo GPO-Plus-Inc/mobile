@@ -1,4 +1,6 @@
 import { v1 } from "@/api/v1";
+import { useAuthStore } from "@/utils/auth/store";
+import { servicesVisibleToRole } from "@/utils/serviceVisibility";
 import { useEffect, useState } from "react";
 import {
   Modal,
@@ -17,6 +19,8 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
+  // DSD Drivers never see a service flagged hidden-from-drivers (the API filters too).
+  const role = useAuthStore((st) => st.user?.role);
 
   useEffect(() => {
     if (!visible) return;
@@ -41,7 +45,7 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
     };
   }, [visible]);
 
-  const filtered = services.filter((s) => {
+  const filtered = servicesVisibleToRole(services, role).filter((s) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
