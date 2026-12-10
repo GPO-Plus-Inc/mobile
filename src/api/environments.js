@@ -26,6 +26,17 @@ const STAGE_WEB_HOST = "stage.prismplus.ai";
 
 let runtimeOverride = null;
 
+/**
+ * Canonical form for comparing a hostname (or a scheme://host origin with
+ * no port or path): lowercase, with every trailing FQDN dot removed.
+ * "stage.prismplus.ai." and "STAGE.prismplus.ai.." name the same host as
+ * "stage.prismplus.ai", so an exact comparison must not tell them apart
+ * (QA #40 F1). Every hostname comparison in this module goes through here.
+ */
+export function normalizeHostname(host) {
+  return String(host || "").toLowerCase().replace(/\.+$/, "");
+}
+
 function trimOrigin(url) {
   if (!url || typeof url !== "string") return "";
   let trimmed = url.trim().replace(/\/+$/, "");
@@ -150,9 +161,9 @@ function parseApiUrl(url) {
     const parsed = new URL(foldedAbsolute.replace(/\\/g, "/"));
     return {
       scheme: parsed.protocol.replace(/:$/, "").toLowerCase(),
-      hostname: parsed.hostname.replace(/\.$/, "").toLowerCase(),
+      hostname: normalizeHostname(parsed.hostname),
       port: parsed.port,
-      origin: `${parsed.protocol}//${parsed.hostname.replace(/\.$/, "")}`.toLowerCase(),
+      origin: `${parsed.protocol.toLowerCase()}//${normalizeHostname(parsed.hostname)}`,
       authority,
       unsafe,
     };
@@ -248,7 +259,9 @@ function rawPort(authority) {
 }
 
 export function environmentForOrigin(url) {
-  const origin = trimOrigin(url).toLowerCase();
+  // trimOrigin drops the path and trailing slashes, so a trailing dot here
+  // is the host's FQDN dot.
+  const origin = normalizeHostname(trimOrigin(url));
   if (!origin) return null;
   if (origin === API_ENVIRONMENTS.production.toLowerCase()) return "production";
   if (origin === API_ENVIRONMENTS.stage.toLowerCase()) return "stage";
@@ -263,7 +276,7 @@ export function environmentForOrigin(url) {
  */
 export function getLockedApiEnvironment() {
   if (typeof window !== "undefined" && window.location) {
-    const host = String(window.location.hostname || "").toLowerCase();
+    const host = normalizeHostname(window.location.hostname);
     if (host === STAGE_WEB_HOST) return "stage";
   }
   return null;

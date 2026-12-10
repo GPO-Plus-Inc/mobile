@@ -27,7 +27,7 @@ import { Alert } from "react-native";
 import { useLocationTracking } from "../src/hooks/useLocationTracking";
 
 const NEW_TEXT =
-  "This app needs location access to track your position while you're clocked in. While your account is active, your location history has no expiry. It is deleted when your account is deleted.";
+  "This app needs location access to track your position while you're clocked in. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.";
 
 test("a denied permission shows the clocked-in disclosure, not 'during jobs'", async () => {
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});

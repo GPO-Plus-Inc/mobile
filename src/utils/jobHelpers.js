@@ -27,7 +27,8 @@ export function getPriorityColor(priority) {
     high: "#F59E0B",
     urgent: "#EF4444",
   };
-  return colors[priority] || colors.normal;
+  const key = typeof priority === "string" ? priority.trim().toLowerCase() : "";
+  return colors[key] || colors.normal;
 }
 
 export function formatDuration(seconds) {

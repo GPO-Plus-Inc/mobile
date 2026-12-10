@@ -92,8 +92,8 @@ describe("(1) canStartJob: rule-derived oracle over role x job x user", () => {
   test("capability table: exactly the final rules, and frozen", () => {
     const keys = Object.keys(getRoleCapabilities("Technician"));
     const on = (role) => keys.filter((k) => can(role, k)).sort();
-    expect(on("Dispatch Manager")).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs"]);
-    expect(on("Billing Manager")).toEqual(["viewJobs"]);
+    expect(on("Dispatch Manager")).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(on("Billing Manager")).toEqual(["viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(can("Admin", "listCompanyJobs")).toBe(false);              // FLAG: Admin list company-wide? still with Bryan
     expect(can("Admin", "startUnassignedJobs")).toBe(true);
     for (const r of ["Technician", "DSD Driver"]) { expect(can(r, "listCompanyJobs")).toBe(false); expect(can(r, "startUnassignedJobs")).toBe(false); }
@@ -253,7 +253,7 @@ describe("(4) the REAL job-detail screen: which status buttons each role is offe
     seen = { buttons: null, checklistReadOnly: null, photoCapture: null, sigCapture: null, lineItems: null };
     const nullC = () => () => null;
     const mockHook = (v) => () => v;
-    jest.doMock("../../src/utils/useUser", () => ({ __esModule: true, default: () => ({ data: { id: "u", role: state.role }, loading: false }) }));
+    jest.doMock("../../src/utils/useUser", () => { const h = () => ({ data: { id: "u", role: state.role }, loading: false }); return { __esModule: true, default: h, useUser: h }; }); // B13: screens use the named import
     jest.doMock("../../src/hooks/useJobDetail", () => ({ useJobDetail: () => ({ job: state.job, checklist: { items: [] }, attachments: [], signatures: [], loading: false, refreshing: false, onRefresh: () => {}, fetchJobDetail: jest.fn(async () => {}), setChecklist: () => {} }) }));
     jest.doMock("../../src/hooks/usePhotoCapture", () => ({ usePhotoCapture: () => ({ uploadingPhoto: false, takePicture: () => {} }) }));
     jest.doMock("../../src/hooks/useSignatureCapture", () => ({ useSignatureCapture: () => ({ showSignatureModal: false, customerName: "", savingSignature: false, setCustomerName: () => {}, handleSignature: () => {}, openSignatureModal: () => {}, closeSignatureModal: () => {} }) }));

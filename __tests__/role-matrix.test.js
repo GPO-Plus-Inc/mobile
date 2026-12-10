@@ -80,14 +80,14 @@ describe("role matrix (tabs and actions)", () => {
     expect(tabsOf("DSD Driver")).toEqual(["home", "jobs", "photos", "scanner", "settings"]);
   });
   test("Dispatch Manager: sees ALL company jobs read-only; the only action is Start on unassigned jobs", () => {
-    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true, listCompanyJobs: true, startUnassignedJobs: true });
+    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true }); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabsOf("Dispatch Manager")).toEqual(["home", "jobs", "settings"]);
   });
   test("Admin keeps everything it had, plus Start on unassigned jobs; its list stays assigned-only", () => {
     expect(getRoleCapabilities("Admin")).toEqual({ ...ALL, listCompanyJobs: false });
   });
   test("Billing Manager: assigned-only list, view-only; no job writes, photos, signature, notes, notify, clock-in or GPS", () => {
-    expect(getRoleCapabilities("Billing Manager")).toEqual({ ...NONE, viewJobs: true });
+    expect(getRoleCapabilities("Billing Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true }); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabsOf("Billing Manager")).toEqual(["home", "jobs", "settings"]);
   });
   test("each role has its own matrix entry, and unknown roles get none", () => {
@@ -122,6 +122,7 @@ const ROUTE_KEYS = {
   uploadPhotos: ["job.update", "job.update.assigned"],
   captureSignature: ["job.update", "job.update.assigned"],
   addNotes: ["job.update", "job.update.assigned"],
+  viewLineItems: ["job.view", "job.view.assigned"],
   editLineItems: ["job.update", "job.update.assigned"],
   notifyOnWay: ["job.update", "job.update.assigned"],
   listCompanyJobs: ["job.view"], // full key only: assigned-only roles may not list company jobs
@@ -147,7 +148,7 @@ describe("the app never offers an action the API would reject (seed permissions)
     expect(SEED.dispatchManager).not.toContain("attendance.clock");
     expect(SEED.dispatchManager).not.toContain("tracking.report");
     const on = Object.entries(ROLE_CAPABILITIES.dispatchManager).filter(([, v]) => v).map(([k]) => k).sort();
-    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs"]);
+    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(ROLE_CAPABILITIES.dispatchManager.startPauseJob).toBe(false);
   });
   test("Billing Manager has no job.update, attendance.clock or tracking.report on the server", () => {
@@ -190,7 +191,8 @@ describe("view-only UI", () => {
     expect(job).toMatch(/canCapture=\{caps\.uploadPhotos\}/);
     expect(job).toMatch(/canCapture=\{caps\.captureSignature\}/);
     expect(job).toMatch(/readOnly=\{!caps\.editChecklist\}/);
-    expect(job).toMatch(/caps\.editLineItems &&/);
+    expect(job).toMatch(/caps\.editLineItems \|\| caps\.viewLineItems/);
+    expect(job).toMatch(/readOnly=\{!caps\.editLineItems\}/);
     expect(job).toMatch(/caps\.notifyOnWay && notifyOnWayEnabled\(\)/);
     expect(job).toMatch(/enabled: caps\.clockInOut/);
     const layout = read("src/app/(tabs)/_layout.jsx");

@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
 import { useMemo, useState, useEffect, useCallback } from "react";
-import useUser from "@/utils/useUser";
+import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
 import { usePhotoCapture } from "@/hooks/usePhotoCapture";
@@ -471,13 +471,14 @@ export default function JobDetailScreen() {
           canCapture={caps.uploadPhotos}
         />
 
-        {caps.editLineItems && (
+        {(caps.editLineItems || caps.viewLineItems) && (
         <InventorySection
           lineItems={lineItems}
-          onAddInventory={handleAddInventory}
-          onAddService={handleAddService}
-          onUpdateQuantity={updateQuantity}
-          onRemoveItem={removeItem}
+          readOnly={!caps.editLineItems}
+          onAddInventory={caps.editLineItems ? handleAddInventory : undefined}
+          onAddService={caps.editLineItems ? handleAddService : undefined}
+          onUpdateQuantity={caps.editLineItems ? updateQuantity : undefined}
+          onRemoveItem={caps.editLineItems ? removeItem : undefined}
           scanningInventory={scanningInventory}
           showPricing={true}
           serviceReports={serviceReports}

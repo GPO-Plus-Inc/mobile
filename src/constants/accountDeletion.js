@@ -7,9 +7,10 @@
 // Copy follows Bryan's Dec 1 answers and Security M3: work records are
 // pseudonymized (linked to an internal ID, not the person's name), not anonymous;
 // notes the person wrote are kept as written and may include names they typed;
-// location and GPS history ARE deleted with the account. Active users' location
-// history has no expiry. Do not mention a web deletion page or any URL, and do
-// not invent a privacy-contact email.
+// location and GPS history ARE deleted with the account. While the account is
+// active, location history is kept for 1 year, then deleted (Bryan's ruling; QA
+// B14; matches the web /delete-account page). Do not mention a web deletion page
+// or any URL, and do not invent a privacy-contact email.
 //
 // TODO(privacy contact): the privacy contact email is undecided. Do not add an
 // address, placeholder or "contact us" line to the deletion copy until Bryan
@@ -52,7 +53,7 @@ export const ACCOUNT_DELETION_KEPT_NOTE =
   "These records are pseudonymized (linked to an internal ID, not your name), not anonymous. Notes you wrote are kept as written and may include names you typed.";
 
 export const LOCATION_HISTORY_DISCLOSURE =
-  "While your account is active, your location history has no expiry. It is deleted when your account is deleted.";
+  "While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.";
 
 // Alias of ACCOUNT_DELETION_KEPT. The name says pseudonymized on purpose:
 // user copy must never say "anonymous".

@@ -119,6 +119,8 @@ describe("delete account screen: content and gating", () => {
     expect(t).toMatch(/pseudonymized/);
     expect(t).toMatch(/not anonymous/);
     expect(t).toContain(LOCATION_HISTORY_DISCLOSURE);
+    expect(t).toMatch(/location history is kept for 1 year, then deleted/);
+    expect(t).not.toMatch(/no expiry/i);
     expect(t).not.toMatch(/with your name removed/);
     expect(t).not.toMatch(/scrub/i);
     const pw = host(tree, "delete-account-password");
@@ -623,6 +625,8 @@ describe("account-deleted screen", () => {
     expect(t).not.toMatch(/all personal info is gone|personal information, location history and sessions are gone/i);
     expect(t).not.toMatch(/with your name removed/);
     expect(t).toContain(LOCATION_HISTORY_DISCLOSURE);
+    expect(t).toMatch(/location history is kept for 1 year, then deleted/);
+    expect(t).not.toMatch(/no expiry/i);
     expect(t).toMatch(/Deleted on /);
     expect(formatCompletedAt("nope")).toBeNull();
   });

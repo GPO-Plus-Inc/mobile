@@ -54,9 +54,9 @@ describe("item 1 (QA Low / Security R3): permission strings never add Photos/Sca
 });
 
 describe("item 2 (QA Low): Sales Manager view-only; Office Dispatcher locked out (not an API role)", () => {
-  const VIEW_ONLY = Object.fromEntries(Object.keys(ROLE_CAPABILITIES.technician).map((k) => [k, k === "viewJobs"]));
+  const VIEW_ONLY = Object.fromEntries(Object.keys(ROLE_CAPABILITIES.technician).map((k) => [k, k === "viewJobs" || k === "viewLineItems"])); // viewLineItems: Sales sees line items + prices read-only (Dec 8 ruling)
   test.each(["Sales Manager", "sales", "sales_manager"])(
-    "%s: view jobs only, still staff (Settings / Sign out / Delete account), tabs Home/Jobs/Settings",
+    "%s: view jobs + read-only line items only, still staff (Settings / Sign out / Delete account), tabs Home/Jobs/Settings",
     (role) => {
       expect(getRoleCapabilities(role)).toEqual(VIEW_ONLY);
       expect(tabsOf(role, PERMISSION_TAB_STRINGS)).toEqual(["home", "jobs", "settings"]);
