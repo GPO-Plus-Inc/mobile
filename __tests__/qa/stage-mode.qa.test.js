@@ -323,10 +323,16 @@ describe("QA stage-mode: production mode and config unchanged", () => {
       "git",
       // eas.json dropped from this diff pin in item 91 (internal-stage profile added); its
       // preview/production origins stay pinned by the expects above and in eas-internal-stage.test.js.
-      ["diff", "d2f7a50", "HEAD", "--", "app.json"],
+      // item 91 identity: app.json now also gains expo.owner + extra.eas.projectId; everything
+      // else must still equal d2f7a50 (compared as parsed JSON with those two keys removed).
+      ["show", "d2f7a50:app.json"],
       { cwd: ROOT, encoding: "utf8" },
     );
-    expect(diff).toBe("");
+    const base = JSON.parse(diff);
+    const now = JSON.parse(JSON.stringify(app));
+    delete now.expo.owner;
+    if (now.expo.extra) delete now.expo.extra.eas;
+    expect(now).toEqual(base);
     // QA 0041 (mobile #50): restore the eas.json coverage the diff pin gave. Apart from the
     // internal-stage build and submit profiles, eas.json must still equal d2f7a50 exactly
     // (cli, development, preview, production, submit.production; no extra profiles).
@@ -335,6 +341,12 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     );
     const { "internal-stage": _ib, ...buildRest } = eas.build;
     const { "internal-stage": _is, ...submitRest } = eas.submit || {};
+    // item 91: production.autoIncrement "versionCode" -> true (eas-cli 28.3.1 requires a boolean;
+    // appVersionSource stays remote). That is the only allowed production change.
+    expect(eas.cli.appVersionSource).toBe("remote");
+    expect(eas.build.production.autoIncrement).toBe(true);
+    expect(baseEas.build.production.autoIncrement).toBe("versionCode");
+    baseEas.build.production.autoIncrement = true;
     expect({ ...eas, build: buildRest, submit: submitRest }).toEqual(baseEas);
   });
 });

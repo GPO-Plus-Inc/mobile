@@ -25,6 +25,7 @@ describe("eas.json internal-stage build profile", () => {
     });
   });
 
+  // owner/projectId live in app.json (app-json-identity.test.js), never in eas.json.
   it("never sets the stage toggle flag, owner, projectId or any iOS block", () => {
     expect(JSON.stringify(eas)).not.toMatch(/ALLOW_STAGE_TOGGLE|projectId|"owner"/);
     expect(p.ios).toBeUndefined();
@@ -37,10 +38,10 @@ describe("eas.json internal-stage build profile", () => {
     });
   });
 
-  it("leaves production pointed at PROD and unchanged", () => {
+  it("leaves production pointed at PROD (only autoIncrement changed to boolean true)", () => {
     expect(eas.build.production).toEqual({
       credentialsSource: "remote",
-      autoIncrement: "versionCode",
+      autoIncrement: true, // was "versionCode"; eas-cli 28.3.1 requires a boolean
       android: { buildType: "app-bundle" },
       env: { SENTRY_DISABLE_AUTO_UPLOAD: "true", EXPO_PUBLIC_API_BASE_URL: PROD },
     });

@@ -92,7 +92,9 @@ describe("QA 0028 (c): eas.json", () => {
     }
     expect(eas.build.preview.android.buildType).toBe("apk");
     expect(eas.build.production.android.buildType).toBe("app-bundle");
-    expect(eas.build.production.autoIncrement).toBe("versionCode");
+    // item 91: eas-cli 28.3.1 rejects "versionCode" (must be boolean); true + appVersionSource remote bumps versionCode.
+    expect(eas.build.production.autoIncrement).toBe(true);
+    expect(eas.cli.appVersionSource).toBe("remote");
     expect(eas.submit.production.android).toEqual({ track: "internal", releaseStatus: "draft" });
     expect(eas.build["internal-stage"].android.buildType).toBe("app-bundle");
     expect(eas.build["internal-stage"].distribution).toBe("store");

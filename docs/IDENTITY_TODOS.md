@@ -10,11 +10,13 @@ APPROVED AND FINAL. Bryan approved on Nov 17, 2026 (2:05 PM PT): ios.bundleIdent
 
 ## Expo owner
 
-TODO: Platform & DevOps must set the Expo owner / org after Bryan creates the Expo account or org. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created.
+DONE (Dec 12, 2026): `expo.owner` is `gpoplus-prismplus`. Bryan picked the Expo account; Platform & DevOps
+confirmed the value (item 91).
 
 ## EAS project id
 
-TODO: Platform & DevOps must set extra.eas.projectId after the EAS project exists. Not specified in the Master Build Plan. Do not invent an account ID. Platform confirms this value before any EAS or store record is created.
+DONE (Dec 12, 2026): `expo.extra.eas.projectId` is `f8bb91b9-38fb-4fed-a4a1-1f5753f3dcff` (EAS project
+prismplus-technician under gpoplus-prismplus), confirmed by Platform & DevOps. The project id is not a secret.
 
-Once Platform & DevOps has the real values, set `expo.owner` and `expo.extra.eas.projectId` in
-`app.json` (the project id is not a secret) and delete the matching TODO above.
+No identity TODOs remain. Changing owner or projectId re-links the app to a different EAS project and
+needs Platform & DevOps sign-off.
