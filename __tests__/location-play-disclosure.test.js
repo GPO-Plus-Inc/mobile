@@ -205,14 +205,16 @@ describe("clock-in path", () => {
     h.unmount();
   });
 
-  test("skipped when foreground and background are already granted", async () => {
+  // Security #53 L-1: with no user id known (no signed-in profile loaded) the OS grants alone never skip
+  // the disclosure. The per-user skip (known user with an ack) is covered in location-disclosure-ack.test.js.
+  test("shown even when foreground and background are already granted, if no user id is known (Security #53 L-1)", async () => {
     grants({ fg: "granted", bg: "granted" });
     const h = mountClockedIn(true);
     await h.mount();
     await act(async () => { await flush(20); });
-    expect(disclosureCall()).toBeUndefined();
-    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
-    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    expect(disclosureCall()).toBeDefined();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
     h.unmount();
   });
 

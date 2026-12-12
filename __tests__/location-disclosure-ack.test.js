@@ -205,12 +205,48 @@ describe("Security L-1: the acknowledgement is per user", () => {
     expect(disclosureCalls()).toHaveLength(1);
   });
 
-  test("no signed-in user: nothing is stored and the old rule applies (skip only with both grants)", async () => {
+  // Security #53 L-1: with no user id known (cold start before /v1/me, or offline with /v1/me failing)
+  // the disclosure is never skipped on OS grants alone, and nothing is stored without a user id.
+  test("no user id known, both OS grants held: the disclosure is shown (fails closed) and no ack is saved", async () => {
     grants({ fg: "granted", bg: "granted" });
-    await expect(ensureLocationDisclosure()).resolves.toBe(true);
-    expect(await recordLocationDisclosureAck()).toBe(false);
+    const p = ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    expect(disclosureCalls()).toHaveLength(1);
+    await answer("Continue");
+    await expect(p).resolves.toBe(true);
+    expect(await recordLocationDisclosureAck(null)).toBe(false);
+    expect(await recordLocationDisclosureAck(undefined)).toBe(false);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  test("no user id known: Not now resolves false, so the caller asks the OS for nothing", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    const p = ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    await answer("Not now");
+    await expect(p).resolves.toBe(false);
+  });
+
+  test("a known user with an ack and both grants held skips; a known user without an ack is shown it", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    await expect(ensureLocationDisclosure()).resolves.toBe(true);
     expect(disclosureCalls()).toHaveLength(0);
+    signIn("tech-2");
+    ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    expect(disclosureCalls()).toHaveLength(1);
+  });
+
+  test("cold start: the hook with no user id and both grants held still shows the disclosure, then saves no ack", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    await answer("Continue");
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    h.unmount();
   });
 
   test("clearLocationDisclosureAck deletes the entry and never throws", async () => {

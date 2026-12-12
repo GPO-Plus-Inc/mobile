@@ -10,7 +10,11 @@
 //    prompt is ever requested for the first time without the disclosure before it, a foreground-only
 //    user is not asked again on every clock-in, and a second user on a shared phone still sees it even
 //    when the OS grants are already in place. Sign-out and the account-deletion wipe clear it.
-//  - No signed-in user known: as before, skipped only when foreground + background are both granted.
+//  - No user id known yet (cold start before GET /v1/me returns, or offline with /v1/me failing; Security
+//    #53 L-1): fail closed. The disclosure is always shown, whatever the OS grants are, and no
+//    acknowledgement is saved (recordLocationDisclosureAck needs a user id). Chosen over making the
+//    hook wait for the profile because it needs no new state in the tracking effect and cannot leave a
+//    clocked-in technician untracked when /v1/me never answers.
 // Plain JS (React Native Alert): no new native module.
 import { Alert } from "react-native";
 import * as Location from "expo-location";
@@ -83,7 +87,7 @@ export async function ensureLocationDisclosure() {
     }
     return showLocationDisclosure();
   }
-  if (await hasFullLocationGrant()) return true;
+  // Security #53 L-1: no user id, so consent cannot be tied to anyone. Never skip on OS grants alone.
   return showLocationDisclosure();
 }
 
