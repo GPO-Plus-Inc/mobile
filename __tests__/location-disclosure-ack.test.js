@@ -162,6 +162,50 @@ describe("QA I-1: a foreground-only user is not shown the disclosure on every cl
   });
 });
 
+// Security #53 N-2: the ack belongs to the user who was current when the dialog opened.
+describe("Security #53 N-2: the ack is saved for the user captured when the dialog opened", () => {
+  test("the user changes while the dialog is open: the ack is saved for the original user only, none for the new one", async () => {
+    grants({ fg: "granted", bg: "denied" });
+    signIn("tech-1");
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    signIn("tech-2"); // another user becomes current while the dialog is still open
+    await answer("Continue");
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    expect(mockStore.get(LOCATION_DISCLOSURE_ACK_KEY)).toBe(JSON.stringify({ u: "tech-1" }));
+    h.unmount();
+  });
+
+  test("no user id when the dialog opened, a profile arrives while it is open: no ack is saved for anyone", async () => {
+    grants({ fg: "granted", bg: "denied" });
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    signIn("tech-2");
+    await answer("Continue");
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    h.unmount();
+  });
+
+  test("recordLocationDisclosureAck saves against the id it is given, not the current user", async () => {
+    signIn("tech-2");
+    expect(await recordLocationDisclosureAck("tech-1")).toBe(true);
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+  });
+
+  test("the hook captures the id before the dialog opens (source check)", () => {
+    const hook = fs.readFileSync(path.join(ROOT, "src/hooks/useLocationTracking.js"), "utf8");
+    const iCap = hook.indexOf("const ackUserId = captureLocationDisclosureUserId()");
+    const iEnsure = hook.indexOf("await ensureLocationDisclosure()");
+    expect(iCap).toBeGreaterThan(0);
+    expect(iEnsure).toBeGreaterThan(iCap);
+  });
+});
+
 describe("Security L-1: the acknowledgement is per user", () => {
   test("a second user on a shared phone sees the disclosure even with both OS grants held", async () => {
     await saveLocationDisclosureAck("tech-1");
@@ -186,7 +230,7 @@ describe("Security L-1: the acknowledgement is per user", () => {
 
   test("the same user with an ack and the grants held skips it", async () => {
     signIn(42);
-    await recordLocationDisclosureAck();
+    await recordLocationDisclosureAck("42");
     expect(mockStore.get(LOCATION_DISCLOSURE_ACK_KEY)).toBe(JSON.stringify({ u: "42" }));
     grants({ fg: "granted", bg: "granted" });
     await expect(ensureLocationDisclosure()).resolves.toBe(true);
@@ -276,7 +320,7 @@ describe("Security L-1: the acknowledgement is per user", () => {
   test("the hook saves the ack only right after the background request (source check)", () => {
     const hook = fs.readFileSync(path.join(ROOT, "src/hooks/useLocationTracking.js"), "utf8");
     const iBg = hook.indexOf("requestBackgroundPermissionsAsync()");
-    const iAck = hook.indexOf("await recordLocationDisclosureAck()");
+    const iAck = hook.indexOf("await recordLocationDisclosureAck(ackUserId)");
     expect(iBg).toBeGreaterThan(0);
     expect(iAck).toBeGreaterThan(iBg);
     expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(1);

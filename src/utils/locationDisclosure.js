@@ -91,12 +91,18 @@ export async function ensureLocationDisclosure() {
   return showLocationDisclosure();
 }
 
+// The user id the dialog is being shown to. The hook captures it BEFORE ensureLocationDisclosure opens the
+// dialog and passes it to recordLocationDisclosureAck (Security #53 N-2).
+export function captureLocationDisclosureUserId() {
+  return currentUserId();
+}
+
 // Called by the hook after Continue led to both OS requests (foreground granted, background asked,
-// whatever its answer). Saves the acknowledgement for the signed-in user. Never throws.
-export async function recordLocationDisclosureAck() {
-  const userId = currentUserId();
-  if (!userId) return false;
-  return saveLocationDisclosureAck(userId);
+// whatever its answer). Saves the acknowledgement against the id captured when the dialog opened, never
+// against whoever is current at save time (Security #53 N-2). No id captured: nothing is saved. Never throws.
+export async function recordLocationDisclosureAck(userId) {
+  if (userId === null || userId === undefined || userId === "") return false;
+  return saveLocationDisclosureAck(String(userId));
 }
 
 export function __resetLocationDisclosureForTests() {
