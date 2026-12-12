@@ -6,9 +6,10 @@ import { LOCATION_HISTORY_DISCLOSURE } from "@/constants/accountDeletion";
 export const LOCATION_DISCLOSURE_TITLE = "Location use while you're clocked in";
 
 export const LOCATION_DISCLOSURE_BODY =
-  "PRISM+ Technician collects your location in the background while you're clocked in, even when the app is closed or not in use, so your company's dispatch team can see your position on the route. " +
+  "PRISM+ Technician collects your location in the background while you're clocked in, even when the app is closed or not in use, so your company's admins and dispatch team can see your position on the route. " +
   "Location is collected only between clock-in and clock-out. " +
-  "A notification shows while your location is being tracked, and tracking stops when you clock out. " +
+  "A notification shows while location is tracked in the background. " +
+  "Tracking stops when you clock out. " +
   LOCATION_HISTORY_DISCLOSURE;
 
 export const LOCATION_DISCLOSURE_CONTINUE = "Continue";

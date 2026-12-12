@@ -347,6 +347,10 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     expect(eas.build.production.autoIncrement).toBe(true);
     expect(baseEas.build.production.autoIncrement).toBe("versionCode");
     baseEas.build.production.autoIncrement = true;
+    // Security L-1(a): production gains "channel": "production" (internal-stage has its own channel).
+    expect(baseEas.build.production.channel).toBeUndefined();
+    expect(eas.build.production.channel).toBe("production");
+    baseEas.build.production.channel = "production";
     expect({ ...eas, build: buildRest, submit: submitRest }).toEqual(baseEas);
   });
 });

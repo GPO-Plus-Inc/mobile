@@ -24,6 +24,7 @@
       }
     },
     "internal-stage": {
+      "channel": "internal-stage",
       "distribution": "store",
       "credentialsSource": "remote",
       "autoIncrement": true,
@@ -37,6 +38,7 @@
       }
     },
     "production": {
+      "channel": "production",
       "credentialsSource": "remote",
       "autoIncrement": true,
       "android": {

@@ -13,6 +13,7 @@ describe("eas.json internal-stage build profile", () => {
   it("is a store-distributed AAB with remote credentials and remote versionCode autoIncrement", () => {
     expect(eas.cli.appVersionSource).toBe("remote");
     expect(p).toEqual({
+      channel: "internal-stage", // Security L-1(a)
       distribution: "store",
       credentialsSource: "remote",
       autoIncrement: true,
@@ -38,8 +39,9 @@ describe("eas.json internal-stage build profile", () => {
     });
   });
 
-  it("leaves production pointed at PROD (only autoIncrement changed to boolean true)", () => {
+  it("leaves production pointed at PROD (only autoIncrement changed to boolean true, plus its channel)", () => {
     expect(eas.build.production).toEqual({
+      channel: "production", // Security L-1(a)
       credentialsSource: "remote",
       autoIncrement: true, // was "versionCode"; eas-cli 28.3.1 requires a boolean
       android: { buildType: "app-bundle" },
@@ -49,6 +51,18 @@ describe("eas.json internal-stage build profile", () => {
       android: { track: "internal", releaseStatus: "draft" },
     });
     expect(eas.build.preview.env.EXPO_PUBLIC_API_BASE_URL).toBe(STAGE);
+  });
+});
+
+// Security L-1(a): each store profile has its own update channel, so an OTA update published for
+// internal-stage can never reach a production build (and vice versa).
+describe("eas.json update channels (Security L-1(a))", () => {
+  it("internal-stage and production each set a channel, and the two differ", () => {
+    const stage = eas.build["internal-stage"].channel;
+    const prod = eas.build.production.channel;
+    expect(stage).toBe("internal-stage");
+    expect(prod).toBe("production");
+    expect(stage).not.toBe(prod);
   });
 });
 

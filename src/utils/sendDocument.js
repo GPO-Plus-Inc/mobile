@@ -3,9 +3,10 @@
 // API facts this file follows (Prism repo, apps/api unless noted):
 //  - body is strict { documentId, channel: "email", to? } (validation/schemas.js:110); documentId is the JOB id
 //    (controller/documents/sendDocumentController.js:3); only a Completed job has a document (:68, else 404).
-//  - route keys job.update OR job.update.assigned (config/routePermissions.js:196). Admin and Dispatch Manager
-//    hold job.update (office, org-wide); Technician and DSD Driver hold only job.update.assigned; Billing and
-//    Sales hold neither (403).
+//  - route keys job.update OR job.update.assigned OR job.view (config/routePermissions.js:196, since API #105).
+//    Admin and Dispatch Manager hold job.update (office, org-wide); Technician and DSD Driver hold only
+//    job.update.assigned; Billing and Sales Manager hold org-wide job.view, which since API #105 lets them send to
+//    the customer on file. A "to" override from them returns 403 RECIPIENT_OVERRIDE_NOT_ALLOWED.
 //  - body.to is for OFFICE callers only. An assigned-only caller that sends "to" at all, even the customer's own
 //    address, gets 403 RECIPIENT_OVERRIDE_NOT_ALLOWED (sendDocumentController.js:72). So a technician request
 //    NEVER carries "to".
@@ -72,7 +73,7 @@ export function customerEmailOnFile(job) {
 }
 
 // QA I-1 (Grokbot's call, Dec 12): who sees the customer's address IN FULL in the dialog. Office roles only: Admin,
-// Dispatch Manager, and (QA's ruling, to be confirmed by Grokbot) Sales Manager and Billing Manager. Technician,
+// Dispatch Manager, Sales Manager and Billing Manager (QA's ruling, confirmed by Grokbot). Technician,
 // DSD Driver and any unknown role see it masked (fail closed). Display only: it never changes the request.
 const FULL_CUSTOMER_EMAIL_ROLES = new Set(["admin", "dispatchManager", "billingManager", "sales manager"]);
 export function seesFullCustomerEmail(role) {
@@ -82,11 +83,19 @@ export function seesFullCustomerEmail(role) {
 // j***@domain.com: the local part's first character, then ***, then the full @domain. A 1-character local part
 // becomes "j***@domain.com" too (the length is not revealed). Anything that is not a valid single address gives
 // null, so nothing raw is ever shown.
+// API #112 already masks the address for Technician / DSD Driver the same way ("j***@acme.com"); such a value is
+// kept exactly as it is (masking it again gives the same text). The first character is a whole code point, so a
+// non-BMP first character is never split.
+const MASKED_EMAIL_RE = /^[^@]\*\*\*@/u;
+export function isMaskedEmail(value) {
+  return typeof value === "string" && MASKED_EMAIL_RE.test(value);
+}
 export function maskEmail(value) {
   const v = normalizeRecipient(value);
   if (!isValidRecipientEmail(v)) return null;
+  if (isMaskedEmail(v)) return v;
   const at = v.indexOf("@");
-  return v[0] + "***" + v.slice(at);
+  return Array.from(v.slice(0, at))[0] + "***" + v.slice(at);
 }
 
 // The address text the dialog shows next to "Customer on file" for this role, or null.
@@ -94,7 +103,7 @@ export function customerEmailForDisplay(job, role) {
   const onFile = customerEmailOnFile(job);
   if (!onFile) return null;
   const email = seesFullCustomerEmail(role) ? onFile.email : maskEmail(onFile.email);
-  return email ? { email, source: onFile.source, masked: email !== onFile.email } : null;
+  return email ? { email, source: onFile.source, masked: email !== onFile.email || isMaskedEmail(email) } : null;
 }
 
 // Only a completed job has a service report (API returns 404 for any other status).

@@ -19,7 +19,7 @@ export const ACCOUNT_DELETION_RETENTION = Object.freeze({
   status: "PENDING_COUNSEL_CONFIRMATION",
   payrollTimeRecords: Object.freeze({
     label: "Payroll and time records",
-    period: "3 to 4 years",
+    period: "4 years", // Dec 12: aligned with web, API and the retention policy (was "3 to 4 years")
   }),
   inventoryLedger: Object.freeze({
     label: "Inventory ledger",

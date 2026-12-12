@@ -53,24 +53,23 @@ const answer = (status, error, headers) => ({
 });
 
 describe("role gating (matches the API's route permissions)", () => {
-  // From Prism apps/api/config/rolePermissions.js: who holds which job-update key.
+  // From Prism apps/api/config/rolePermissions.js: who holds which job-update / job.view key.
   const SEED = {
     Admin: ["job.update", "job.update.assigned"], // ADMIN = every key
     Technician: ["job.update.assigned"],
     "DSD Driver": ["job.update.assigned"],
     "Dispatch Manager": ["job.update"],
-    "Billing Manager": [],
-    "Sales Manager": [],
+    "Billing Manager": ["job.view"],
+    "Sales Manager": ["job.view"],
   };
-  // QA F-1 / Bryan, Dec 12 8:38 AM: Sales and Billing may send, customer on file only. On Prism a0cb8755 their seed
-  // has no job.update key (the route still 403s them until the API grants it); the app follows Bryan's ruling.
-  const RULING_CUSTOMER_ONLY = new Set(["Billing Manager", "Sales Manager"]);
-  const routeAllowsOnly = (keys) => keys.includes("job.update") || keys.includes("job.update.assigned"); // routePermissions.js:196
+  // QA F-1 / Bryan, Dec 12 8:38 AM: Sales and Billing may send, customer on file only. Since API #105 the route lets
+  // them in via org-wide job.view; a "to" override from them returns 403 RECIPIENT_OVERRIDE_NOT_ALLOWED.
+  const routeAllowsOnly = (keys) => keys.includes("job.update") || keys.includes("job.update.assigned") || keys.includes("job.view"); // routePermissions.js:196
   const officeScope = (keys) => keys.includes("job.update"); // sendDocumentController.js:72: assignedOnly = no full key
 
   for (const [role, keys] of Object.entries(SEED)) {
-    it(role + ": sendDocument is on if the route lets the role in, or by Bryan's Dec 12 ruling (Sales, Billing)", () => {
-      expect(can(role, "sendDocument")).toBe(routeAllowsOnly(keys) || RULING_CUSTOMER_ONLY.has(role));
+    it(role + ": sendDocument is on if the route lets the role in", () => {
+      expect(can(role, "sendDocument")).toBe(routeAllowsOnly(keys));
     });
     it(role + ": sendDocumentCustomAddress is on only for office scope (full job.update)", () => {
       expect(can(role, "sendDocumentCustomAddress")).toBe(officeScope(keys));
