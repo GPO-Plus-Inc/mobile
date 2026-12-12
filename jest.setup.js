@@ -19,6 +19,8 @@ jest.mock("./src/utils/locationDisclosure", () => ({
   hasFullLocationGrant: jest.fn(async () => true),
   showLocationDisclosure: jest.fn(async () => true),
   ensureLocationDisclosure: jest.fn(async () => true),
+  // Security #53 N-2: the hook captures the user id before the dialog opens.
+  captureLocationDisclosureUserId: jest.fn(() => null),
   recordLocationDisclosureAck: jest.fn(async () => true),
   __resetLocationDisclosureForTests: jest.fn(),
 }));
