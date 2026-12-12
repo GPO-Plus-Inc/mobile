@@ -41,13 +41,14 @@ export function useJobInventory(jobId) {
       }));
       const response = await v1.createLineItemsBulk(jobId, itemsToAdd);
       if (!response.ok) {
-        throw new Error(response.data?.error || `HTTP ${response.status}`);
+        // Never show the server's message: log only the error code, show fixed copy (Security P1).
+        throw new Error(errorCodeOf(response) || `HTTP ${response.status}`);
       }
       await fetchLineItems();
       return true;
     } catch (error) {
       console.error("Error adding multiple inventory items:", error.message);
-      Alert.alert("Error", `Failed to add inventory items: ${error.message}`);
+      Alert.alert("Error", "Failed to add inventory items");
       return false;
     } finally {
       setScanningInventory(false);
@@ -65,8 +66,9 @@ export function useJobInventory(jobId) {
         itemType: "service",
       });
       if (!response.ok) {
-        // 404 is not found, not an error. SERVICE_UNAVAILABLE: the service is hidden from this driver or
-        // gone ("no longer available"). Any other 404 (NOT_FOUND, e.g. the job is missing): generic copy.
+        // 404 is not found, not an error. SERVICE_UNAVAILABLE: the service is hidden from the caller's role
+        // ("no longer available"). Any other 404 (NOT_FOUND, e.g. the job is missing): generic copy. An
+        // archived or unknown service is a 422 and gets the generic "Failed to add service" error.
         if (response.status === 404) {
           Alert.alert(...serviceAdd404Alert(errorCodeOf(response)));
           return false;

@@ -46,9 +46,38 @@ describe("On my way button", () => {
   it.each(["in_progress", "completed", "cancelled"])("does not show for %s jobs", (status) => {
     expect(withBtn(status)).toBeNull();
   });
-  it("is on without the mock-only flag (the route is served)", () => {
-    expect(NOTIFY_ON_WAY_ENABLED).toBe(true);
+  it("is hidden in a release build, and no env var can turn it back on; the code stays", () => {
+    const fs = require("fs");
+    const path = require("path");
+    expect(NOTIFY_ON_WAY_ENABLED).toBe(false);
+    const prevDev = global.__DEV__;
+    const prevMock = process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES;
+    const prevNotify = process.env.EXPO_PUBLIC_NOTIFY_ON_WAY;
+    try {
+      global.__DEV__ = false;
+      process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES = "1";
+      process.env.EXPO_PUBLIC_NOTIFY_ON_WAY = "1";
+      expect(notifyOnWayEnabled()).toBe(false);
+    } finally {
+      global.__DEV__ = prevDev;
+      if (prevMock === undefined) delete process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES;
+      else process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES = prevMock;
+      if (prevNotify === undefined) delete process.env.EXPO_PUBLIC_NOTIFY_ON_WAY;
+      else process.env.EXPO_PUBLIC_NOTIFY_ON_WAY = prevNotify;
+    }
+    // Dev and jest (__DEV__) still exercise the dialog, with no env var required.
     expect(notifyOnWayEnabled()).toBe(true);
+    const locks = fs.readFileSync(path.join(__dirname, "../src/utils/featureLocks.js"), "utf8");
+    const job = fs.readFileSync(path.join(__dirname, "../src/app/(tabs)/job/[id].jsx"), "utf8");
+    const modal = fs.readFileSync(path.join(__dirname, "../src/components/JobDetail/OnTheWayModal.jsx"), "utf8");
+    const buttons = fs.readFileSync(path.join(__dirname, "../src/components/JobDetail/ActionButtons.jsx"), "utf8");
+    expect(locks).toMatch(/Bryan, Dec 10, 2026: hidden from the MVP and deferred to version 2/);
+    expect(locks).toMatch(/NOTIFY_ON_WAY_ENABLED = false/);
+    expect(job).toMatch(/caps\.notifyOnWay && notifyOnWayEnabled\(\)/);
+    expect(job).toMatch(/<OnTheWayModal/);
+    expect(modal).toMatch(/if \(!visible \|\| !notifyOnWayEnabled\(\)\) return null/);
+    expect(modal).toMatch(/v1\.notifyOnWay/);
+    expect(buttons).toMatch(/Notify Customer/);
   });
 });
 

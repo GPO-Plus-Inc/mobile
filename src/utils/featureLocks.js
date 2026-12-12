@@ -25,14 +25,18 @@ export const SEND_DOCUMENT_ENABLED = true;
 // SMS delivery of documents: send-document supports channel "email" only.
 export const SMS_DOCUMENT_SHARE_ENABLED = false;
 
-// "On my way" (POST /v1/jobs/{jobId}/notify-on-way, contract 1.2.7, openapi.yaml:3201) is served
-// by the API (technician only, Idempotency-Key, strict { estimated_arrival, template_key }), so its
-// button and dialog are on. With no messaging sender set up for the org it answers
-// 409 INTEGRATION_NOT_CONFIGURED, which the dialog explains (OnTheWayModal.describeNotifyFailure).
-export const NOTIFY_ON_WAY_ENABLED = true;
+// "On my way" (POST /v1/jobs/{jobId}/notify-on-way, contract 1.2.7, openapi.yaml:3201).
+// Bryan, Dec 10, 2026: hidden from the MVP and deferred to version 2. The button,
+// dialog, and notify call stay in the repo. Release builds are off, and no env var
+// can turn them back on. Dev builds and jest (__DEV__) still exercise the code.
+// To ship it in version 2, change this to true.
+export const NOTIFY_ON_WAY_ENABLED = false;
 
 export function notifyOnWayEnabled() {
-  return NOTIFY_ON_WAY_ENABLED || mockOnlyRoutesEnabled();
+  if (NOTIFY_ON_WAY_ENABLED) return true;
+  // Release bundles have __DEV__ false. Environment variables are not a switch.
+  const dev = typeof __DEV__ !== "undefined" ? __DEV__ : false;
+  return dev;
 }
 
 // send-document and the service-report / invoice lists exist only

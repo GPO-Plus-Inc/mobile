@@ -26,7 +26,7 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
   const [services, setServices] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
-  // DSD Drivers never see a service flagged hidden-from-drivers (the API filters too).
+  // Field roles (DSD Driver, Technician) never see a service flagged hidden-from-drivers.
   const role = useAuthStore((st) => st.user?.role);
 
   useEffect(() => {

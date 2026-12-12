@@ -77,9 +77,10 @@ describe("serviceVisibility helper", () => {
     }
   });
 
-  it("filters only for DSD Driver", () => {
+  it("filters for DSD Driver and Technician only (Bryan, Dec 12)", () => {
     expect(servicesVisibleToRole(ALL, "DSD Driver").map((s) => s.id)).toEqual(["s2", "s3", "s4", "s5", "s6"]);
-    for (const r of ["technician", "admin", "Dispatch Manager", "Billing Manager", null]) {
+    expect(servicesVisibleToRole(ALL, "technician").map((s) => s.id)).toEqual(["s2", "s3", "s4", "s5", "s6"]);
+    for (const r of ["admin", "Dispatch Manager", "Billing Manager", "Sales Manager", null]) {
       expect(servicesVisibleToRole(ALL, r)).toEqual(ALL);
     }
     expect(servicesVisibleToRole(undefined, "DSD Driver")).toEqual([]);
@@ -128,7 +129,12 @@ describe("ServicePickerModal applies the filter for the signed-in role", () => {
     expect(names()).toEqual(["Shown Svc", "No Field Svc", "String True Svc", "One Svc", "Null Svc"]);
   });
 
-  it.each(["technician", "admin", "Dispatch Manager"])("%s: the list is unchanged", async (role) => {
+  it("technician: a hidden service is not listed (Bryan, Dec 12); non-true values are listed", async () => {
+    await open("technician");
+    expect(names()).toEqual(["Shown Svc", "No Field Svc", "String True Svc", "One Svc", "Null Svc"]);
+  });
+
+  it.each(["admin", "Dispatch Manager"])("%s: the list is unchanged", async (role) => {
     await open(role);
     expect(names()).toEqual(["Hidden Svc", "Shown Svc", "No Field Svc", "String True Svc", "One Svc", "Null Svc"]);
   });

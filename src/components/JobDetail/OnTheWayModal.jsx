@@ -182,7 +182,7 @@ export function OnTheWayModal({
       if (!res.ok) throw new Error(res.data?.error || "Failed to load settings");
       return res.data;
     },
-    enabled: visible === true,
+    enabled: visible === true && notifyOnWayEnabled(),
   });
 
   // v1.2.7: the server accepts two template keys. Preview text is local only.
@@ -213,6 +213,7 @@ export function OnTheWayModal({
   const previewMessage = formatContent(selectedTemplate?.content || "");
 
   const handleSend = async () => {
+    if (!notifyOnWayEnabled()) return;
     if (!clientPhone) {
       Alert.alert("Error", "Customer phone number is not available.");
       return;
