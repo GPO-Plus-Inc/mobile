@@ -32,6 +32,8 @@ import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
+import { SendDocumentSection } from "@/components/JobDetail/SendDocumentSection";
+import { SendDocumentModal } from "@/components/JobDetail/SendDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
@@ -39,6 +41,7 @@ import {
   EQUIPMENT_AI_ENABLED,
   mockOnlyRoutesEnabled,
   notifyOnWayEnabled,
+  SEND_DOCUMENT_ENABLED,
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
@@ -60,6 +63,7 @@ export default function JobDetailScreen() {
   const [shareDocument, setShareDocument] = useState(null);
   const [shareDocumentType, setShareDocumentType] = useState(null);
   const [showOnTheWayModal, setShowOnTheWayModal] = useState(false);
+  const [showSendDocumentModal, setShowSendDocumentModal] = useState(false);
 
   // Add current time state for header display
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -493,6 +497,14 @@ export default function JobDetailScreen() {
           canCapture={caps.captureSignature}
         />
 
+        {SEND_DOCUMENT_ENABLED && (
+          <SendDocumentSection
+            caps={caps}
+            job={job}
+            onPress={() => setShowSendDocumentModal(true)}
+          />
+        )}
+
         <ChecklistSection
           checklist={checklist}
           readOnly={!caps.editChecklist}
@@ -567,6 +579,17 @@ export default function JobDetailScreen() {
         jobId={id}
         onDocumentShared={handleDocumentShared}
       />
+
+      {SEND_DOCUMENT_ENABLED && (
+        <SendDocumentModal
+          visible={showSendDocumentModal}
+          onClose={() => setShowSendDocumentModal(false)}
+          jobId={id}
+          caps={caps}
+          isOnline={isOnline}
+          customerName={job?.client_name}
+        />
+      )}
 
       <OnTheWayModal
         visible={showOnTheWayModal}

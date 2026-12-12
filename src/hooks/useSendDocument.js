@@ -1,0 +1,107 @@
+import { useCallback, useRef, useState } from "react";
+import { v1 } from "@/api/v1";
+import { newIdempotencyKey } from "@/api/client";
+import {
+  RECIPIENT_CUSTOMER,
+  SEND_DOCUMENT_MESSAGES,
+  buildSendDocumentRequest,
+  describeSendDocumentFailure,
+  nextSendAttempt,
+  recipientChoicesFor,
+} from "@/utils/sendDocument";
+
+// State machine for emailing a completed job's service report (POST /v1/send-document).
+//   status: "idle" | "sending" | "sent" | "error"
+// Guards:
+//  - double send: a ref flips synchronously on the first call, so a second tap in the same frame (before
+//    React re-renders the disabled button) returns without a request; after success, send() is a no-op
+//    until reset().
+//  - one Idempotency-Key per logical send. After a failure that may have gone through (timeout, 5xx, 502,
+//    409 in progress) the retry reuses the key; any other change gets a fresh one.
+//  - a role without sendDocumentCustomAddress is clamped to the customer on file here and in
+//    buildSendDocumentRequest, so a technician can never send "to".
+//  - online only: nothing is queued, the customer is emailed only on a 2xx answer.
+export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKey = newIdempotencyKey } = {}) {
+  const [mode, setModeState] = useState(RECIPIENT_CUSTOMER);
+  const [address, setAddressState] = useState("");
+  const [status, setStatus] = useState("idle");
+  const [message, setMessage] = useState("");
+  const inFlight = useRef(false);
+  const sent = useRef(false);
+  const attempt = useRef(null);
+  const choices = recipientChoicesFor(caps);
+
+  const setMode = useCallback(
+    (next) => {
+      if (inFlight.current) return;
+      setModeState(choices.includes(next) ? next : RECIPIENT_CUSTOMER);
+      if (status === "error") { setStatus("idle"); setMessage(""); }
+    },
+    [choices, status],
+  );
+  const setAddress = useCallback(
+    (value) => {
+      if (inFlight.current) return;
+      setAddressState(typeof value === "string" ? value : "");
+      if (status === "error") { setStatus("idle"); setMessage(""); }
+    },
+    [status],
+  );
+
+  const reset = useCallback(() => {
+    if (inFlight.current) return;
+    sent.current = false;
+    attempt.current = null;
+    setModeState(RECIPIENT_CUSTOMER);
+    setAddressState("");
+    setStatus("idle");
+    setMessage("");
+  }, []);
+
+  const send = useCallback(async () => {
+    if (inFlight.current || sent.current) return { ok: false, skipped: true };
+    if (!isOnline) {
+      setStatus("error");
+      setMessage(SEND_DOCUMENT_MESSAGES.offline);
+      return { ok: false, offline: true };
+    }
+    const req = buildSendDocumentRequest({ jobId, mode, address, caps });
+    if (!req.ok) {
+      setStatus("error");
+      setMessage(SEND_DOCUMENT_MESSAGES[req.error] || SEND_DOCUMENT_MESSAGES.server);
+      return { ok: false, error: req.error };
+    }
+    inFlight.current = true;
+    setStatus("sending");
+    setMessage("");
+    attempt.current = nextSendAttempt(attempt.current, req.signature, makeKey);
+    let result;
+    try {
+      result = await api.sendDocument(req.body, { idempotencyKey: attempt.current.key });
+    } catch {
+      result = { ok: false, status: 0, data: {} }; // timeout / network loss: the email may or may not have gone out
+    }
+    try {
+      if (result && result.ok && result.data?.success !== false) {
+        sent.current = true;
+        attempt.current = null;
+        setStatus("sent");
+        setMessage(mode === RECIPIENT_CUSTOMER ? SEND_DOCUMENT_MESSAGES.successCustomer : SEND_DOCUMENT_MESSAGES.success);
+        return { ok: true };
+      }
+      const failure = describeSendDocumentFailure(result);
+      attempt.current = { ...attempt.current, keep: failure.sameKey };
+      if (failure.recipientNotAllowed) {
+        setModeState(RECIPIENT_CUSTOMER);
+        setAddressState("");
+      }
+      setStatus("error");
+      setMessage(failure.message);
+      return { ok: false, retryable: failure.retryable };
+    } finally {
+      inFlight.current = false;
+    }
+  }, [address, api, caps, isOnline, jobId, makeKey, mode]);
+
+  return { mode, setMode, address, setAddress, status, message, send, reset, choices, sending: status === "sending", sent: status === "sent" };
+}

@@ -16,6 +16,12 @@ export const PLANOGRAM_GRID_ENABLED = false;
 // (It also needs the mock-only routes below until the lists exist on the real API.)
 export const PDF_DOWNLOAD_ENABLED = false;
 
+// Email the service report of a COMPLETED job (POST /v1/send-document, Prism API main a0cb8755, contract 1.2.7).
+// The route is served by the real API (apps/api/routes/jobProofRoutes.js:25), so this does not need the
+// mock-only flag below and does not depend on PDF_DOWNLOAD_ENABLED. Who sees it is decided by
+// roleCapabilities (sendDocument / sendDocumentCustomAddress). Do not merge or ship without Bryan's go-ahead.
+export const SEND_DOCUMENT_ENABLED = true;
+
 // SMS delivery of documents: send-document supports channel "email" only.
 export const SMS_DOCUMENT_SHARE_ENABLED = false;
 

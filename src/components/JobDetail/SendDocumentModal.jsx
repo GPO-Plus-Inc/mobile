@@ -1,0 +1,108 @@
+import { View, Text, Modal, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSendDocument } from "@/hooks/useSendDocument";
+import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH } from "@/utils/sendDocument";
+
+// "Email service report" dialog. Technicians and DSD drivers see only "Customer on file" (the server picks the
+// address; the app never sends "to" for them). Admin and Dispatch Manager can also type another address.
+// Every message on screen is a fixed string (utils/sendDocument.js); server text is never shown.
+export function SendDocumentModal({ visible, onClose, jobId, caps, isOnline = true, customerName = "" }) {
+  const insets = useSafeAreaInsets();
+  const s = useSendDocument({ jobId, caps, isOnline });
+  const custom = s.mode === RECIPIENT_CUSTOM;
+  const canPickAddress = s.choices.includes(RECIPIENT_CUSTOM);
+  const disabled = s.sending || s.sent || !isOnline || (custom && !s.address.trim());
+
+  const close = () => {
+    if (s.sending) return; // keep the dialog while the request is out
+    s.reset();
+    onClose();
+  };
+
+  if (!visible) return null;
+
+  const option = (key, testID, title, subtitle) => {
+    const selected = s.mode === key;
+    return (
+      <TouchableOpacity
+        key={key}
+        testID={testID}
+        accessibilityRole="radio"
+        accessibilityState={{ selected, disabled: s.sending || s.sent }}
+        disabled={s.sending || s.sent}
+        onPress={() => s.setMode(key)}
+        style={{ backgroundColor: "white", padding: 14, borderRadius: 12, borderWidth: 2, borderColor: selected ? "#2563EB" : "#E5E7EB" }}
+      >
+        <Text style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}>{title}</Text>
+        <Text style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>{subtitle}</Text>
+      </TouchableOpacity>
+    );
+  };
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={close}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+        <View style={{ flex: 1, backgroundColor: "#F9FAFB", paddingTop: insets.top }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, backgroundColor: "white", borderBottomWidth: 1, borderBottomColor: "#E5E7EB" }}>
+            <Text style={{ fontSize: 18, fontWeight: "600", color: "#111827" }}>Email service report</Text>
+            <TouchableOpacity testID="send-document-close" onPress={close} disabled={s.sending} accessibilityRole="button" accessibilityLabel="Close">
+              <Text style={{ fontSize: 16, color: s.sending ? "#9CA3AF" : "#2563EB" }}>{s.sent ? "Done" : "Cancel"}</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
+            <Text style={{ fontSize: 14, color: "#374151" }}>
+              {customerName ? `The PDF service report for ${customerName} is attached to the email.` : "The PDF service report is attached to the email."}
+            </Text>
+
+            {option(RECIPIENT_CUSTOMER, "send-document-recipient-customer", "Customer on file", "Sent to the email address saved for this customer.")}
+            {canPickAddress && option(RECIPIENT_CUSTOM, "send-document-recipient-custom", "Another address", "Type the email address to send to.")}
+
+            {canPickAddress && custom && (
+              <View>
+                <Text style={{ fontSize: 14, fontWeight: "600", color: "#374151", marginBottom: 6 }}>Email address</Text>
+                <TextInput
+                  testID="send-document-address"
+                  value={s.address}
+                  onChangeText={s.setAddress}
+                  editable={!s.sending && !s.sent}
+                  placeholder="name@example.com"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="email"
+                  keyboardType="email-address"
+                  maxLength={MAX_EMAIL_LENGTH}
+                  style={{ backgroundColor: "white", padding: 12, borderRadius: 8, borderWidth: 1, borderColor: "#D1D5DB", fontSize: 16 }}
+                />
+              </View>
+            )}
+
+            {!isOnline && (
+              <Text testID="send-document-offline" style={{ fontSize: 14, color: "#B45309" }}>
+                You're offline. Connect to the internet to email the report.
+              </Text>
+            )}
+            {s.status === "error" && !!s.message && (
+              <Text testID="send-document-error" accessibilityRole="alert" style={{ fontSize: 14, color: "#B91C1C" }}>{s.message}</Text>
+            )}
+            {s.sent && (
+              <Text testID="send-document-success" accessibilityRole="alert" style={{ fontSize: 14, color: "#047857" }}>{s.message}</Text>
+            )}
+
+            <TouchableOpacity
+              testID="send-document-submit"
+              onPress={s.send}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityState={{ disabled, busy: s.sending }}
+              style={{ backgroundColor: disabled ? "#9CA3AF" : "#2563EB", padding: 16, borderRadius: 12, alignItems: "center", marginTop: 8 }}
+            >
+              {s.sending ? <ActivityIndicator size="small" color="white" /> : (
+                <Text style={{ color: "white", fontSize: 16, fontWeight: "600" }}>{s.sent ? "Sent" : s.status === "error" ? "Try again" : "Send email"}</Text>
+              )}
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}

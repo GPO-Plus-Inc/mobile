@@ -70,7 +70,8 @@ describe("role matrix (tabs and actions)", () => {
 
   // Final rules (Bryan, Dec 4): only Dispatch Manager lists every company job; only Dispatch Manager and
   // Admin may Start unassigned jobs. Technicians / DSD keep assignee-only (no unassigned start, no company list).
-  const FIELD_CAPS = { ...ALL, listCompanyJobs: false, startUnassignedJobs: false };
+  // Item 80: they may email the report (job.update.assigned) but only to the customer on file, never to a typed address.
+  const FIELD_CAPS = { ...ALL, listCompanyJobs: false, startUnassignedJobs: false, sendDocumentCustomAddress: false };
   test("Technician: field actions, clock and GPS", () => {
     expect(getRoleCapabilities("Technician")).toEqual(FIELD_CAPS);
     expect(tabsOf("Technician")).toEqual(["home", "jobs", "photos", "settings"]);
@@ -80,7 +81,7 @@ describe("role matrix (tabs and actions)", () => {
     expect(tabsOf("DSD Driver")).toEqual(["home", "jobs", "photos", "scanner", "settings"]);
   });
   test("Dispatch Manager: sees ALL company jobs read-only; the only action is Start on unassigned jobs", () => {
-    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true }); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(getRoleCapabilities("Dispatch Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true, sendDocument: true, sendDocumentCustomAddress: true }); // item 80 (Dec 12): Dispatch may email the service report (office scope); Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabsOf("Dispatch Manager")).toEqual(["home", "jobs", "settings"]);
   });
   test("Admin keeps everything it had, plus Start on unassigned jobs; its list stays assigned-only", () => {
@@ -125,6 +126,8 @@ const ROUTE_KEYS = {
   viewLineItems: ["job.view", "job.view.assigned"],
   editLineItems: ["job.update", "job.update.assigned"],
   notifyOnWay: ["job.update", "job.update.assigned"],
+  sendDocument: ["job.update", "job.update.assigned"], // routePermissions.js:196
+  sendDocumentCustomAddress: ["job.update"], // full key only: assigned-only callers get 403 RECIPIENT_OVERRIDE_NOT_ALLOWED
   listCompanyJobs: ["job.view"], // full key only: assigned-only roles may not list company jobs
   startUnassignedJobs: ["job.update"], // full key only: an unassigned job is outside .assigned scope
   clockInOut: ["attendance.clock"],
@@ -148,7 +151,7 @@ describe("the app never offers an action the API would reject (seed permissions)
     expect(SEED.dispatchManager).not.toContain("attendance.clock");
     expect(SEED.dispatchManager).not.toContain("tracking.report");
     const on = Object.entries(ROLE_CAPABILITIES.dispatchManager).filter(([, v]) => v).map(([k]) => k).sort();
-    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(on).toEqual(["listCompanyJobs", "sendDocument", "sendDocumentCustomAddress", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(ROLE_CAPABILITIES.dispatchManager.startPauseJob).toBe(false);
   });
   test("Billing Manager has no job.update, attendance.clock or tracking.report on the server", () => {

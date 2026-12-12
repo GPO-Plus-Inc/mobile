@@ -61,7 +61,7 @@ describe("(A) KEY RISK: real API seed role names vs the mobile role gate", () =>
     expect(normalizeRole("Dispatch Manager")).toBe("dispatchManager");
     const caps = getRoleCapabilities("Dispatch Manager");
     const on = Object.entries(caps).filter(([, v]) => v).map(([k]) => k).sort();
-    expect(on).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(on).toEqual(["listCompanyJobs", "sendDocument", "sendDocumentCustomAddress", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabs("Dispatch Manager", [], true)).toEqual(["home", "jobs", "settings"]);
     const un = { id: "j", status: "pending", assignee_ids: [] };
     expect(canStartJob({ role: "Dispatch Manager", job: un, userId: "dm" })).toBe(true);
