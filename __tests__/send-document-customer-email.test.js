@@ -86,14 +86,14 @@ describe("dialog", () => {
   afterEach(() => { if (spy) spy.mockRestore(); spy = null; });
 
   it("shows the service location email next to Customer on file, labelled", () => {
-    const t = render(<SendDocumentModal visible onClose={() => {}} jobId={JOB_ID} job={job({ email: "site@example.com" }, { primary_contact: { email: "owner@example.com" } })} caps={TECH} />);
+    const t = render(<SendDocumentModal visible onClose={() => {}} jobId={JOB_ID} job={job({ email: "site@example.com" }, { primary_contact: { email: "owner@example.com" } })} caps={ADMIN} role="Admin" />);
     expect(byId(t.root, "send-document-customer-email")).toHaveLength(1);
     expect(text(t)).toContain("site@example.com (service location email)");
     expect(text(t)).not.toContain("owner@example.com");
     act(() => t.unmount());
   });
   it("shows the account contact when the location has none, labelled as such", () => {
-    const t = render(<SendDocumentModal visible onClose={() => {}} jobId={JOB_ID} job={job({}, { primary_contact: { email: "owner@example.com" } })} caps={DSD} />);
+    const t = render(<SendDocumentModal visible onClose={() => {}} jobId={JOB_ID} job={job({}, { primary_contact: { email: "owner@example.com" } })} caps={DISPATCH} role="Dispatch Manager" />);
     expect(text(t)).toContain("owner@example.com (account contact email)");
     act(() => t.unmount());
   });

@@ -88,7 +88,7 @@ describe("role matrix (tabs and actions)", () => {
     expect(getRoleCapabilities("Admin")).toEqual({ ...ALL, listCompanyJobs: false });
   });
   test("Billing Manager: assigned-only list, view-only; no job writes, photos, signature, notes, notify, clock-in or GPS", () => {
-    expect(getRoleCapabilities("Billing Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true }); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(getRoleCapabilities("Billing Manager")).toEqual({ ...NONE, viewJobs: true, viewLineItems: true, sendDocument: true }); // QA F-1 (#48 r3, Bryan Dec 12 8:38): email the report, customer on file only; Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(tabsOf("Billing Manager")).toEqual(["home", "jobs", "settings"]);
   });
   test("each role has its own matrix entry, and unknown roles get none", () => {
@@ -134,6 +134,10 @@ const ROUTE_KEYS = {
   gpsTracking: ["tracking.report"],
 };
 
+// The ONLY exception: Bryan's Dec 12 8:38 AM ruling (QA F-1, #48 r3) gives Billing (and Sales, not in SEED) the
+// customer-on-file send action before the API grants the key; until then the route answers 403 and the app shows its
+// fixed "no permission" string. Never add other entries here.
+const RULING_AHEAD_OF_API = { billingManager: ["sendDocument"] };
 describe("the app never offers an action the API would reject (seed permissions)", () => {
   test("every capability key has a route rule", () => {
     expect(Object.keys(ROUTE_KEYS).sort()).toEqual([...CAPABILITY_KEYS].sort());
@@ -142,6 +146,7 @@ describe("the app never offers an action the API would reject (seed permissions)
     test(`${role}: every ON capability is allowed by its server keys`, () => {
       const caps = ROLE_CAPABILITIES[role];
       for (const cap of CAPABILITY_KEYS) {
+        if (caps[cap] && (RULING_AHEAD_OF_API[role] || []).includes(cap)) continue;
         if (caps[cap]) expect(ROUTE_KEYS[cap].some((k) => keys.includes(k))).toBe(true);
       }
     });

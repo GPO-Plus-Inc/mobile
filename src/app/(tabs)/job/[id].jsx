@@ -359,21 +359,17 @@ export default function JobDetailScreen() {
   };
 
   // Enhanced handlers with activity logging and offline support
-  const handleDocumentShared = async (
-    documentType,
-    method,
-    recipient,
-    documentNumber,
-  ) => {
+  // Security L-2 (#48 r3): the recipient address is never written to the activity log.
+  const handleDocumentShared = async (documentType, method) => {
     // Log document sharing activity - with offline support
     const activityData = {
       jobId: id,
       activityType: "document_share",
-      description: `${documentType} shared via ${method} to ${recipient || "Unknown"}`,
+      description: `${documentType} shared via ${method}`,
     };
 
     if (isOnline) {
-      logDocumentShare(documentType, method, recipient || "Unknown");
+      logDocumentShare(documentType, method);
     } else {
       await queueActivityLogEntry(activityData);
     }
@@ -487,7 +483,7 @@ export default function JobDetailScreen() {
           showPricing={true}
           serviceReports={serviceReports}
           onViewServiceReport={handleViewServiceReport}
-          onShareServiceReport={mockOnlyRoutesEnabled() ? handleShareServiceReport : undefined}
+          onShareServiceReport={mockOnlyRoutesEnabled() && caps.sendDocumentCustomAddress ? handleShareServiceReport : undefined}
         />
         )}
 
@@ -578,6 +574,7 @@ export default function JobDetailScreen() {
         clientName={job?.client_name}
         jobId={id}
         onDocumentShared={handleDocumentShared}
+        role={me?.role}
       />
 
       {SEND_DOCUMENT_ENABLED && (
@@ -587,6 +584,7 @@ export default function JobDetailScreen() {
           jobId={id}
           job={job}
           caps={caps}
+          role={me?.role}
           isOnline={isOnline}
           customerName={job?.client_name}
         />

@@ -1,7 +1,7 @@
 import { View, Text, Modal, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSendDocument } from "@/hooks/useSendDocument";
-import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH, customerEmailOnFile, CUSTOMER_EMAIL_SOURCE_LOCATION } from "@/utils/sendDocument";
+import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH, customerEmailForDisplay, CUSTOMER_EMAIL_SOURCE_LOCATION } from "@/utils/sendDocument";
 
 // "Email service report" dialog. Technicians and DSD drivers see only "Customer on file" (the server picks the
 // address; the app never sends "to" for them). Admin and Dispatch Manager can also type another address.
@@ -9,13 +9,15 @@ import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH, customerEmailOn
 // The address next to "Customer on file" comes from customerEmailOnFile(job) (server order: service location email,
 // then account contact). It is display only: nobody can edit it, and it is never sent as "to" (the server resolves
 // the recipient itself). GET /v1/jobs/:id does not carry either field today, so normally no address is shown.
-export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, isOnline = true, customerName = "" }) {
+// QA I-1: Technician / DSD Driver (and unknown roles) see the address masked (j***@domain.com); Admin, Dispatch,
+// Sales and Billing see it in full. QA L-1: Send stays disabled after a non-retryable answer (s.blocked).
+export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, role, isOnline = true, customerName = "" }) {
   const insets = useSafeAreaInsets();
   const s = useSendDocument({ jobId, caps, isOnline });
   const custom = s.mode === RECIPIENT_CUSTOM;
   const canPickAddress = s.choices.includes(RECIPIENT_CUSTOM);
-  const onFile = customerEmailOnFile(job);
-  const disabled = s.sending || s.sent || !isOnline || (custom && !s.address.trim()) || (!custom && s.noRecipientOnFile);
+  const onFile = customerEmailForDisplay(job, role);
+  const disabled = s.sending || s.sent || !isOnline || s.blocked || (custom && !s.address.trim()) || (!custom && s.noRecipientOnFile);
   const customerSubtitle = onFile
     ? `${onFile.email} (${onFile.source === CUSTOMER_EMAIL_SOURCE_LOCATION ? "service location email" : "account contact email"})`
     : s.noRecipientOnFile
@@ -106,7 +108,7 @@ export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, i
               style={{ backgroundColor: disabled ? "#9CA3AF" : "#2563EB", padding: 16, borderRadius: 12, alignItems: "center", marginTop: 8 }}
             >
               {s.sending ? <ActivityIndicator size="small" color="white" /> : (
-                <Text style={{ color: "white", fontSize: 16, fontWeight: "600" }}>{s.sent ? "Sent" : s.status === "error" ? "Try again" : "Send email"}</Text>
+                <Text style={{ color: "white", fontSize: 16, fontWeight: "600" }}>{s.sent ? "Sent" : s.status === "error" && !s.blocked ? "Try again" : "Send email"}</Text>
               )}
             </TouchableOpacity>
           </ScrollView>

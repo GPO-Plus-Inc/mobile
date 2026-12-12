@@ -19,6 +19,7 @@
 // Server messages are NEVER shown: every string below is fixed and keyed on status + error code.
 import { errorCodeOf } from "@/api/errorCode";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
+import { normalizeRole } from "@/utils/staffAccess";
 
 export const RECIPIENT_CUSTOMER = "customer";
 export const RECIPIENT_CUSTOM = "custom";
@@ -68,6 +69,32 @@ export function customerEmailOnFile(job) {
   const acctEmail = contact && typeof contact.email === "string" ? normalizeRecipient(contact.email) : "";
   if (isValidRecipientEmail(acctEmail)) return { email: acctEmail, source: CUSTOMER_EMAIL_SOURCE_ACCOUNT };
   return null;
+}
+
+// QA I-1 (Grokbot's call, Dec 12): who sees the customer's address IN FULL in the dialog. Office roles only: Admin,
+// Dispatch Manager, and (QA's ruling, to be confirmed by Grokbot) Sales Manager and Billing Manager. Technician,
+// DSD Driver and any unknown role see it masked (fail closed). Display only: it never changes the request.
+const FULL_CUSTOMER_EMAIL_ROLES = new Set(["admin", "dispatchManager", "billingManager", "sales manager"]);
+export function seesFullCustomerEmail(role) {
+  return FULL_CUSTOMER_EMAIL_ROLES.has(normalizeRole(role));
+}
+
+// j***@domain.com: the local part's first character, then ***, then the full @domain. A 1-character local part
+// becomes "j***@domain.com" too (the length is not revealed). Anything that is not a valid single address gives
+// null, so nothing raw is ever shown.
+export function maskEmail(value) {
+  const v = normalizeRecipient(value);
+  if (!isValidRecipientEmail(v)) return null;
+  const at = v.indexOf("@");
+  return v[0] + "***" + v.slice(at);
+}
+
+// The address text the dialog shows next to "Customer on file" for this role, or null.
+export function customerEmailForDisplay(job, role) {
+  const onFile = customerEmailOnFile(job);
+  if (!onFile) return null;
+  const email = seesFullCustomerEmail(role) ? onFile.email : maskEmail(onFile.email);
+  return email ? { email, source: onFile.source, masked: email !== onFile.email } : null;
 }
 
 // Only a completed job has a service report (API returns 404 for any other status).
@@ -144,30 +171,36 @@ const hasDetail = (result, code) => {
 export function describeSendDocumentFailure(result) {
   const status = result?.status;
   const code = String(errorCodeOf(result) || "");
-  const out = (message, extra = {}) => ({ message, retryable: false, sameKey: false, recipientNotAllowed: false, noRecipientOnFile: false, ...extra });
+  // block (QA L-1): after an answer that will not change on a retry, Send stays disabled so repeated taps cannot
+  // burn the 20-per-15-minute send budget. "request" = this exact request (same job + recipient); changing the
+  // recipient re-enables it. "all" = every request from this dialog (role refused, job gone, email not set up,
+  // rate limited). Cleared when the dialog is closed and reopened; for 429 also when Retry-After has passed.
+  const out = (message, extra = {}) => ({ message, retryable: false, sameKey: false, recipientNotAllowed: false, noRecipientOnFile: false, block: false, retryAfter: null, ...extra });
   const M = SEND_DOCUMENT_MESSAGES;
   if (status === undefined || status === null || status === 0) return out(M.network, { retryable: true, sameKey: true });
   if (status === 401) return out(M.session);
   if (status === 403) {
-    if (code === "RECIPIENT_OVERRIDE_NOT_ALLOWED") return out(M.recipientNotAllowed, { retryable: true, recipientNotAllowed: true });
-    return out(M.forbidden);
+    if (code === "RECIPIENT_OVERRIDE_NOT_ALLOWED") return out(M.recipientNotAllowed, { retryable: true, recipientNotAllowed: true, block: "request" });
+    return out(M.forbidden, { block: "all" });
   }
-  if (status === 404) return out(M.notFound);
+  if (status === 404) return out(M.notFound, { block: "all" });
   if (status === 400) {
-    if (hasDetail(result, "no_recipient")) return out(M.noRecipientOnFile, { noRecipientOnFile: true });
+    if (hasDetail(result, "no_recipient")) return out(M.noRecipientOnFile, { noRecipientOnFile: true, block: "request" });
     if (hasDetail(result, "invalid_format")) return out(M.invalidRecipient, { retryable: true });
     return out(M.invalidRequest, { retryable: true });
   }
   if (status === 409) {
-    if (code === "INTEGRATION_NOT_CONFIGURED" || code === "INTEGRATION_NOT_CONNECTED") return out(M.notConfigured);
+    if (code === "INTEGRATION_NOT_CONFIGURED" || code === "INTEGRATION_NOT_CONNECTED") return out(M.notConfigured, { block: "all" });
+    // In progress: the first send may still go through; the retry reuses its key and replays the answer.
     if (code === "IDEMPOTENCY_IN_PROGRESS") return out(M.inProgress, { retryable: true, sameKey: true });
-    if (code === "IDEMPOTENCY_CONFLICT") return out(M.conflict, { retryable: true });
-    return out(M.server, { retryable: true });
+    if (code === "IDEMPOTENCY_CONFLICT") return out(M.conflict, { block: "request" });
+    return out(M.server, { block: "all" });
   }
   if (status === 422) return out(M.server, { retryable: true });
   if (status === 429) {
     // Per-job cap answers { error: { code: "RATE_LIMITED" } }; the per-user limiter has no code.
-    return out(code === "RATE_LIMITED" ? M.jobLimit : M.userLimit);
+    const ra = Number(result?.retryAfter);
+    return out(code === "RATE_LIMITED" ? M.jobLimit : M.userLimit, { block: "all", retryAfter: Number.isFinite(ra) && ra > 0 ? ra : null });
   }
   if (status === 502) return out(M.upstream, { retryable: true, sameKey: true });
   if (status >= 500) return out(M.server, { retryable: true, sameKey: true });

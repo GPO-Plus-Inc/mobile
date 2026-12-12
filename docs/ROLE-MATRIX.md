@@ -76,8 +76,8 @@ the capability matrix).
 | Notes: POST activity-log | yes | yes | **no** (gap 2) | no (API 403) |
 | Line items / inventory / reports / invoices on a job (job.update) | yes | yes | **no** (gap 2) | no (API 403) |
 | Notify on the way: POST notify-on-way | yes | yes | **no** (gap 2, gap 5) | no (API 403) |
-| Email the service report of a COMPLETED job to the customer on file: POST /v1/send-document (item 80, Dec 12) | yes (job.update.assigned) | yes | **yes** (job.update, office) | **no** (API 403: no job.update key) |
-| Email the report to ANOTHER address (body.to) | **never** (API 403 RECIPIENT_OVERRIDE_NOT_ALLOWED) | **never** | **yes** (office scope) | no (API 403) |
+| Email the service report of a COMPLETED job to the customer on file: POST /v1/send-document (item 80, Dec 12) | yes (job.update.assigned) | yes | **yes** (job.update, office) | **yes**, customer on file only (Bryan, Dec 12 8:38 AM; QA F-1). Sales Manager the same. The API still 403s both until it grants the key |
+| Email the report to ANOTHER address (body.to) | **never** (API 403 RECIPIENT_OVERRIDE_NOT_ALLOWED) | **never** | **yes** (office scope) | **never** (no typed address; the app never sends to) |
 | Clock in/out, lunch, break; GET /v1/work-sessions | yes | yes | no (API 403: no attendance.clock) | no (API 403) |
 | GPS: POST /v1/location, /v1/location-batches, background task, GPS badge | yes | yes | no (API 403: no tracking.report) | no (API 403) |
 | Sign out, Delete account (in-app) | yes | yes | yes | yes |

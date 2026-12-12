@@ -62,12 +62,15 @@ describe("role gating (matches the API's route permissions)", () => {
     "Billing Manager": [],
     "Sales Manager": [],
   };
-  const routeAllows = (keys) => keys.includes("job.update") || keys.includes("job.update.assigned"); // routePermissions.js:196
+  // QA F-1 / Bryan, Dec 12 8:38 AM: Sales and Billing may send, customer on file only. On Prism a0cb8755 their seed
+  // has no job.update key (the route still 403s them until the API grants it); the app follows Bryan's ruling.
+  const RULING_CUSTOMER_ONLY = new Set(["Billing Manager", "Sales Manager"]);
+  const routeAllowsOnly = (keys) => keys.includes("job.update") || keys.includes("job.update.assigned"); // routePermissions.js:196
   const officeScope = (keys) => keys.includes("job.update"); // sendDocumentController.js:72: assignedOnly = no full key
 
   for (const [role, keys] of Object.entries(SEED)) {
-    it(role + ": sendDocument is on only if the route lets the role in", () => {
-      expect(can(role, "sendDocument")).toBe(routeAllows(keys));
+    it(role + ": sendDocument is on if the route lets the role in, or by Bryan's Dec 12 ruling (Sales, Billing)", () => {
+      expect(can(role, "sendDocument")).toBe(routeAllowsOnly(keys) || RULING_CUSTOMER_ONLY.has(role));
     });
     it(role + ": sendDocumentCustomAddress is on only for office scope (full job.update)", () => {
       expect(can(role, "sendDocumentCustomAddress")).toBe(officeScope(keys));
@@ -82,7 +85,7 @@ describe("role gating (matches the API's route permissions)", () => {
     expect(TECH.sendDocumentCustomAddress).toBe(false);
     expect(DSD.sendDocumentCustomAddress).toBe(false);
     for (const caps of [BILLING, SALES]) {
-      expect(caps.sendDocument).toBe(false);
+      expect(caps.sendDocument).toBe(true); // QA F-1: customer on file only
       expect(caps.sendDocumentCustomAddress).toBe(false);
     }
   });
@@ -110,8 +113,9 @@ describe("role gating (matches the API's route permissions)", () => {
   it("the action is offered only on a completed job", () => {
     for (const s of ["Completed", "completed", " COMPLETED "]) expect(canOfferSendDocument(TECH, { status: s })).toBe(true);
     for (const s of ["pending", "assigned", "in_progress", "cancelled", "", undefined, null, 5]) expect(canOfferSendDocument(TECH, { status: s })).toBe(false);
-    expect(canOfferSendDocument(BILLING, { status: "completed" })).toBe(false);
-    expect(canOfferSendDocument(SALES, { status: "completed" })).toBe(false);
+    expect(canOfferSendDocument(BILLING, { status: "completed" })).toBe(true);
+    expect(canOfferSendDocument(SALES, { status: "completed" })).toBe(true);
+    expect(canOfferSendDocument(BILLING, { status: "in_progress" })).toBe(false);
     expect(canOfferSendDocument(TECH, null)).toBe(false);
     expect(jobHasSendableDocument(undefined)).toBe(false);
   });
@@ -142,8 +146,15 @@ describe("request shape", () => {
       }
     }
   });
-  it("Billing, Sales and unknown roles cannot build a request at all", () => {
-    for (const caps of [BILLING, SALES, getRoleCapabilities("nobody"), undefined, null]) {
+  it("Billing and Sales build a customer-on-file request only, never with 'to' (QA F-1)", () => {
+    for (const caps of [BILLING, SALES]) {
+      expect(buildSendDocumentRequest({ jobId: JOB, mode: RECIPIENT_CUSTOMER, address: "x@y.co", caps })).toMatchObject({ ok: true, body: { documentId: JOB } });
+      expect("to" in buildSendDocumentRequest({ jobId: JOB, mode: RECIPIENT_CUSTOMER, caps }).body).toBe(false);
+      expect(buildSendDocumentRequest({ jobId: JOB, mode: RECIPIENT_CUSTOM, address: "x@y.co", caps })).toEqual({ ok: false, error: "custom_not_allowed" });
+    }
+  });
+  it("unknown roles cannot build a request at all", () => {
+    for (const caps of [getRoleCapabilities("nobody"), getRoleCapabilities("Office Dispatcher"), undefined, null]) {
       expect(buildSendDocumentRequest({ jobId: JOB, mode: RECIPIENT_CUSTOMER, caps })).toEqual({ ok: false, error: "not_allowed" });
     }
   });
@@ -242,7 +253,7 @@ describe("error mapping: fixed strings keyed on status and code, never the serve
     ["409 INTEGRATION_NOT_CONFIGURED", answer(409, { code: "INTEGRATION_NOT_CONFIGURED", message: SERVER_TEXT }), M.notConfigured, { retryable: false }],
     ["409 INTEGRATION_NOT_CONNECTED", answer(409, { code: "INTEGRATION_NOT_CONNECTED", message: SERVER_TEXT }), M.notConfigured, { retryable: false }],
     ["409 IDEMPOTENCY_IN_PROGRESS", answer(409, { code: "IDEMPOTENCY_IN_PROGRESS", message: SERVER_TEXT }), M.inProgress, { retryable: true, sameKey: true }],
-    ["409 IDEMPOTENCY_CONFLICT", answer(409, { code: "IDEMPOTENCY_CONFLICT", message: SERVER_TEXT }), M.conflict, { retryable: true, sameKey: false }],
+    ["409 IDEMPOTENCY_CONFLICT", answer(409, { code: "IDEMPOTENCY_CONFLICT", message: SERVER_TEXT }), M.conflict, { retryable: false, sameKey: false, block: "request" }], // QA L-1
     ["422 VALIDATION_ERROR (missing key)", answer(422, { code: "VALIDATION_ERROR", message: SERVER_TEXT }), M.server, { retryable: true, sameKey: false }],
     ["429 RATE_LIMITED (per job, 5 an hour)", answer(429, { code: "RATE_LIMITED", message: SERVER_TEXT }), M.jobLimit, { retryable: false }],
     ["429 per-user limiter (no code)", { ok: false, status: 429, data: normalizeError({ success: false, message: "Too many requests. Please try again later." }) }, M.userLimit, { retryable: false }],
@@ -347,14 +358,16 @@ describe("useSendDocument", () => {
     expect("to" in api.sendDocument.mock.calls[0][0]).toBe(false);
   });
 
-  it("Billing and Sales never reach the API", async () => {
+  it("Billing and Sales send to the customer on file, never with 'to', even if asked for a custom address (QA F-1)", async () => {
     for (const caps of [BILLING, SALES]) {
       const api = { sendDocument: jest.fn(async () => answer(202)) };
-      const { ref, unmount } = mount({ jobId: JOB, caps, api });
+      const { ref, unmount } = mount({ jobId: JOB, caps, api, makeKey: keyMaker() });
+      act(() => { ref.current.setMode(RECIPIENT_CUSTOM); ref.current.setAddress("evil@example.com"); });
+      expect(ref.current.mode).toBe(RECIPIENT_CUSTOMER);
       await act(async () => { await ref.current.send(); });
-      expect(api.sendDocument).not.toHaveBeenCalled();
-      expect(ref.current.status).toBe("error");
-      expect(ref.current.message).toBe(M.not_allowed);
+      expect(api.sendDocument).toHaveBeenCalledTimes(1);
+      expect(api.sendDocument.mock.calls[0][0]).toEqual({ documentId: JOB });
+      expect(ref.current.status).toBe("sent");
       unmount();
     }
   });
@@ -400,6 +413,10 @@ describe("useSendDocument", () => {
     expect(ref.current.message).toBe(M.upstream);
     await act(async () => { await ref.current.send(); });
     expect(ref.current.message).toBe(M.notFound);
+    // QA L-1: a 404 blocks Send until the dialog is reopened.
+    await act(async () => { await ref.current.send(); });
+    expect(api.sendDocument).toHaveBeenCalledTimes(3);
+    act(() => ref.current.reset());
     await act(async () => { await ref.current.send(); });
     expect(ref.current.status).toBe("sent");
     expect(keys()).toEqual(["test-key-1-xxxx", "test-key-1-xxxx", "test-key-1-xxxx", "test-key-2-xxxx"]);
@@ -474,8 +491,9 @@ describe("UI", () => {
     expect(shown(DSD, "completed")).toBe(true);
     expect(shown(ADMIN, "completed")).toBe(true);
     expect(shown(DISPATCH, "completed")).toBe(true);
-    expect(shown(BILLING, "completed")).toBe(false);
-    expect(shown(SALES, "completed")).toBe(false);
+    expect(shown(BILLING, "completed")).toBe(true); // QA F-1
+    expect(shown(SALES, "completed")).toBe(true);
+    expect(shown(BILLING, "in_progress")).toBe(false);
     expect(shown(TECH, "in_progress")).toBe(false);
     expect(shown(TECH, "pending")).toBe(false);
   });
@@ -525,7 +543,7 @@ describe("UI", () => {
     expect(textOf(t)).toContain(M.notConfigured);
     expect(textOf(t)).not.toContain("LEAKY");
     expect(textOf(t)).not.toContain("secret.example");
-    expect(press(t.root, "send-document-submit")[0].props.disabled).toBe(false); // can try again
+    expect(press(t.root, "send-document-submit")[0].props.disabled).toBe(true); // QA L-1: 409 not configured blocks Send
     act(() => t.unmount());
     require("../src/api/v1").v1.sendDocument = orig;
   });
