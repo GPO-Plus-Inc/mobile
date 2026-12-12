@@ -22,7 +22,9 @@ import {
 } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRef, useState } from "react";
-import { v1, describeFailure } from "@/api/v1";
+import { v1 } from "@/api/v1";
+import { getRoleCapabilities } from "@/utils/roleCapabilities";
+import { describeSendDocumentFailure, SEND_DOCUMENT_MESSAGES } from "@/utils/sendDocument";
 import { newIdempotencyKey } from "@/api/client";
 import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
 import {
@@ -40,8 +42,12 @@ export function DocumentShareModal({
   clientEmail = "",
   clientName = "",
   jobId,
-  onDocumentShared, // callback for activity logging
+  onDocumentShared, // callback for activity logging (never given the recipient)
+  role, // signed-in user's role
 }) {
+  // Security L-2 (#48 r3): this legacy dev-only path sends `to`, so it is limited to roles that may choose the
+  // recipient (Admin, Dispatch Manager). Every other role, and an unknown role, gets nothing.
+  const canChooseRecipient = getRoleCapabilities(role).sendDocumentCustomAddress === true;
   const insets = useSafeAreaInsets();
   const [sendingMethod, setSendingMethod] = useState(null);
   const [recipient, setRecipient] = useState("");
@@ -87,6 +93,7 @@ export function DocumentShareModal({
   };
 
   const handleSend = async () => {
+    if (!canChooseRecipient) return;
     if (!recipient.trim()) {
       Alert.alert(
         "Error",
@@ -112,12 +119,8 @@ export function DocumentShareModal({
       if (result.ok && result.data?.success !== false) {
         idemKey.current = newIdempotencyKey();
         // Call activity logging callback if provided
-        onDocumentShared?.(
-          documentType,
-          sendingMethod,
-          recipient.trim(),
-          info?.number,
-        );
+        // Security L-2: the recipient is never passed on, logged or written to the activity log.
+        onDocumentShared?.(documentType, sendingMethod, info?.number);
 
         Alert.alert(
           "Success!",
@@ -125,14 +128,12 @@ export function DocumentShareModal({
           [{ text: "OK", onPress: onClose }],
         );
       } else {
-        throw new Error(describeFailure(result, "sending documents").message);
+        // Fixed string keyed on status / error code; the server's message is never shown (Security L-2).
+        Alert.alert("Error", describeSendDocumentFailure(result).message);
       }
-    } catch (error) {
-      console.error("Error sending document:", error);
-      Alert.alert(
-        "Error",
-        `Failed to send ${info?.name.toLowerCase()}: ${error.message}`,
-      );
+    } catch {
+      // No logging here: the error could carry the address (Security L-2).
+      Alert.alert("Error", SEND_DOCUMENT_MESSAGES.server);
     } finally {
       setSending(false);
     }
@@ -149,8 +150,7 @@ export function DocumentShareModal({
         open: linkingOpen,
       });
       if (!result.ok) Alert.alert("PDF", result.error);
-    } catch (error) {
-      console.error("Error opening PDF:", error);
+    } catch {
       Alert.alert("Error", "Failed to open the PDF.");
     } finally {
       setSending(false);
@@ -169,7 +169,7 @@ export function DocumentShareModal({
     onClose();
   };
 
-  if (!visible || !mockOnlyRoutesEnabled()) return null;
+  if (!visible || !mockOnlyRoutesEnabled() || !canChooseRecipient) return null;
 
   return (
     <Modal

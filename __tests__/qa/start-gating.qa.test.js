@@ -85,8 +85,8 @@ describe("QA canStartJob matrix: roles x assignment x status x user (fail closed
   test("role capability flags: Dispatch = view + list company + start unassigned only; Billing = view only; Admin list stays assigned-only (flag for Bryan)", () => {
     const d = getRoleCapabilities("Dispatch Manager");
     const trues = Object.entries(d).filter(([, v]) => v === true).map(([k]) => k).sort();
-    expect(trues).toEqual(["listCompanyJobs", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
-    expect(Object.entries(getRoleCapabilities("Billing Manager")).filter(([, v]) => v === true).map(([k]) => k)).toEqual(["viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(trues).toEqual(["listCompanyJobs", "sendDocument", "sendDocumentCustomAddress", "startUnassignedJobs", "viewJobs", "viewLineItems"]); // Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
+    expect(Object.entries(getRoleCapabilities("Billing Manager")).filter(([, v]) => v === true).map(([k]) => k)).toEqual(["viewJobs", "viewLineItems", "sendDocument"]); // QA F-1 (#48 r3, Bryan Dec 12 8:38): Billing may email the report, customer on file only; Dec 8: Bryan, "Yes, Dispatch and Billing should see line-item prices too." (read-only)
     expect(getRoleCapabilities("Admin").listCompanyJobs).toBe(false); // OPEN QUESTION for Bryan, not a failure
     expect(getRoleCapabilities("Admin").startUnassignedJobs).toBe(true);
     expect(getRoleCapabilities("Technician").startUnassignedJobs).toBe(false);

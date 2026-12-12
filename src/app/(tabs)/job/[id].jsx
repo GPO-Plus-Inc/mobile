@@ -32,6 +32,8 @@ import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
+import { SendDocumentSection } from "@/components/JobDetail/SendDocumentSection";
+import { SendDocumentModal } from "@/components/JobDetail/SendDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
@@ -39,6 +41,7 @@ import {
   EQUIPMENT_AI_ENABLED,
   mockOnlyRoutesEnabled,
   notifyOnWayEnabled,
+  SEND_DOCUMENT_ENABLED,
 } from "@/utils/featureLocks";
 import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
@@ -60,6 +63,7 @@ export default function JobDetailScreen() {
   const [shareDocument, setShareDocument] = useState(null);
   const [shareDocumentType, setShareDocumentType] = useState(null);
   const [showOnTheWayModal, setShowOnTheWayModal] = useState(false);
+  const [showSendDocumentModal, setShowSendDocumentModal] = useState(false);
 
   // Add current time state for header display
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -355,21 +359,17 @@ export default function JobDetailScreen() {
   };
 
   // Enhanced handlers with activity logging and offline support
-  const handleDocumentShared = async (
-    documentType,
-    method,
-    recipient,
-    documentNumber,
-  ) => {
+  // Security L-2 (#48 r3): the recipient address is never written to the activity log.
+  const handleDocumentShared = async (documentType, method) => {
     // Log document sharing activity - with offline support
     const activityData = {
       jobId: id,
       activityType: "document_share",
-      description: `${documentType} shared via ${method} to ${recipient || "Unknown"}`,
+      description: `${documentType} shared via ${method}`,
     };
 
     if (isOnline) {
-      logDocumentShare(documentType, method, recipient || "Unknown");
+      logDocumentShare(documentType, method);
     } else {
       await queueActivityLogEntry(activityData);
     }
@@ -483,7 +483,7 @@ export default function JobDetailScreen() {
           showPricing={true}
           serviceReports={serviceReports}
           onViewServiceReport={handleViewServiceReport}
-          onShareServiceReport={mockOnlyRoutesEnabled() ? handleShareServiceReport : undefined}
+          onShareServiceReport={mockOnlyRoutesEnabled() && caps.sendDocumentCustomAddress ? handleShareServiceReport : undefined}
         />
         )}
 
@@ -492,6 +492,14 @@ export default function JobDetailScreen() {
           onGetSignature={() => openSignatureModal(job.client_name)}
           canCapture={caps.captureSignature}
         />
+
+        {SEND_DOCUMENT_ENABLED && (
+          <SendDocumentSection
+            caps={caps}
+            job={job}
+            onPress={() => setShowSendDocumentModal(true)}
+          />
+        )}
 
         <ChecklistSection
           checklist={checklist}
@@ -566,7 +574,21 @@ export default function JobDetailScreen() {
         clientName={job?.client_name}
         jobId={id}
         onDocumentShared={handleDocumentShared}
+        role={me?.role}
       />
+
+      {SEND_DOCUMENT_ENABLED && (
+        <SendDocumentModal
+          visible={showSendDocumentModal}
+          onClose={() => setShowSendDocumentModal(false)}
+          jobId={id}
+          job={job}
+          caps={caps}
+          role={me?.role}
+          isOnline={isOnline}
+          customerName={job?.client_name}
+        />
+      )}
 
       <OnTheWayModal
         visible={showOnTheWayModal}

@@ -64,7 +64,7 @@ describe("PDF lock flip", () => {
     process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES = "1";
     const R = require("react"); const T = require("react-test-renderer");
     const { DocumentShareModal } = require("../src/components/JobDetail/DocumentShareModal");
-    let t; T.act(() => { t = T.create(R.createElement(DocumentShareModal, { visible: true, onClose() {}, documentType: "invoice", document: { id: "i1" }, jobId: "j1" })); });
+    let t; T.act(() => { t = T.create(R.createElement(DocumentShareModal, { visible: true, role: "Admin", onClose() {}, documentType: "invoice", document: { id: "i1" }, jobId: "j1" })); });
     expect(JSON.stringify(t.toJSON())).toMatch(/Download PDF/);
     jest.dontMock("../src/utils/featureLocks");
   });

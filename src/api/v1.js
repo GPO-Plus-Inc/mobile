@@ -967,7 +967,10 @@ export function createV1Api(
       });
     },
     getOrganization: () => call("/v1/organization"),
-    // channel is email only in v1; `to` is optional.
+    // channel is email only in v1. documentId is the JOB id of a Completed job. "to" is optional and OFFICE roles
+    // only: the API answers 403 RECIPIENT_OVERRIDE_NOT_ALLOWED to an assigned-only caller (technician, DSD driver)
+    // that sends it, so callers for those roles must omit it (see utils/sendDocument.js). Idempotency-Key is
+    // required; pass opts.idempotencyKey to reuse one across a retry (call() makes a new one otherwise).
     sendDocument: ({ documentId, to }, opts = {}) =>
       call("/v1/send-document", {
         method: "POST",

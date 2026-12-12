@@ -58,7 +58,10 @@ describe("item 2 (QA Low): Sales Manager view-only; Office Dispatcher locked out
   test.each(["Sales Manager", "sales", "sales_manager"])(
     "%s: view jobs + read-only line items only, still staff (Settings / Sign out / Delete account), tabs Home/Jobs/Settings",
     (role) => {
-      expect(getRoleCapabilities(role)).toEqual(VIEW_ONLY);
+      // Bryan's Dec 12 8:38 AM ruling + QA F-1 (#48 r3): Sales sends the report to the customer on file only,
+      // so sendDocument is true; sendDocumentCustomAddress stays false (never sends `to`).
+      expect(getRoleCapabilities(role)).toEqual({ ...VIEW_ONLY, sendDocument: true });
+      expect(getRoleCapabilities(role).sendDocumentCustomAddress).toBe(false);
       expect(tabsOf(role, PERMISSION_TAB_STRINGS)).toEqual(["home", "jobs", "settings"]);
     },
   );

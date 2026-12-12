@@ -247,11 +247,12 @@ export function useActivityLog(jobId) {
     );
   };
 
-  const logDocumentShare = (documentType, method, recipient) => {
+  // Security L-2 (#48 r3): no recipient / email in the description or metadata.
+  const logDocumentShare = (documentType, method) => {
     return logActivity(
       "document_shared",
-      `${documentType === "service-report" ? "Service report" : "Invoice"} sent via ${method} to ${recipient}`,
-      { documentType, method, recipient },
+      `${documentType === "service-report" ? "Service report" : "Invoice"} sent via ${method}`,
+      { documentType, method },
     );
   };
 

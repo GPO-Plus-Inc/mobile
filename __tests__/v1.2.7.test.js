@@ -234,7 +234,7 @@ describe("mock-only routes gating", () => {
   });
   it("DocumentShareModal is hidden by default; when on it offers Email only (SMS and PDF locks off)", () => {
     const { DocumentShareModal } = require("../src/components/JobDetail/DocumentShareModal");
-    const el = <DocumentShareModal visible onClose={() => {}} documentType="invoice" document={{ id: "i1", invoice_number: "INV-1" }} jobId="j1" />;
+    const el = <DocumentShareModal visible role="Admin" onClose={() => {}} documentType="invoice" document={{ id: "i1", invoice_number: "INV-1" }} jobId="j1" />;
     expect(texts(render(el))).toBe("null");
     process.env[ENV] = "1";
     const s = texts(render(el));

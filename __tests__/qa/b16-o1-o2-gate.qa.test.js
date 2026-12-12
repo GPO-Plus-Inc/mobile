@@ -123,7 +123,7 @@ describe("QA #44 (2) O1: line-item capability matrix and the Sales Manager read-
     for (const role of Object.keys(WANT)) { const c = getRoleCapabilities(role); if (c.editLineItems) expect(c.viewLineItems).toBe(true); }
   });
   test("Sales Manager: the ONLY truthy capabilities are viewJobs and viewLineItems", () => {
-    expect(Object.entries(getRoleCapabilities("Sales Manager")).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["viewJobs", "viewLineItems"]);
+    expect(Object.entries(getRoleCapabilities("Sales Manager")).filter(([, v]) => v).map(([k]) => k).sort()).toEqual(["sendDocument", "viewJobs", "viewLineItems"]); // QA F-1 (#48 r3, Bryan Dec 12 8:38): + sendDocument, customer on file only;
   });
   test("Sales Manager job detail: price and subtotal visible; no pressable inside the line-items section; no write sent", async () => {
     signIn("Sales Manager");

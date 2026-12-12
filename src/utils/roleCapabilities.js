@@ -22,6 +22,8 @@ export const CAPABILITY_KEYS = Object.freeze([
   "viewLineItems", // READ the job's line items and prices (GET /v1/jobs/:id/line-items); no add/edit/remove
   "editLineItems", // inventory / services / reports / invoices on a job (job.update)
   "notifyOnWay", // POST /v1/jobs/:id/notify-on-way
+  "sendDocument", // POST /v1/send-document: email a completed job's service report (customer on file)
+  "sendDocumentCustomAddress", // same route with body.to: office callers only (full job.update); assigned-only gets 403 RECIPIENT_OVERRIDE_NOT_ALLOWED
   "clockInOut", // POST /v1/clock-in|out, lunch/*, break/*, GET /v1/work-sessions
   "gpsTracking", // POST /v1/location, /v1/location-batches (+ background task)
   "listCompanyJobs", // job LIST shows every company job (GET /v1/jobs scope=company; API dependency)
@@ -33,7 +35,10 @@ const all = () => Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, true]));
 const freeze = (o) => Object.freeze(o);
 
 // Technician / DSD Driver: job.view.assigned + job.update.assigned + attendance.clock + tracking.report.
-const FIELD = freeze({ ...all(), listCompanyJobs: false, startUnassignedJobs: false });
+// sendDocument is on (job.update.assigned reaches POST /v1/send-document for their own jobs), but they may
+// NEVER choose the recipient: the API answers 403 RECIPIENT_OVERRIDE_NOT_ALLOWED to any assigned-only caller
+// that sends "to" (Prism apps/api/controller/documents/sendDocumentController.js:72). Customer on file only.
+const FIELD = freeze({ ...all(), listCompanyJobs: false, startUnassignedJobs: false, sendDocumentCustomAddress: false });
 
 // Dispatch Manager (seed: job.view, job.create, job.assign, job.update, account.view, client.view,
 // inventory.view, web.access). No attendance.clock / tracking.report -> clock and GPS would be 403.
@@ -41,12 +46,20 @@ const FIELD = freeze({ ...all(), listCompanyJobs: false, startUnassignedJobs: fa
 // action open in the app is Start on UNASSIGNED jobs (job.update is org-wide on the server and an
 // office Start has no clock-in requirement; the API logs the actor). Everything else stays off, except
 // READ-ONLY line items with prices (Bryan, Dec 8: "Yes, Dispatch and Billing should see line-item prices too.").
-const DISPATCH_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true });
+// Item 80 (Dec 12): Dispatch may email a completed job's service report, to the customer on file or to another
+// address (full job.update is office scope on POST /v1/send-document, sendDocumentController.js:72).
+const DISPATCH_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true, listCompanyJobs: true, startUnassignedJobs: true, sendDocument: true, sendDocumentCustomAddress: true });
 
 // Billing Manager (seed: invoice.view/create/update, account.view, job.view, estimate.view, web.access).
+// Send report (Bryan, Dec 12 8:38 AM, via Grokbot): Billing may email a completed job's service report to the
+// CUSTOMER ON FILE only, like Technician / DSD Driver. Never a typed address (sendDocumentCustomAddress stays off,
+// so the app never sends "to"; the API answers 403 to "to" from a non-office caller). NOTE: on Prism main a0cb8755
+// the seed Billing Manager has no job.update(.assigned) key, so POST /v1/send-document is still 403 for Billing
+// (config/routePermissions.js:196; sesDocumentEmail.test.js:183) until the API grants it; the app shows its fixed
+// "no permission" string for that 403.
 // job.view only: every job write, clock-in and GPS call would be 403. READ-ONLY line items with prices
 // (Bryan, Dec 8: "Yes, Dispatch and Billing should see line-item prices too."); GET line-items needs job.view.
-const BILLING_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true });
+const BILLING_MANAGER = freeze({ ...none(), viewJobs: true, viewLineItems: true, sendDocument: true });
 
 // Legacy roles (QA Low, Dec 4): fail closed to VIEW-ONLY (assigned list, no actions) because nothing
 // authorizes field actions for them:
@@ -61,7 +74,9 @@ const LEGACY_VIEW_ONLY = freeze({ ...none(), viewJobs: true });
 // above, plus a READ-ONLY line-items section with prices. GET line-items needs job.view, which the seed
 // Sales Manager has. Still no add / edit / remove (editLineItems stays off). Dispatch Manager and Billing
 // Manager got the same read-only view on Dec 8 (see above).
-const SALES_MANAGER = freeze({ ...LEGACY_VIEW_ONLY, viewLineItems: true });
+// Send report (Bryan, Dec 12 8:38 AM): Sales Manager may email the report to the CUSTOMER ON FILE only, same as
+// Billing above (no typed address; same API 403 caveat until the API grants Sales a job.update key).
+const SALES_MANAGER = freeze({ ...LEGACY_VIEW_ONLY, viewLineItems: true, sendDocument: true });
 // FIELD (technician / DSD) deliberately has startUnassignedJobs=false and listCompanyJobs=false.
 
 export const ROLE_CAPABILITIES = freeze({
