@@ -83,11 +83,19 @@ export function seesFullCustomerEmail(role) {
 // j***@domain.com: the local part's first character, then ***, then the full @domain. A 1-character local part
 // becomes "j***@domain.com" too (the length is not revealed). Anything that is not a valid single address gives
 // null, so nothing raw is ever shown.
+// API #112 already masks the address for Technician / DSD Driver the same way ("j***@acme.com"); such a value is
+// kept exactly as it is (masking it again gives the same text). The first character is a whole code point, so a
+// non-BMP first character is never split.
+const MASKED_EMAIL_RE = /^[^@]\*\*\*@/u;
+export function isMaskedEmail(value) {
+  return typeof value === "string" && MASKED_EMAIL_RE.test(value);
+}
 export function maskEmail(value) {
   const v = normalizeRecipient(value);
   if (!isValidRecipientEmail(v)) return null;
+  if (isMaskedEmail(v)) return v;
   const at = v.indexOf("@");
-  return v[0] + "***" + v.slice(at);
+  return Array.from(v.slice(0, at))[0] + "***" + v.slice(at);
 }
 
 // The address text the dialog shows next to "Customer on file" for this role, or null.
@@ -95,7 +103,7 @@ export function customerEmailForDisplay(job, role) {
   const onFile = customerEmailOnFile(job);
   if (!onFile) return null;
   const email = seesFullCustomerEmail(role) ? onFile.email : maskEmail(onFile.email);
-  return email ? { email, source: onFile.source, masked: email !== onFile.email } : null;
+  return email ? { email, source: onFile.source, masked: email !== onFile.email || isMaskedEmail(email) } : null;
 }
 
 // Only a completed job has a service report (API returns 404 for any other status).

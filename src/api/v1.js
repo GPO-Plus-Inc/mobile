@@ -122,12 +122,19 @@ export function normalizeError(data) {
   return data;
 }
 
+// First non-blank string, as sent (no reformatting); otherwise null.
+function firstEmailText(...values) {
+  for (const v of values) if (typeof v === "string" && v.trim()) return v;
+  return null;
+}
+
 // Spec job summary/detail -> the field names the screens already read.
 export function adaptJob(job) {
   if (!job || typeof job !== "object") return job;
   const loc = job.service_location || {};
   const account = job.account || {};
   const contact = (account.contacts || [])[0] || {};
+  const primary = account.primary_contact && typeof account.primary_contact === "object" ? account.primary_contact : {};
   const contactName = [contact.first_name, contact.last_name]
     .filter(Boolean)
     .join(" ");
@@ -151,7 +158,10 @@ export function adaptJob(job) {
       loc.location_name ??
       null,
     client_phone: job.client_phone ?? contact.phone ?? null,
-    client_email: job.client_email ?? contact.email ?? null,
+    // QA F-1 on API #112: GET /v1/jobs/:id sends service_location.email and account.primary_contact.email (already
+    // masked server-side, j***@domain, for Technician and DSD Driver). Server order: location first, then the
+    // primary contact; the legacy flat client_email and account.contacts[0].email are last fallbacks only.
+    client_email: firstEmailText(loc.email, primary.email, job.client_email, contact.email),
     client_contact_name: contactName || null,
     access_notes: loc.notes ?? null,
   };
