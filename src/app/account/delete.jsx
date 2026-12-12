@@ -150,7 +150,15 @@ export default function DeleteAccountScreen() {
         }
       }
 
-      if (!keyRef.current) keyRef.current = newDeletionIdempotencyKey();
+      if (!keyRef.current) {
+        try {
+          keyRef.current = newDeletionIdempotencyKey();
+        } catch {
+          // Security #54 L-1: no secure random source. Fixed message, nothing sent.
+          setError({ kind: "unknown", message: ACCOUNT_DELETION_MESSAGES.generic });
+          return;
+        }
+      }
       // M1: persist a non-secret marker before the request, so a lost response
       // can still finish the local wipe on the next launch.
       try {

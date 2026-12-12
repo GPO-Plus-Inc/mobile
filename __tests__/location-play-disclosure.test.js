@@ -82,7 +82,8 @@ describe("disclosure copy", () => {
     expect(LOCATION_DISCLOSURE_BODY).toContain("collects your location in the background while you're clocked in, even when the app is closed or not in use");
     expect(LOCATION_DISCLOSURE_BODY).toContain("only between clock-in and clock-out");
     expect(LOCATION_DISCLOSURE_BODY).toContain("so your company's admins and dispatch team can see your position on the route"); // #51 Security N-1
-    expect(LOCATION_DISCLOSURE_BODY).toContain("see your position on the route. They see it on a map in the PRISM+ web dashboard, which uses Google Maps. Location is collected only"); // #113 Security L-2
+    expect(LOCATION_DISCLOSURE_BODY).toContain("see your position on the route. They see it on a map in the PRISM+ web dashboard. When a dispatcher opens your marker, an approximate location is sent to Google Maps to show the map. Location is collected only"); // #113 Security L-2, #55 N-1
+    expect(LOCATION_DISCLOSURE_BODY).not.toContain("which uses Google Maps");
     expect(LOCATION_DISCLOSURE_BODY).toContain("A notification shows while location is tracked in the background."); // #51 Security N-2
     expect(LOCATION_DISCLOSURE_BODY).toContain("Tracking stops when you clock out.");
     expect(LOCATION_DISCLOSURE_BODY.endsWith(LOCATION_HISTORY_DISCLOSURE)).toBe(true);
@@ -283,4 +284,13 @@ test("source: the disclosure runs before the first OS prompt, plain JS only", ()
   const util = fs.readFileSync(path.join(__dirname, "../src/utils/locationDisclosure.js"), "utf8");
   expect(util).not.toMatch(/requireNativeModule|NativeModules/);
   expect(util).not.toMatch(/request(Foreground|Background)PermissionsAsync/);
+});
+
+// Security #55 N-2 (copy only): the background-denied alert says why "Always" is asked, without "track your progress".
+describe("background-denied alert copy (#55 N-2)", () => {
+  it("uses the clocked-in wording and keeps the 1-year retention sentence", () => {
+    const src = require("fs").readFileSync(require("path").join(__dirname, "../src/hooks/useLocationTracking.js"), "utf8");
+    expect(src).toContain("To keep sharing your location while you\\'re clocked in and the app is in the background, allow location access \"Always\". While your account is active, your location history is kept for 1 year, then deleted.");
+    expect(src).not.toMatch(/track your progress/);
+  });
 });

@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
-import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
+import { queryClockStatus, CLOCK_IN, sessionWithAttendance } from "@/utils/workSession";
+import { runClockAction, workActionErrorMessage } from "@/utils/clockAttempt";
 
 // enabled=false for roles without attendance.clock: no clock/break calls are offered or made.
 export function useWorkStatus({ enabled = true } = {}) {
@@ -21,26 +22,29 @@ export function useWorkStatus({ enabled = true } = {}) {
     retry: 1,
   });
 
+  // Clock in / out (Prism #108): one Idempotency-Key and one tap-time deviceTime per tap, reused by
+  // every retry of that tap (utils/clockAttempt.js). Online only. Errors are fixed strings.
   const clockMutation = useMutation({
-    mutationFn: async (action) => {
-      const { ok, data } = await v1.workAction(action);
-      if (!ok) {
-        throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
-      }
-      return data;
+    mutationFn: (action) => runClockAction(v1, action),
+    retry: (failureCount, error) => error?.retryable === true && failureCount < 2,
+    retryDelay: 1500,
+    onSuccess: (data) => {
+      // Clocked in or out comes from attendance.status, never clock_out_time: while a same-day second
+      // shift is open the server still shows the first shift's clock_out_time.
+      queryClient.setQueryData(["work-status"], (prev) => sessionWithAttendance(prev, data?.attendance));
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["work-status"] });
     },
   });
 
   const lunchMutation = useMutation({
     mutationFn: async (action) => {
-      const { ok, data } = await v1.workAction(action);
-      if (!ok) {
-        throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
+      const result = await v1.workAction(action);
+      if (!result.ok) {
+        throw new Error(workActionErrorMessage(action, result));
       }
-      return data;
+      return result.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["work-status"] });
@@ -49,11 +53,11 @@ export function useWorkStatus({ enabled = true } = {}) {
 
   const breakMutation = useMutation({
     mutationFn: async (action) => {
-      const { ok, data } = await v1.workAction(action);
-      if (!ok) {
-        throw new Error(data?.error || `Failed to ${action.replace("_", " ")}`);
+      const result = await v1.workAction(action);
+      if (!result.ok) {
+        throw new Error(workActionErrorMessage(action, result));
       }
-      return data;
+      return result.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["work-status"] });

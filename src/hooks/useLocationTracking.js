@@ -273,7 +273,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (backgroundStatus !== "granted") {
         Alert.alert(
           "Background Location",
-          'For the best experience, allow location access "Always" so we can track your progress even when the app is in the background. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
+          'To keep sharing your location while you\'re clocked in and the app is in the background, allow location access "Always". While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
           [{ text: "OK" }],
         );
       }

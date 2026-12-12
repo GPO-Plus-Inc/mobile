@@ -28,6 +28,10 @@ const WORK_ACTIONS = {
 
 // Contract v1.2.1 rejects unknown request fields (400), so every body is built
 // from the spec's field list only. Undefined/null values are dropped.
+// Only these work actions accept deviceTime (#108). The server body is strict when OFFLINE_CLOCK_ENABLED
+// is on (unknown keys are 400), so nothing else is ever added to these bodies.
+export const CLOCK_DEVICE_TIME_ACTIONS = Object.freeze(["clock_in", "clock_out"]);
+
 export const BODY_FIELDS = {
   workPoint: ["latitude", "longitude", "accuracy"],
   location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
@@ -484,15 +488,52 @@ function uuidFromGetRandomValues(cryptoObj) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function newDeletionIdempotencyKey() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
+// Security #54 L-1: Hermes may ship without crypto.getRandomValues / randomUUID. Order: globalThis.crypto
+// (when present), then expo-crypto's native CSPRNG. Never Math.random. expo-crypto is required lazily so a
+// build or test without its native module fails closed here (CSPRNG_UNAVAILABLE) instead of at import.
+export const CSPRNG_UNAVAILABLE = "CSPRNG_UNAVAILABLE";
+export class CsprngUnavailableError extends Error {
+  constructor() {
+    super("CSPRNG unavailable");
+    this.name = "CsprngUnavailableError";
+    this.code = CSPRNG_UNAVAILABLE;
   }
-  const fromValues = uuidFromGetRandomValues(globalThis.crypto);
-  if (fromValues) return fromValues;
-  throw new Error(
-    "CSPRNG unavailable: crypto.randomUUID and crypto.getRandomValues are missing",
-  );
+}
+function loadExpoCrypto() {
+  try {
+    return require("expo-crypto");
+  } catch {
+    return null;
+  }
+}
+function uuidFrom(source) {
+  try {
+    if (typeof source?.randomUUID === "function") {
+      const id = source.randomUUID();
+      if (typeof id === "string" && id.length >= 32) return id;
+    }
+  } catch {
+    // fall through to getRandomValues
+  }
+  try {
+    return uuidFromGetRandomValues(source);
+  } catch {
+    return null;
+  }
+}
+
+export function newDeletionIdempotencyKey() {
+  const fromGlobal = uuidFrom(globalThis.crypto);
+  if (fromGlobal) return fromGlobal;
+  const fromExpo = uuidFrom(loadExpoCrypto());
+  if (fromExpo) return fromExpo;
+  throw new CsprngUnavailableError();
+}
+
+// #108: one CSPRNG UUID v4 per clock tap (plain JS, no native module). A UUID matches the server's
+// Idempotency-Key rule (8-128 chars of A-Z a-z 0-9 . _ : -).
+export function newClockIdempotencyKey() {
+  return newDeletionIdempotencyKey();
 }
 
 export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
@@ -707,13 +748,20 @@ export function createV1Api(
 
     // --- clock in/out, work-session status
     getWorkStatus: () => call("/v1/work-sessions"),
-    workAction(action, point) {
+    // Prism API #108 (offline clock, main 3affcda6, docs/offline-clock.md): clock-in / clock-out take an
+    // optional body deviceTime (ISO-8601 with a zone, or epoch ms) and an optional Idempotency-Key header.
+    // Callers pass { idempotencyKey, deviceTime } from utils/clockAttempt.js so every retry of one tap sends
+    // the same key and the same tap time. Without them the call is exactly as before (fresh key per call,
+    // no deviceTime). deviceTime is only sent on clock-in / clock-out: lunch and break bodies stay empty.
+    workAction(action, point, { idempotencyKey, deviceTime } = {}) {
       const path = WORK_ACTIONS[action];
       if (!path) throw new Error(`Unknown work action: ${action}`);
-      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : undefined;
+      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : {};
+      if (deviceTime && CLOCK_DEVICE_TIME_ACTIONS.includes(action)) body.deviceTime = deviceTime;
       return call(path, {
         method: "POST",
-        body: body && Object.keys(body).length ? body : undefined,
+        body: Object.keys(body).length ? body : undefined,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
     },
 

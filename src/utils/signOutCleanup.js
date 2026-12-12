@@ -15,10 +15,18 @@ import { isDeletionAttemptInFlight, readDeletionMarker } from "@/utils/pendingDe
 import { deleteQueuedFiles } from "@/utils/wipeLocalData";
 import { clearLocationBatches } from "@/utils/locationBatchBuffer";
 import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
+import { clearClockAttempt } from "@/utils/clockAttempt";
 
 export async function clearUserDataOnSignOut() {
   const result = { held: false, failed: [] };
   bumpSessionEpoch();
+
+  // Security #54 I-2: the held clock attempt (Idempotency-Key + tap time) is per user. In memory only, never throws.
+  try {
+    clearClockAttempt();
+  } catch {
+    result.failed.push("clockAttempt");
+  }
 
   try {
     queryClient.clear();
