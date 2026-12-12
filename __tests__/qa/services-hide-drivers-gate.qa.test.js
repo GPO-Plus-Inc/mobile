@@ -54,7 +54,12 @@ describe("G1 role matrix: only a signed-in DSD Driver is filtered", () => {
     await open(r, LIST);
     expect(names()).toEqual(["Vis Svc", "Nof Svc"]);
   });
-  it.each(["Admin", "admin", "Technician", "Sales Manager", "Billing Manager", "Dispatch Manager", "dispatch", "technician", "customer", "Stock Clerk", "Office Lead", "", null, "Nobody"])("role %j sees every service, hidden or not", async (r) => {
+  // Re-pinned by mobile/hidden-services-technician (Bryan, Dec 12): Technicians are filtered like DSD Drivers.
+  it.each(["Technician", "technician", "tech", " TECHNICIAN "])("Technician spelling %j: hidden service is not listed", async (r) => {
+    await open(r, LIST);
+    expect(names()).toEqual(["Vis Svc", "Nof Svc"]);
+  });
+  it.each(["Admin", "admin", "Sales Manager", "Billing Manager", "Dispatch Manager", "dispatch", "customer", "Stock Clerk", "Office Lead", "", null, "Nobody"])("role %j sees every service, hidden or not", async (r) => {
     await open(r, LIST);
     expect(names()).toEqual(["Hid Svc", "Vis Svc", "Nof Svc"]);
   });
@@ -91,7 +96,7 @@ describe("G2 strictness: only boolean true hides", () => {
     const copy = JSON.parse(JSON.stringify(a));
     expect(servicesVisibleToRole(a, "DSD Driver").map((s) => s.id)).toEqual(["B"]);
     expect(a).toEqual(copy);
-    expect(servicesVisibleToRole(a, "technician")).toBe(a);
+    expect(servicesVisibleToRole(a, "admin")).toBe(a);
   });
 });
 
@@ -106,9 +111,15 @@ describe("G3 search, refresh, role change", () => {
     await act(async () => input.props.onChangeText("vis"));
     expect(names()).toEqual(["Vis Svc"]);
   });
-  it("technician finds the same hidden service by search", async () => {
+  // Re-pinned by mobile/hidden-services-technician (Bryan, Dec 12): a Technician no longer finds it; Admin does.
+  it("technician cannot find the hidden service by search; admin finds it", async () => {
     await open("technician", [svc("Hid", { [F]: true, name: "Zebra Wash Svc" })]);
-    const input = tree.root.findByProps({ placeholder: "Search services by name or description" });
+    let input = tree.root.findByProps({ placeholder: "Search services by name or description" });
+    await act(async () => input.props.onChangeText("zebra"));
+    expect(names()).toEqual([]);
+    act(() => tree.unmount()); tree = null;
+    await open("Admin", [svc("Hid", { [F]: true, name: "Zebra Wash Svc" })]);
+    input = tree.root.findByProps({ placeholder: "Search services by name or description" });
     await act(async () => input.props.onChangeText("zebra"));
     expect(names()).toEqual(["Zebra Wash Svc"]);
   });
@@ -127,8 +138,9 @@ describe("G3 search, refresh, role change", () => {
     expect(v1.listServices).toHaveBeenCalledTimes(2);
     expect(names()).toEqual(["B Svc", "D Svc"]);
   });
-  it("the filter follows the signed-in role live: tech -> DSD hides, DSD -> admin shows (no refetch needed)", async () => {
-    await open("technician", [svc("Hid", { [F]: true }), svc("Vis")]);
+  // Re-pinned by mobile/hidden-services-technician (Bryan, Dec 12): starts from Admin (Technician now hides).
+  it("the filter follows the signed-in role live: admin -> DSD hides, DSD -> admin shows (no refetch needed)", async () => {
+    await open("Admin", [svc("Hid", { [F]: true }), svc("Vis")]);
     expect(names()).toEqual(["Hid Svc", "Vis Svc"]);
     await act(async () => { useAuthStore.setState({ user: { id: "u2", organizationId: "o1", role: "DSD Driver" } }); });
     expect(names()).toEqual(["Vis Svc"]);

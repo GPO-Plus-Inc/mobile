@@ -1,11 +1,13 @@
 import { normalizeRole } from "./staffAccess";
 
 /**
- * Hide-from-drivers flag on services (Bryan, Dec 7).
+ * Hide-from-drivers flag on services (Bryan, Dec 7; widened to Technicians Dec 12).
  *
- * Each service may carry a boolean that Bryan sets in the web admin. Prism API also drops flagged
- * services from what a DSD Driver gets back, so this is defense in depth only: the picker never shows a
- * flagged service to a DSD Driver even if one slips through.
+ * Each service may carry a boolean that Bryan sets in the web admin. A flagged service is hidden from
+ * field roles: DSD Drivers and Technicians. Admin, Sales Manager, Dispatch Manager and Billing Manager
+ * still see every service. Prism API also drops flagged services from what a DSD Driver gets back, so for
+ * DSD this is defense in depth: the picker never shows a flagged service to a field role even if one
+ * slips through.
  *
  * The field is `hiddenFromDrivers`, a strict boolean on each services-list item (Prism API #77,
  * contract 1.2.12). The name lives ONLY in this constant.
@@ -25,16 +27,27 @@ export function isDsdDriverRole(role) {
   return normalizeRole(role) === "dsd driver";
 }
 
-// Services a role may see in the services picker. Only DSD Drivers are filtered; every other role gets
-// the list unchanged. A non-array input gives [].
+// The signed-in role is a Technician ("Technician", "technician", "tech" ...), same normalization.
+export function isTechnicianRole(role) {
+  return normalizeRole(role) === "technician";
+}
+
+// Field roles that never see a flagged service (Bryan, Dec 12): DSD Driver and Technician.
+export function roleHidesFlaggedServices(role) {
+  return isDsdDriverRole(role) || isTechnicianRole(role);
+}
+
+// Services a role may see in the services picker. DSD Drivers and Technicians are filtered; every other
+// role gets the list unchanged. A non-array input gives [].
 export function servicesVisibleToRole(services, role) {
   if (!Array.isArray(services)) return [];
-  if (!isDsdDriverRole(role)) return services;
+  if (!roleHidesFlaggedServices(role)) return services;
   return services.filter((s) => !isServiceHiddenFromDrivers(s));
 }
 
 // Adding a service line (POST /v1/jobs/:id/line-items) can answer 404 with two codes (Prism API #77):
-//  - SERVICE_UNAVAILABLE: the service is hidden from this driver (or no longer offered).
+//  - SERVICE_UNAVAILABLE: the service is hidden from the caller's role (hidden-from-drivers only). An
+//    archived or unknown service is a 422 and gets the generic "Failed to add service" error.
 //  - NOT_FOUND (or no code): something else is missing, for example the job itself (QA L-1 on #37).
 export const SERVICE_UNAVAILABLE_CODE = "SERVICE_UNAVAILABLE";
 
