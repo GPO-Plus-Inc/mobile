@@ -11,3 +11,13 @@ jest.mock("expo-task-manager", () => ({
   getTaskOptionsAsync: jest.fn(async () => null),
   isAvailableAsync: jest.fn(async () => true),
 }));
+
+// Play location disclosure (src/utils/locationDisclosure.js): suites written before the disclosure
+// existed stub Alert with a no-op, so a real disclosure dialog would never be answered. By default the
+// disclosure answers "Continue" here; __tests__/location-play-disclosure.test.js runs the real module.
+jest.mock("./src/utils/locationDisclosure", () => ({
+  hasFullLocationGrant: jest.fn(async () => true),
+  showLocationDisclosure: jest.fn(async () => true),
+  ensureLocationDisclosure: jest.fn(async () => true),
+  __resetLocationDisclosureForTests: jest.fn(),
+}));
