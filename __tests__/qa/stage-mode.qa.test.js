@@ -327,6 +327,54 @@ describe("QA stage-mode: production mode and config unchanged", () => {
       { cwd: ROOT, encoding: "utf8" },
     );
     expect(diff).toBe("");
+    // QA 0041 (mobile #50): restore the eas.json coverage the diff pin gave. Apart from the
+    // internal-stage build and submit profiles, eas.json must still equal d2f7a50 exactly
+    // (cli, development, preview, production, submit.production; no extra profiles).
+    const baseEas = JSON.parse(
+      execFileSync("git", ["show", "d2f7a50:eas.json"], { cwd: ROOT, encoding: "utf8" }),
+    );
+    const { "internal-stage": _ib, ...buildRest } = eas.build;
+    const { "internal-stage": _is, ...submitRest } = eas.submit || {};
+    expect({ ...eas, build: buildRest, submit: submitRest }).toEqual(baseEas);
+  });
+});
+
+describe("QA stage-mode 0041: internal-stage (Play internal) build is stage-only", () => {
+  const eas = JSON.parse(fs.readFileSync(path.join(ROOT, "eas.json"), "utf8"));
+  const profile = eas.build["internal-stage"];
+
+  test("internal-stage points at stage-api only, pins EXPO_PUBLIC_API_ENV=stage, never the toggle", () => {
+    expect(profile.env.EXPO_PUBLIC_API_BASE_URL).toBe(STAGE);
+    expect(profile.env.EXPO_PUBLIC_API_BASE_URL).not.toMatch(ANCHORED_PROD);
+    expect(profile.env.EXPO_PUBLIC_API_ENV).toBe("stage");
+    expect(profile.env).not.toHaveProperty(STAGE_TOGGLE_FLAG);
+    expect(JSON.stringify(profile)).not.toMatch(ANCHORED_PROD);
+  });
+
+  test("no profile other than production can reach //api.prismplus.ai", () => {
+    const offenders = Object.entries(eas.build)
+      .filter(([name, p]) => name !== "production" && ANCHORED_PROD.test(JSON.stringify(p)))
+      .map(([name]) => name);
+    expect(offenders).toEqual([]);
+  });
+
+  test("internal-stage submit never targets the Play production track and carries no key", () => {
+    const sub = eas.submit["internal-stage"];
+    expect(sub).toEqual({ android: { track: "internal", releaseStatus: "draft" } });
+    expect(sub.android.track).not.toBe("production");
+  });
+
+  test("runtime with the internal-stage env: stage, locked, production unreachable", () => {
+    delete process.env[STAGE_TOGGLE_FLAG];
+    process.env.EXPO_PUBLIC_API_BASE_URL = profile.env.EXPO_PUBLIC_API_BASE_URL;
+    process.env.EXPO_PUBLIC_API_ENV = profile.env.EXPO_PUBLIC_API_ENV;
+    resetApiEnvironmentForTests();
+    expect(isStageToggleAllowed()).toBe(false);
+    expect(getApiEnvironment()).toBe("stage");
+    expect(getApiBaseUrl()).toBe(STAGE);
+    expect(() => setApiEnvironment("production")).toThrow();
+    expect(getApiEnvironment()).toBe("stage");
+    expect(isProductionApiHost(getApiBaseUrl())).toBe(false);
   });
 });
 
