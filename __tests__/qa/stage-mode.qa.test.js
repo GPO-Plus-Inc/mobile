@@ -321,7 +321,9 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     const { execFileSync } = require("child_process");
     const diff = execFileSync(
       "git",
-      ["diff", "d2f7a50", "HEAD", "--", "eas.json", "app.json"],
+      // eas.json dropped from this diff pin in item 91 (internal-stage profile added); its
+      // preview/production origins stay pinned by the expects above and in eas-internal-stage.test.js.
+      ["diff", "d2f7a50", "HEAD", "--", "app.json"],
       { cwd: ROOT, encoding: "utf8" },
     );
     expect(diff).toBe("");
