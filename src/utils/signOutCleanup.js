@@ -14,6 +14,7 @@ import { bumpSessionEpoch, notifySessionReset } from "@/utils/sessionReset";
 import { isDeletionAttemptInFlight, readDeletionMarker } from "@/utils/pendingDeletion";
 import { deleteQueuedFiles } from "@/utils/wipeLocalData";
 import { clearLocationBatches } from "@/utils/locationBatchBuffer";
+import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
 
 export async function clearUserDataOnSignOut() {
   const result = { held: false, failed: [] };
@@ -24,6 +25,11 @@ export async function clearUserDataOnSignOut() {
   } catch {
     result.failed.push("queryCache");
   }
+
+  // Security L-1 (mobile #51): the next user on this phone sees the location disclosure again. Always
+  // cleared, even when a deletion holds the data below (it is not needed to finish a deletion).
+  // Best-effort and never throws; the stored acknowledgement only counts for its own user id anyway.
+  await clearLocationDisclosureAck();
 
   let hold = false;
   try {

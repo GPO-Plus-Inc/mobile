@@ -81,8 +81,9 @@ describe("disclosure copy", () => {
     expect(LOCATION_DISCLOSURE_BODY).toContain("while you're clocked in");
     expect(LOCATION_DISCLOSURE_BODY).toContain("collects your location in the background while you're clocked in, even when the app is closed or not in use");
     expect(LOCATION_DISCLOSURE_BODY).toContain("only between clock-in and clock-out");
-    expect(LOCATION_DISCLOSURE_BODY).toContain("A notification shows while your location is being tracked");
-    expect(LOCATION_DISCLOSURE_BODY).toContain("tracking stops when you clock out");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("so your company's admins and dispatch team can see your position on the route"); // #51 Security N-1
+    expect(LOCATION_DISCLOSURE_BODY).toContain("A notification shows while location is tracked in the background."); // #51 Security N-2
+    expect(LOCATION_DISCLOSURE_BODY).toContain("Tracking stops when you clock out.");
     expect(LOCATION_DISCLOSURE_BODY.endsWith(LOCATION_HISTORY_DISCLOSURE)).toBe(true);
     expect(LOCATION_DISCLOSURE_BODY).toContain("kept for 1 year");
     expect(LOCATION_DISCLOSURE_CONTINUE).toBe("Continue");

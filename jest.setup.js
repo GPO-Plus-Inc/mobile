@@ -19,5 +19,6 @@ jest.mock("./src/utils/locationDisclosure", () => ({
   hasFullLocationGrant: jest.fn(async () => true),
   showLocationDisclosure: jest.fn(async () => true),
   ensureLocationDisclosure: jest.fn(async () => true),
+  recordLocationDisclosureAck: jest.fn(async () => true),
   __resetLocationDisclosureForTests: jest.fn(),
 }));

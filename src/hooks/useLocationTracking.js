@@ -12,7 +12,7 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
-import { ensureLocationDisclosure } from "@/utils/locationDisclosure";
+import { ensureLocationDisclosure, recordLocationDisclosureAck } from "@/utils/locationDisclosure";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   LOCATION_STOP,
@@ -236,8 +236,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const requestPermissions = async () => {
     try {
       // Play background-location policy: the in-app disclosure comes before any OS prompt. It is
-      // skipped when foreground and background are already granted. "Not now" asks the OS for
-      // nothing and shows no other alert.
+      // shown once per signed-in user (skipped after this user's acknowledgement while the foreground
+      // grant is held; see src/utils/locationDisclosure.js). "Not now" asks the OS for nothing and
+      // shows no other alert.
       const proceed = await ensureLocationDisclosure();
       if (!proceed) {
         disclosureDeclinedRef.current = true;
@@ -260,6 +261,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       // Request background permissions for continuous tracking
       const { status: backgroundStatus } =
         await Location.requestBackgroundPermissionsAsync();
+      // Security L-1 / QA I-1: both OS prompts have now been requested after the disclosure, so this
+      // user is not shown it again on the next clock-in. Never throws.
+      await recordLocationDisclosureAck();
       if (backgroundStatus !== "granted") {
         Alert.alert(
           "Background Location",

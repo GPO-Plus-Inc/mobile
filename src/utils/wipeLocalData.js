@@ -23,6 +23,7 @@ import { bumpSessionEpoch } from "@/utils/sessionReset";
 import { stopBackgroundLocationTask } from "@/utils/stopBackgroundLocation";
 import { clearDeletionMarker, recordWipeFailures } from "@/utils/pendingDeletion";
 import { deleteRegisteredPushToken } from "@/utils/pushToken";
+import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
 
 // Local files the offline queue references (queued photos). Only files inside the
 // app's own cache or document directory are deleted; a gallery or content:// URI
@@ -161,6 +162,8 @@ export async function wipeLocalData() {
   } catch {
     // ignore
   }
+  // Security L-1 (mobile #51): location disclosure acknowledgement (not a named step, same reason).
+  await clearLocationDisclosureAck();
   // M1/S5: drop the pending-deletion marker only when the critical stores were cleared.
   // If tokens or AsyncStorage failed, keep the marker (with the failed names) so the
   // next launch can retry the wipe.

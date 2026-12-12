@@ -1,7 +1,16 @@
 // Prominent location disclosure (Google Play background-location policy). It is shown before the
-// app asks the OS for location permission, and only when foreground + background ("Allow all the
-// time") are not both granted yet. Continue resolves true (the caller goes on to the OS prompts);
-// Not now, or dismissing the dialog, resolves false and the caller must not ask the OS for anything.
+// app asks the OS for location permission. Continue resolves true (the caller goes on to the OS
+// prompts); Not now, or dismissing the dialog, resolves false and the caller must not ask the OS for
+// anything.
+// When it is shown (ensureLocationDisclosure):
+//  - Signed-in user (Security L-1, QA I-1): once per user. It is skipped only when THIS user has an
+//    acknowledgement (src/utils/locationDisclosureAck.js) AND the foreground grant is still held. The
+//    acknowledgement is saved only after this user answered Continue and both OS prompts (foreground,
+//    background) were requested in that flow (recordLocationDisclosureAck, called by the hook). So no OS
+//    prompt is ever requested for the first time without the disclosure before it, a foreground-only
+//    user is not asked again on every clock-in, and a second user on a shared phone still sees it even
+//    when the OS grants are already in place. Sign-out and the account-deletion wipe clear it.
+//  - No signed-in user known: as before, skipped only when foreground + background are both granted.
 // Plain JS (React Native Alert): no new native module.
 import { Alert } from "react-native";
 import * as Location from "expo-location";
@@ -11,6 +20,17 @@ import {
   LOCATION_DISCLOSURE_CONTINUE,
   LOCATION_DISCLOSURE_NOT_NOW,
 } from "@/constants/locationDisclosure";
+import { useAuthStore } from "@/utils/auth/store";
+import { hasLocationDisclosureAck, saveLocationDisclosureAck } from "@/utils/locationDisclosureAck";
+
+function currentUserId() {
+  try {
+    const id = useAuthStore.getState()?.user?.id;
+    return id === null || id === undefined || id === "" ? null : String(id);
+  } catch {
+    return null;
+  }
+}
 
 async function isGranted(getter) {
   try {
@@ -56,8 +76,23 @@ export function showLocationDisclosure() {
 
 // Resolves true when the caller may go on to the OS permission prompts.
 export async function ensureLocationDisclosure() {
+  const userId = currentUserId();
+  if (userId) {
+    if ((await hasLocationDisclosureAck(userId)) && (await isGranted(Location.getForegroundPermissionsAsync))) {
+      return true;
+    }
+    return showLocationDisclosure();
+  }
   if (await hasFullLocationGrant()) return true;
   return showLocationDisclosure();
+}
+
+// Called by the hook after Continue led to both OS requests (foreground granted, background asked,
+// whatever its answer). Saves the acknowledgement for the signed-in user. Never throws.
+export async function recordLocationDisclosureAck() {
+  const userId = currentUserId();
+  if (!userId) return false;
+  return saveLocationDisclosureAck(userId);
 }
 
 export function __resetLocationDisclosureForTests() {
