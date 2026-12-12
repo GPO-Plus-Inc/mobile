@@ -145,6 +145,54 @@ describe("clock-in path", () => {
     h.unmount();
   });
 
+  // QA 0042 (mobile #51): a plain re-render with the same props does not re-run the auto-start effect,
+  // so the re-render check above cannot catch a missing "declined" guard. A retry tick does re-run it.
+  test("Not now: a retry tick while still clocked in does not show the disclosure again", async () => {
+    grants();
+    const h = mountClockedIn(true);
+    await h.mount();
+    await press("Not now");
+    await act(async () => { await flush(20); });
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    await act(async () => { await h.ref.v.retryTracking(); await flush(20); });
+    await act(async () => { await h.ref.v.retryTracking(); await flush(20); });
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    await h.set(false);
+    await h.set(true);
+    expect(alertSpy).toHaveBeenCalledTimes(2); // next clock-in asks again
+    h.unmount();
+  });
+
+  test("Continue, then the OS denies foreground: the existing permission alert follows, no background prompt, tracking idle", async () => {
+    grants();
+    Location.requestForegroundPermissionsAsync.mockImplementation(async () => { order.push("reqFg"); return { status: "denied" }; });
+    const h = mountClockedIn(true);
+    await h.mount();
+    await press("Continue");
+    await act(async () => { await flush(20); });
+    const titles = alertSpy.mock.calls.map((c) => c[0]);
+    expect(titles).toEqual([LOCATION_DISCLOSURE_TITLE, "Location Permission Required"]);
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    h.unmount();
+  });
+
+  test("Continue, foreground granted, background denied or blocked: background alert, foreground tracking still starts", async () => {
+    grants();
+    Location.requestBackgroundPermissionsAsync.mockImplementation(async () => { order.push("reqBg"); return { status: "denied" }; });
+    const h = mountClockedIn(true);
+    await h.mount();
+    await press("Continue");
+    await act(async () => { await flush(20); });
+    const titles = alertSpy.mock.calls.map((c) => c[0]);
+    expect(titles).toEqual([LOCATION_DISCLOSURE_TITLE, "Background Location"]);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
   test("dismissing the dialog counts as Not now", async () => {
     grants();
     const h = mountClockedIn(true);
@@ -213,6 +261,14 @@ describe("manual request (Settings)", () => {
     await expect(a).resolves.toBe(true);
     await expect(b).resolves.toBe(true);
   });
+});
+
+test("source: clock-in code neither imports the location hook nor the disclosure (clock-in cannot be gated on it)", () => {
+  const root = path.join(__dirname, "..");
+  for (const rel of ["src/hooks/useTimeTracking.js", "src/hooks/useJobActions.js", "src/utils/workSession.js", "src/utils/clockInPrompt.js"]) {
+    const src = fs.readFileSync(path.join(root, rel), "utf8");
+    expect([rel, /useLocationTracking|locationDisclosure/.test(src)]).toEqual([rel, false]);
+  }
 });
 
 test("source: the disclosure runs before the first OS prompt, plain JS only", () => {
