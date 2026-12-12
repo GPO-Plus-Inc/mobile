@@ -12,6 +12,7 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
+import { ensureLocationDisclosure } from "@/utils/locationDisclosure";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   LOCATION_STOP,
@@ -102,6 +103,9 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const watchTokenRef = useRef(0);
   const liveWatchRef = useRef(0);
   const fromRemovedWatch = (watchToken) => watchToken !== liveWatchRef.current;
+  // Play disclosure: "Not now" on the auto-start path (clock-in) is not asked again until the next
+  // clock-in. Manual requests (Settings) always show the disclosure again.
+  const disclosureDeclinedRef = useRef(false);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -231,6 +235,16 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // Request location permissions
   const requestPermissions = async () => {
     try {
+      // Play background-location policy: the in-app disclosure comes before any OS prompt. It is
+      // skipped when foreground and background are already granted. "Not now" asks the OS for
+      // nothing and shows no other alert.
+      const proceed = await ensureLocationDisclosure();
+      if (!proceed) {
+        disclosureDeclinedRef.current = true;
+        return false;
+      }
+      disclosureDeclinedRef.current = false;
+
       // Request foreground permissions
       const { status: foregroundStatus } =
         await Location.requestForegroundPermissionsAsync();
@@ -524,6 +538,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
 
     if (!trackingEnabled) {
       serverStopRef.current = null;
+      disclosureDeclinedRef.current = false; // the next clock-in shows the disclosure again
       pausedForBackgroundRef.current = null; // clocked out while backgrounded: nothing to resume
       failuresRef.current = 0;
       setStartFailures(0);
@@ -537,6 +552,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     if (hasGivenUp(failuresRef.current)) return;
     if (serverStopRef.current) return; // the server refused location: no auto-restart
     if (retryTimerRef.current) return; // waiting out the backoff
+    if (disclosureDeclinedRef.current) return; // "Not now" on the disclosure: wait for the next clock-in
     startTracking();
   }, [trackingEnabled, isTracking, manualOverride, privacyMode, retryTick, settingsLoaded]);
 
