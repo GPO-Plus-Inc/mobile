@@ -10,7 +10,11 @@
 //    prompt is ever requested for the first time without the disclosure before it, a foreground-only
 //    user is not asked again on every clock-in, and a second user on a shared phone still sees it even
 //    when the OS grants are already in place. Sign-out and the account-deletion wipe clear it.
-//  - No signed-in user known: as before, skipped only when foreground + background are both granted.
+//  - No user id known yet (cold start before GET /v1/me returns, or offline with /v1/me failing; Security
+//    #53 L-1): fail closed. The disclosure is always shown, whatever the OS grants are, and no
+//    acknowledgement is saved (recordLocationDisclosureAck needs a user id). Chosen over making the
+//    hook wait for the profile because it needs no new state in the tracking effect and cannot leave a
+//    clocked-in technician untracked when /v1/me never answers.
 // Plain JS (React Native Alert): no new native module.
 import { Alert } from "react-native";
 import * as Location from "expo-location";
@@ -83,16 +87,22 @@ export async function ensureLocationDisclosure() {
     }
     return showLocationDisclosure();
   }
-  if (await hasFullLocationGrant()) return true;
+  // Security #53 L-1: no user id, so consent cannot be tied to anyone. Never skip on OS grants alone.
   return showLocationDisclosure();
 }
 
+// The user id the dialog is being shown to. The hook captures it BEFORE ensureLocationDisclosure opens the
+// dialog and passes it to recordLocationDisclosureAck (Security #53 N-2).
+export function captureLocationDisclosureUserId() {
+  return currentUserId();
+}
+
 // Called by the hook after Continue led to both OS requests (foreground granted, background asked,
-// whatever its answer). Saves the acknowledgement for the signed-in user. Never throws.
-export async function recordLocationDisclosureAck() {
-  const userId = currentUserId();
-  if (!userId) return false;
-  return saveLocationDisclosureAck(userId);
+// whatever its answer). Saves the acknowledgement against the id captured when the dialog opened, never
+// against whoever is current at save time (Security #53 N-2). No id captured: nothing is saved. Never throws.
+export async function recordLocationDisclosureAck(userId) {
+  if (userId === null || userId === undefined || userId === "") return false;
+  return saveLocationDisclosureAck(String(userId));
 }
 
 export function __resetLocationDisclosureForTests() {

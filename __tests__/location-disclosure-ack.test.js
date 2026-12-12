@@ -87,6 +87,7 @@ describe("#51 Security N-1 / N-2: fixed disclosure text", () => {
   test("exact body", () => {
     expect(LOCATION_DISCLOSURE_BODY).toBe(
       "PRISM+ Technician collects your location in the background while you're clocked in, even when the app is closed or not in use, so your company's admins and dispatch team can see your position on the route. " +
+      "They see it on a map in the PRISM+ web dashboard, which uses Google Maps. " +
       "Location is collected only between clock-in and clock-out. " +
       "A notification shows while location is tracked in the background. " +
       "Tracking stops when you clock out. " +
@@ -161,6 +162,50 @@ describe("QA I-1: a foreground-only user is not shown the disclosure on every cl
   });
 });
 
+// Security #53 N-2: the ack belongs to the user who was current when the dialog opened.
+describe("Security #53 N-2: the ack is saved for the user captured when the dialog opened", () => {
+  test("the user changes while the dialog is open: the ack is saved for the original user only, none for the new one", async () => {
+    grants({ fg: "granted", bg: "denied" });
+    signIn("tech-1");
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    signIn("tech-2"); // another user becomes current while the dialog is still open
+    await answer("Continue");
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    expect(mockStore.get(LOCATION_DISCLOSURE_ACK_KEY)).toBe(JSON.stringify({ u: "tech-1" }));
+    h.unmount();
+  });
+
+  test("no user id when the dialog opened, a profile arrives while it is open: no ack is saved for anyone", async () => {
+    grants({ fg: "granted", bg: "denied" });
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    signIn("tech-2");
+    await answer("Continue");
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    h.unmount();
+  });
+
+  test("recordLocationDisclosureAck saves against the id it is given, not the current user", async () => {
+    signIn("tech-2");
+    expect(await recordLocationDisclosureAck("tech-1")).toBe(true);
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+  });
+
+  test("the hook captures the id before the dialog opens (source check)", () => {
+    const hook = fs.readFileSync(path.join(ROOT, "src/hooks/useLocationTracking.js"), "utf8");
+    const iCap = hook.indexOf("const ackUserId = captureLocationDisclosureUserId()");
+    const iEnsure = hook.indexOf("await ensureLocationDisclosure()");
+    expect(iCap).toBeGreaterThan(0);
+    expect(iEnsure).toBeGreaterThan(iCap);
+  });
+});
+
 describe("Security L-1: the acknowledgement is per user", () => {
   test("a second user on a shared phone sees the disclosure even with both OS grants held", async () => {
     await saveLocationDisclosureAck("tech-1");
@@ -185,7 +230,7 @@ describe("Security L-1: the acknowledgement is per user", () => {
 
   test("the same user with an ack and the grants held skips it", async () => {
     signIn(42);
-    await recordLocationDisclosureAck();
+    await recordLocationDisclosureAck("42");
     expect(mockStore.get(LOCATION_DISCLOSURE_ACK_KEY)).toBe(JSON.stringify({ u: "42" }));
     grants({ fg: "granted", bg: "granted" });
     await expect(ensureLocationDisclosure()).resolves.toBe(true);
@@ -204,12 +249,48 @@ describe("Security L-1: the acknowledgement is per user", () => {
     expect(disclosureCalls()).toHaveLength(1);
   });
 
-  test("no signed-in user: nothing is stored and the old rule applies (skip only with both grants)", async () => {
+  // Security #53 L-1: with no user id known (cold start before /v1/me, or offline with /v1/me failing)
+  // the disclosure is never skipped on OS grants alone, and nothing is stored without a user id.
+  test("no user id known, both OS grants held: the disclosure is shown (fails closed) and no ack is saved", async () => {
     grants({ fg: "granted", bg: "granted" });
-    await expect(ensureLocationDisclosure()).resolves.toBe(true);
-    expect(await recordLocationDisclosureAck()).toBe(false);
+    const p = ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    expect(disclosureCalls()).toHaveLength(1);
+    await answer("Continue");
+    await expect(p).resolves.toBe(true);
+    expect(await recordLocationDisclosureAck(null)).toBe(false);
+    expect(await recordLocationDisclosureAck(undefined)).toBe(false);
     expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+  });
+
+  test("no user id known: Not now resolves false, so the caller asks the OS for nothing", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    const p = ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    await answer("Not now");
+    await expect(p).resolves.toBe(false);
+  });
+
+  test("a known user with an ack and both grants held skips; a known user without an ack is shown it", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    await expect(ensureLocationDisclosure()).resolves.toBe(true);
     expect(disclosureCalls()).toHaveLength(0);
+    signIn("tech-2");
+    ensureLocationDisclosure();
+    await act(async () => { await flush(10); });
+    expect(disclosureCalls()).toHaveLength(1);
+  });
+
+  test("cold start: the hook with no user id and both grants held still shows the disclosure, then saves no ack", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    const h = mountClockedIn();
+    await h.mount();
+    expect(disclosureCalls()).toHaveLength(1);
+    await answer("Continue");
+    expect(SecureStore.setItemAsync).not.toHaveBeenCalled();
+    h.unmount();
   });
 
   test("clearLocationDisclosureAck deletes the entry and never throws", async () => {
@@ -239,7 +320,7 @@ describe("Security L-1: the acknowledgement is per user", () => {
   test("the hook saves the ack only right after the background request (source check)", () => {
     const hook = fs.readFileSync(path.join(ROOT, "src/hooks/useLocationTracking.js"), "utf8");
     const iBg = hook.indexOf("requestBackgroundPermissionsAsync()");
-    const iAck = hook.indexOf("await recordLocationDisclosureAck()");
+    const iAck = hook.indexOf("await recordLocationDisclosureAck(ackUserId)");
     expect(iBg).toBeGreaterThan(0);
     expect(iAck).toBeGreaterThan(iBg);
     expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(1);

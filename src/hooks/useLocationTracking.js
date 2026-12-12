@@ -12,7 +12,11 @@ import {
   hasGivenUp,
 } from "@/utils/locationRetry";
 import { toBatteryMode } from "@/utils/locationBattery";
-import { ensureLocationDisclosure, recordLocationDisclosureAck } from "@/utils/locationDisclosure";
+import {
+  ensureLocationDisclosure,
+  recordLocationDisclosureAck,
+  captureLocationDisclosureUserId,
+} from "@/utils/locationDisclosure";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   LOCATION_STOP,
@@ -239,6 +243,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       // shown once per signed-in user (skipped after this user's acknowledgement while the foreground
       // grant is held; see src/utils/locationDisclosure.js). "Not now" asks the OS for nothing and
       // shows no other alert.
+      // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
+      const ackUserId = captureLocationDisclosureUserId();
       const proceed = await ensureLocationDisclosure();
       if (!proceed) {
         disclosureDeclinedRef.current = true;
@@ -263,7 +269,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         await Location.requestBackgroundPermissionsAsync();
       // Security L-1 / QA I-1: both OS prompts have now been requested after the disclosure, so this
       // user is not shown it again on the next clock-in. Never throws.
-      await recordLocationDisclosureAck();
+      await recordLocationDisclosureAck(ackUserId);
       if (backgroundStatus !== "granted") {
         Alert.alert(
           "Background Location",

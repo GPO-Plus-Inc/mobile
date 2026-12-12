@@ -351,6 +351,13 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     expect(baseEas.build.production.channel).toBeUndefined();
     expect(eas.build.production.channel).toBe("production");
     baseEas.build.production.channel = "production";
+    // Security #53 N-1: development and preview gain their own channels; nothing else changes.
+    expect(baseEas.build.development.channel).toBeUndefined();
+    expect(baseEas.build.preview.channel).toBeUndefined();
+    expect(eas.build.development.channel).toBe("development");
+    expect(eas.build.preview.channel).toBe("preview");
+    baseEas.build.development.channel = "development";
+    baseEas.build.preview.channel = "preview";
     expect({ ...eas, build: buildRest, submit: submitRest }).toEqual(baseEas);
   });
 });
