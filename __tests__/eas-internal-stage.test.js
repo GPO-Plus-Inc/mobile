@@ -64,6 +64,22 @@ describe("eas.json update channels (Security L-1(a))", () => {
     expect(prod).toBe("production");
     expect(stage).not.toBe(prod);
   });
+
+  // Security #53 N-1: every profile is explicit, so no profile can silently share another's channel.
+  // preview points at stage-api, so it must never be "production".
+  it("development and preview have their own channels, all four differ, and updates stay off", () => {
+    expect(eas.build.development.channel).toBe("development");
+    expect(eas.build.preview.channel).toBe("preview");
+    const channels = ["development", "preview", "internal-stage", "production"].map((k) => eas.build[k].channel);
+    expect(new Set(channels).size).toBe(4);
+    expect(eas.build.preview.channel).not.toBe("production");
+    expect(eas.build.preview.channel).not.toBe("internal-stage");
+    expect(eas.build.production.autoIncrement).toBe(true);
+    // OTA stays off: no updates block in app.json, no updates.url (Security #52 L-1(b)-(e) still open).
+    const app = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8"));
+    expect(app.expo.updates).toBeUndefined();
+    expect(JSON.stringify(app)).not.toMatch(/"updates"|u\.expo\.dev/);
+  });
 });
 
 describe("app runtime with the internal-stage env", () => {
