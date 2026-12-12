@@ -1,17 +1,26 @@
 import { View, Text, Modal, TouchableOpacity, TextInput, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSendDocument } from "@/hooks/useSendDocument";
-import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH } from "@/utils/sendDocument";
+import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH, customerEmailOnFile, CUSTOMER_EMAIL_SOURCE_LOCATION } from "@/utils/sendDocument";
 
 // "Email service report" dialog. Technicians and DSD drivers see only "Customer on file" (the server picks the
 // address; the app never sends "to" for them). Admin and Dispatch Manager can also type another address.
 // Every message on screen is a fixed string (utils/sendDocument.js); server text is never shown.
-export function SendDocumentModal({ visible, onClose, jobId, caps, isOnline = true, customerName = "" }) {
+// The address next to "Customer on file" comes from customerEmailOnFile(job) (server order: service location email,
+// then account contact). It is display only: nobody can edit it, and it is never sent as "to" (the server resolves
+// the recipient itself). GET /v1/jobs/:id does not carry either field today, so normally no address is shown.
+export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, isOnline = true, customerName = "" }) {
   const insets = useSafeAreaInsets();
   const s = useSendDocument({ jobId, caps, isOnline });
   const custom = s.mode === RECIPIENT_CUSTOM;
   const canPickAddress = s.choices.includes(RECIPIENT_CUSTOM);
-  const disabled = s.sending || s.sent || !isOnline || (custom && !s.address.trim());
+  const onFile = customerEmailOnFile(job);
+  const disabled = s.sending || s.sent || !isOnline || (custom && !s.address.trim()) || (!custom && s.noRecipientOnFile);
+  const customerSubtitle = onFile
+    ? `${onFile.email} (${onFile.source === CUSTOMER_EMAIL_SOURCE_LOCATION ? "service location email" : "account contact email"})`
+    : s.noRecipientOnFile
+      ? "No email address is on file for this customer."
+      : "Sent to the service location's email, or the account contact's if the location has none.";
 
   const close = () => {
     if (s.sending) return; // keep the dialog while the request is out
@@ -21,7 +30,7 @@ export function SendDocumentModal({ visible, onClose, jobId, caps, isOnline = tr
 
   if (!visible) return null;
 
-  const option = (key, testID, title, subtitle) => {
+  const option = (key, testID, title, subtitle, subtitleTestID) => {
     const selected = s.mode === key;
     return (
       <TouchableOpacity
@@ -34,7 +43,7 @@ export function SendDocumentModal({ visible, onClose, jobId, caps, isOnline = tr
         style={{ backgroundColor: "white", padding: 14, borderRadius: 12, borderWidth: 2, borderColor: selected ? "#2563EB" : "#E5E7EB" }}
       >
         <Text style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}>{title}</Text>
-        <Text style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>{subtitle}</Text>
+        <Text testID={subtitleTestID} style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>{subtitle}</Text>
       </TouchableOpacity>
     );
   };
@@ -54,7 +63,7 @@ export function SendDocumentModal({ visible, onClose, jobId, caps, isOnline = tr
               {customerName ? `The PDF service report for ${customerName} is attached to the email.` : "The PDF service report is attached to the email."}
             </Text>
 
-            {option(RECIPIENT_CUSTOMER, "send-document-recipient-customer", "Customer on file", "Sent to the email address saved for this customer.")}
+            {option(RECIPIENT_CUSTOMER, "send-document-recipient-customer", "Customer on file", customerSubtitle, onFile ? "send-document-customer-email" : "send-document-customer-email-unknown")}
             {canPickAddress && option(RECIPIENT_CUSTOM, "send-document-recipient-custom", "Another address", "Type the email address to send to.")}
 
             {canPickAddress && custom && (

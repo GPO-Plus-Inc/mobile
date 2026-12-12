@@ -26,6 +26,10 @@ export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKe
   const [address, setAddressState] = useState("");
   const [status, setStatus] = useState("idle");
   const [message, setMessage] = useState("");
+  // The API said this customer has no address on file (400 no_recipient). Sending to the customer again would get
+  // the same 400, so the dialog disables Send for "Customer on file" until reopened. Office roles can still pick
+  // "Another address".
+  const [noRecipientOnFile, setNoRecipientOnFile] = useState(false);
   const inFlight = useRef(false);
   const sent = useRef(false);
   const attempt = useRef(null);
@@ -56,6 +60,7 @@ export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKe
     setAddressState("");
     setStatus("idle");
     setMessage("");
+    setNoRecipientOnFile(false);
   }, []);
 
   const send = useCallback(async () => {
@@ -64,6 +69,11 @@ export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKe
       setStatus("error");
       setMessage(SEND_DOCUMENT_MESSAGES.offline);
       return { ok: false, offline: true };
+    }
+    if (noRecipientOnFile && mode === RECIPIENT_CUSTOMER) {
+      setStatus("error");
+      setMessage(SEND_DOCUMENT_MESSAGES.noRecipientOnFile);
+      return { ok: false, noRecipientOnFile: true };
     }
     const req = buildSendDocumentRequest({ jobId, mode, address, caps });
     if (!req.ok) {
@@ -91,6 +101,7 @@ export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKe
       }
       const failure = describeSendDocumentFailure(result);
       attempt.current = { ...attempt.current, keep: failure.sameKey };
+      if (failure.noRecipientOnFile) setNoRecipientOnFile(true);
       if (failure.recipientNotAllowed) {
         setModeState(RECIPIENT_CUSTOMER);
         setAddressState("");
@@ -101,7 +112,7 @@ export function useSendDocument({ jobId, caps, isOnline = true, api = v1, makeKe
     } finally {
       inFlight.current = false;
     }
-  }, [address, api, caps, isOnline, jobId, makeKey, mode]);
+  }, [address, api, caps, isOnline, jobId, makeKey, mode, noRecipientOnFile]);
 
-  return { mode, setMode, address, setAddress, status, message, send, reset, choices, sending: status === "sending", sent: status === "sent" };
+  return { mode, setMode, address, setAddress, status, message, send, reset, choices, noRecipientOnFile, sending: status === "sending", sent: status === "sent" };
 }

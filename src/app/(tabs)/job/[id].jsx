@@ -585,6 +585,7 @@ export default function JobDetailScreen() {
           visible={showSendDocumentModal}
           onClose={() => setShowSendDocumentModal(false)}
           jobId={id}
+          job={job}
           caps={caps}
           isOnline={isOnline}
           customerName={job?.client_name}

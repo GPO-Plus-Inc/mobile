@@ -42,6 +42,34 @@ export function isValidRecipientEmail(value) {
   return EMAIL_RE.test(v);
 }
 
+// The customer's address on file, resolved the way the server does (Prism a0cb8755
+// apps/api/service/email/jobEmails.js:43-53 customerEmail): the service location's `email`, trimmed and lower-cased,
+// if it is a valid address; otherwise the account's `primary_contact.email`; otherwise none (the API then answers
+// 400 INVALID_REQUEST no_recipient, jobEmails.js:37,130).
+//
+// IMPORTANT: GET /v1/jobs/:jobId does NOT send either address today. controller/jobs/jobDetailController.js:51
+// populates the location with "location_name company city address state zip notes" (no email) and builds
+// account { id, name } and service_location { id, location_name, account_id, address, city, state, zip, notes }
+// (:161-164); the contract schemas Account / ServiceLocation (packages/contract/openapi/openapi.yaml:4369-4403) have
+// additionalProperties: false and no email. So this returns null for every job the app loads today, and the dialog
+// shows no address. It reads ONLY the server's own field names, nested where the job response already nests those
+// objects: service_location.email, then account.primary_contact.email. Nothing else (not client_email, not
+// account.contacts[], which the API never sends) is treated as "the address the server will use".
+export const CUSTOMER_EMAIL_SOURCE_LOCATION = "service_location";
+export const CUSTOMER_EMAIL_SOURCE_ACCOUNT = "account_contact";
+
+export function customerEmailOnFile(job) {
+  if (!job || typeof job !== "object") return null;
+  const loc = job.service_location && typeof job.service_location === "object" ? job.service_location : null;
+  const locEmail = loc && typeof loc.email === "string" ? normalizeRecipient(loc.email) : "";
+  if (isValidRecipientEmail(locEmail)) return { email: locEmail, source: CUSTOMER_EMAIL_SOURCE_LOCATION };
+  const acct = job.account && typeof job.account === "object" ? job.account : null;
+  const contact = acct && acct.primary_contact && typeof acct.primary_contact === "object" ? acct.primary_contact : null;
+  const acctEmail = contact && typeof contact.email === "string" ? normalizeRecipient(contact.email) : "";
+  if (isValidRecipientEmail(acctEmail)) return { email: acctEmail, source: CUSTOMER_EMAIL_SOURCE_ACCOUNT };
+  return null;
+}
+
 // Only a completed job has a service report (API returns 404 for any other status).
 export function jobHasSendableDocument(job) {
   return !!job && normalizeJobStatus(job.status) === "completed";
@@ -116,7 +144,7 @@ const hasDetail = (result, code) => {
 export function describeSendDocumentFailure(result) {
   const status = result?.status;
   const code = String(errorCodeOf(result) || "");
-  const out = (message, extra = {}) => ({ message, retryable: false, sameKey: false, recipientNotAllowed: false, ...extra });
+  const out = (message, extra = {}) => ({ message, retryable: false, sameKey: false, recipientNotAllowed: false, noRecipientOnFile: false, ...extra });
   const M = SEND_DOCUMENT_MESSAGES;
   if (status === undefined || status === null || status === 0) return out(M.network, { retryable: true, sameKey: true });
   if (status === 401) return out(M.session);
@@ -126,7 +154,7 @@ export function describeSendDocumentFailure(result) {
   }
   if (status === 404) return out(M.notFound);
   if (status === 400) {
-    if (hasDetail(result, "no_recipient")) return out(M.noRecipientOnFile);
+    if (hasDetail(result, "no_recipient")) return out(M.noRecipientOnFile, { noRecipientOnFile: true });
     if (hasDetail(result, "invalid_format")) return out(M.invalidRecipient, { retryable: true });
     return out(M.invalidRequest, { retryable: true });
   }
