@@ -82,6 +82,7 @@ describe("disclosure copy", () => {
     expect(LOCATION_DISCLOSURE_BODY).toContain("collects your location in the background while you're clocked in, even when the app is closed or not in use");
     expect(LOCATION_DISCLOSURE_BODY).toContain("only between clock-in and clock-out");
     expect(LOCATION_DISCLOSURE_BODY).toContain("so your company's admins and dispatch team can see your position on the route"); // #51 Security N-1
+    expect(LOCATION_DISCLOSURE_BODY).toContain("see your position on the route. They see it on a map in the PRISM+ web dashboard, which uses Google Maps. Location is collected only"); // #113 Security L-2
     expect(LOCATION_DISCLOSURE_BODY).toContain("A notification shows while location is tracked in the background."); // #51 Security N-2
     expect(LOCATION_DISCLOSURE_BODY).toContain("Tracking stops when you clock out.");
     expect(LOCATION_DISCLOSURE_BODY.endsWith(LOCATION_HISTORY_DISCLOSURE)).toBe(true);
