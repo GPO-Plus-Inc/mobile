@@ -388,10 +388,17 @@ describe("deletion idempotency key (S3)", () => {
   it("throws if neither crypto.randomUUID nor crypto.getRandomValues exists", () => {
     const original = globalThis.crypto;
     Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+    // Security #54 L-1: expo-crypto is the fallback source now, so it must be missing too for this case.
+    jest.resetModules();
+    jest.doMock("expo-crypto", () => {
+      throw new Error("Cannot find native module 'ExpoCrypto'");
+    });
     try {
       expect(() => newDeletionIdempotencyKey()).toThrow(/CSPRNG unavailable/);
     } finally {
       Object.defineProperty(globalThis, "crypto", { configurable: true, value: original });
+      jest.dontMock("expo-crypto");
+      jest.resetModules();
     }
   });
 });

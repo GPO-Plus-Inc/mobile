@@ -488,15 +488,46 @@ function uuidFromGetRandomValues(cryptoObj) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function newDeletionIdempotencyKey() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
+// Security #54 L-1: Hermes may ship without crypto.getRandomValues / randomUUID. Order: globalThis.crypto
+// (when present), then expo-crypto's native CSPRNG. Never Math.random. expo-crypto is required lazily so a
+// build or test without its native module fails closed here (CSPRNG_UNAVAILABLE) instead of at import.
+export const CSPRNG_UNAVAILABLE = "CSPRNG_UNAVAILABLE";
+export class CsprngUnavailableError extends Error {
+  constructor() {
+    super("CSPRNG unavailable");
+    this.name = "CsprngUnavailableError";
+    this.code = CSPRNG_UNAVAILABLE;
   }
-  const fromValues = uuidFromGetRandomValues(globalThis.crypto);
-  if (fromValues) return fromValues;
-  throw new Error(
-    "CSPRNG unavailable: crypto.randomUUID and crypto.getRandomValues are missing",
-  );
+}
+function loadExpoCrypto() {
+  try {
+    return require("expo-crypto");
+  } catch {
+    return null;
+  }
+}
+function uuidFrom(source) {
+  try {
+    if (typeof source?.randomUUID === "function") {
+      const id = source.randomUUID();
+      if (typeof id === "string" && id.length >= 32) return id;
+    }
+  } catch {
+    // fall through to getRandomValues
+  }
+  try {
+    return uuidFromGetRandomValues(source);
+  } catch {
+    return null;
+  }
+}
+
+export function newDeletionIdempotencyKey() {
+  const fromGlobal = uuidFrom(globalThis.crypto);
+  if (fromGlobal) return fromGlobal;
+  const fromExpo = uuidFrom(loadExpoCrypto());
+  if (fromExpo) return fromExpo;
+  throw new CsprngUnavailableError();
 }
 
 // #108: one CSPRNG UUID v4 per clock tap (plain JS, no native module). A UUID matches the server's

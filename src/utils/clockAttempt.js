@@ -7,7 +7,10 @@
 // or the tech tapping the same button again after a network or 5xx failure) sends the same key and the
 // same deviceTime, so the server replays the first answer instead of recording a second punch.
 // The attempt is cleared on success and on a final 4xx; the next tap then gets a new key and a new time.
-// A pending attempt is never carried across a sign-out (session epoch) or reused after RETRY_WINDOW_MS.
+// A pending attempt is never carried across a sign-out (session epoch, and cleared by signOutCleanup,
+// Security #54 I-2) or reused after RETRY_WINDOW_MS.
+// Security #54 I-3: a 422 DEVICE_TIME_OUT_OF_WINDOW (phone clock off by more than the server allows) is retried
+// ONCE, at once, with a NEW key and no deviceTime, so the server's own time is used. Never more than once.
 import { newClockIdempotencyKey, errorCodeOf } from "@/api/v1";
 import { getSessionEpoch } from "@/utils/sessionReset";
 
@@ -44,6 +47,11 @@ export function createClockAttempts({
       };
       return { action, idempotencyKey: pending.idempotencyKey, deviceTime: pending.deviceTime };
     },
+    // I-3: replace the attempt with a server-time one (new key, no deviceTime). Its own retries reuse it.
+    beginServerTime(action) {
+      pending = { action, idempotencyKey: newKey(), tappedAt: now(), deviceTime: null, epoch: epoch() };
+      return { action, idempotencyKey: pending.idempotencyKey, deviceTime: null };
+    },
     // Success or a final 4xx: forget the attempt (only if it is still the one that was sent).
     clear(idempotencyKey) {
       if (!idempotencyKey || (pending && pending.idempotencyKey === idempotencyKey)) pending = null;
@@ -56,6 +64,11 @@ export function createClockAttempts({
 
 export const clockAttempts = createClockAttempts();
 
+// Security #54 I-2: forget the held key and tap time on sign-out (called from signOutCleanup).
+export function clearClockAttempt() {
+  clockAttempts.clear();
+}
+
 // Fixed strings keyed on the server's error code. Raw server messages are never shown.
 export const CLOCK_ERROR_MESSAGES = Object.freeze({
   ALREADY_CLOCKED_IN: "You're already clocked in.",
@@ -64,13 +77,15 @@ export const CLOCK_ERROR_MESSAGES = Object.freeze({
   CLOCK_IN_BEFORE_OPEN_ENTRY: "This clock-in is earlier than your open shift. Ask the office to fix your hours.",
   TIME_ENTRY_OVERLAP: "This time overlaps another time entry. Ask the office to fix your hours.",
   ATTENDANCE_NOT_FOUND: "No clock-in was found for this shift. Ask the office to check your hours.",
-  DEVICE_TIME_OUT_OF_WINDOW: "Your phone's date and time are off, or this punch is too old to record. Check your phone's clock, or ask the office to add it.",
+  // Only reached if the server-time retry (I-3) is refused too: no fix-your-clock wording (orchestrator call, #54 I-3).
+  DEVICE_TIME_OUT_OF_WINDOW: "Your punch couldn't be recorded. Try again, or ask the office to add it.",
   DEVICE_TIME_INVALID: "Your phone's date and time couldn't be read. Check your phone's clock and try again.",
   IDEMPOTENCY_CONFLICT: "That punch couldn't be recorded. Tap again to retry.",
   INVALID_IDEMPOTENCY_KEY: "That punch couldn't be recorded. Tap again to retry.",
   IDEMPOTENCY_IN_PROGRESS: "Your last punch is still being recorded. Wait a moment and try again.",
   UNAUTHENTICATED: "Your session expired. Sign in again.",
   FORBIDDEN: "You don't have permission to clock in or out.",
+  CSPRNG_UNAVAILABLE: "This phone couldn't secure your punch. Restart the app and try again, or ask the office to add it.",
 });
 export const CLOCK_NETWORK_MESSAGE = "Couldn't reach the server. Check your connection and tap again.";
 export const CLOCK_FALLBACK_MESSAGES = Object.freeze({
@@ -105,9 +120,23 @@ function messageFor(action, status, code) {
 
 // One send of a clock tap (or of its retry). Returns the 200 body; throws ClockActionError with a fixed
 // message and retryable set. The attempt is cleared on success and on a final 4xx only.
+function csprngError() {
+  return new ClockActionError(CLOCK_ERROR_MESSAGES.CSPRNG_UNAVAILABLE, { code: "CSPRNG_UNAVAILABLE", retryable: false });
+}
+
 export async function runClockAction(api, action, attempts = clockAttempts) {
   if (!CLOCK_ACTIONS.includes(action)) throw new Error("Unknown clock action: " + action);
-  const attempt = attempts.begin(action);
+  let attempt;
+  try {
+    attempt = attempts.begin(action);
+  } catch {
+    // Security #54 L-1: no secure random source (no global crypto, no expo-crypto). Nothing is sent.
+    throw csprngError();
+  }
+  return sendClockAttempt(api, action, attempts, attempt, true);
+}
+
+async function sendClockAttempt(api, action, attempts, attempt, mayRetryWithServerTime) {
   let result;
   try {
     result = await api.workAction(action, undefined, {
@@ -124,6 +153,17 @@ export async function runClockAction(api, action, attempts = clockAttempts) {
     return data;
   }
   const code = errorCodeOf(result) || null;
+  if (mayRetryWithServerTime && attempt.deviceTime && code === "DEVICE_TIME_OUT_OF_WINDOW") {
+    // I-3: one retry, new key, no deviceTime (the server's time). No fix-your-clock message.
+    let serverTime;
+    try {
+      serverTime = attempts.beginServerTime(action);
+    } catch {
+      attempts.clear();
+      throw csprngError();
+    }
+    return sendClockAttempt(api, action, attempts, serverTime, false);
+  }
   const retryable = isRetryableClockFailure(status, code);
   if (!retryable) attempts.clear(attempt.idempotencyKey);
   throw new ClockActionError(messageFor(action, status, code), { code, status, retryable });
