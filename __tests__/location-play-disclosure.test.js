@@ -1,0 +1,226 @@
+// Play background-location policy: an in-app disclosure is shown before the first OS location prompt
+// on the clock-in path. Continue goes on to the prompts; Not now asks the OS for nothing and leaves
+// clock-in alone; already granted (foreground + background) skips the disclosure.
+jest.unmock("../src/utils/locationDisclosure");
+jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => {}),
+  deleteItemAsync: jest.fn(async () => {}),
+}));
+jest.mock("expo-task-manager", () => ({ defineTask: jest.fn(), isTaskDefined: jest.fn(() => true) }));
+jest.mock("@/api/v1", () => ({ v1: { post: jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })), get: jest.fn() } }));
+jest.mock("@/utils/locationBatchBuffer", () => ({ sendLocationPoints: jest.fn(async () => ({ ok: true })) }));
+jest.mock("expo-location", () => ({
+  Accuracy: { Balanced: 3, High: 4 },
+  getForegroundPermissionsAsync: jest.fn(),
+  getBackgroundPermissionsAsync: jest.fn(),
+  requestForegroundPermissionsAsync: jest.fn(),
+  requestBackgroundPermissionsAsync: jest.fn(),
+  watchPositionAsync: jest.fn(async () => ({ remove: jest.fn() })),
+  startLocationUpdatesAsync: jest.fn(async () => {}),
+  stopLocationUpdatesAsync: jest.fn(async () => {}),
+  hasStartedLocationUpdatesAsync: jest.fn(async () => false),
+}));
+
+import React from "react";
+import fs from "fs";
+import path from "path";
+import renderer, { act } from "react-test-renderer";
+import { Alert } from "react-native";
+import * as Location from "expo-location";
+import { useLocationTracking, __resetForegroundSenderForTests } from "../src/hooks/useLocationTracking";
+import { __resetLocationDisclosureForTests, ensureLocationDisclosure } from "../src/utils/locationDisclosure";
+import {
+  LOCATION_DISCLOSURE_TITLE,
+  LOCATION_DISCLOSURE_BODY,
+  LOCATION_DISCLOSURE_CONTINUE,
+  LOCATION_DISCLOSURE_NOT_NOW,
+} from "../src/constants/locationDisclosure";
+import { LOCATION_HISTORY_DISCLOSURE } from "../src/constants/accountDeletion";
+
+const flush = async (n = 6) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
+
+let alertSpy;
+let order;
+function grants({ fg = "undetermined", bg = "undetermined" } = {}) {
+  Location.getForegroundPermissionsAsync.mockImplementation(async () => { order.push("getFg"); return { status: fg }; });
+  Location.getBackgroundPermissionsAsync.mockImplementation(async () => { order.push("getBg"); return { status: bg }; });
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  __resetLocationDisclosureForTests();
+  __resetForegroundSenderForTests();
+  order = [];
+  Location.requestForegroundPermissionsAsync.mockImplementation(async () => { order.push("reqFg"); return { status: "granted" }; });
+  Location.requestBackgroundPermissionsAsync.mockImplementation(async () => { order.push("reqBg"); return { status: "granted" }; });
+  alertSpy = jest.spyOn(Alert, "alert").mockImplementation((title) => { order.push("alert:" + title); });
+});
+afterEach(() => alertSpy.mockRestore());
+
+const disclosureCall = () => alertSpy.mock.calls.find((c) => c[0] === LOCATION_DISCLOSURE_TITLE);
+const press = async (label) => {
+  const btn = disclosureCall()[2].find((b) => b.text === label);
+  await act(async () => { btn.onPress(); await flush(); });
+};
+
+function mountClockedIn(enabled = true) {
+  const ref = {};
+  function H({ on }) { ref.v = useLocationTracking(null, on); return null; }
+  let tree;
+  return { ref, mount: async () => { await act(async () => { tree = renderer.create(<H on={enabled} />); await flush(); }); },
+    set: async (on) => { await act(async () => { tree.update(<H on={on} />); await flush(); }); },
+    unmount: () => act(() => tree.unmount()) };
+}
+
+describe("disclosure copy", () => {
+  test("fixed strings, consistent with the approved copy", () => {
+    expect(LOCATION_DISCLOSURE_TITLE).toBe("Location use while you're clocked in");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("while you're clocked in");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("collects your location in the background while you're clocked in, even when the app is closed or not in use");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("only between clock-in and clock-out");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("A notification shows while your location is being tracked");
+    expect(LOCATION_DISCLOSURE_BODY).toContain("tracking stops when you clock out");
+    expect(LOCATION_DISCLOSURE_BODY.endsWith(LOCATION_HISTORY_DISCLOSURE)).toBe(true);
+    expect(LOCATION_DISCLOSURE_BODY).toContain("kept for 1 year");
+    expect(LOCATION_DISCLOSURE_CONTINUE).toBe("Continue");
+    expect(LOCATION_DISCLOSURE_NOT_NOW).toBe("Not now");
+  });
+});
+
+describe("clock-in path", () => {
+  test("the disclosure shows before requestForegroundPermissionsAsync", async () => {
+    grants();
+    const h = mountClockedIn(true);
+    await h.mount();
+    expect(disclosureCall()).toBeTruthy();
+    expect(disclosureCall()[1]).toBe(LOCATION_DISCLOSURE_BODY);
+    expect(disclosureCall()[2].map((b) => b.text)).toEqual(["Not now", "Continue"]);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("Continue goes on to the OS prompts and starts tracking", async () => {
+    grants();
+    const h = mountClockedIn(true);
+    await h.mount();
+    await press("Continue");
+    await act(async () => { await flush(20); });
+    const iAlert = order.indexOf("alert:" + LOCATION_DISCLOSURE_TITLE);
+    const iFg = order.indexOf("reqFg");
+    const iBg = order.indexOf("reqBg");
+    expect(iAlert).toBeGreaterThanOrEqual(0);
+    expect(iFg).toBeGreaterThan(iAlert);
+    expect(iBg).toBeGreaterThan(iFg);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  test("Not now asks the OS for nothing, shows no other alert, and is not re-asked until the next clock-in", async () => {
+    grants();
+    const h = mountClockedIn(true);
+    await h.mount();
+    await press("Not now");
+    await act(async () => { await flush(20); });
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledTimes(1); // the disclosure only, no "permission required" alert
+    expect(h.ref.v.isTracking).toBe(false);
+    expect(h.ref.v.trackingState).toBe("idle");
+    expect(h.ref.v.error).toBe(null);
+    // a re-render while still clocked in does not nag again
+    await h.set(true);
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    // clock out, clock in again: the disclosure shows again
+    await h.set(false);
+    await h.set(true);
+    expect(alertSpy).toHaveBeenCalledTimes(2);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("dismissing the dialog counts as Not now", async () => {
+    grants();
+    const h = mountClockedIn(true);
+    await h.mount();
+    await act(async () => { disclosureCall()[3].onDismiss(); await flush(20); });
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("skipped when foreground and background are already granted", async () => {
+    grants({ fg: "granted", bg: "granted" });
+    const h = mountClockedIn(true);
+    await h.mount();
+    await act(async () => { await flush(20); });
+    expect(disclosureCall()).toBeUndefined();
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  test("shown when only foreground is granted (background still to ask)", async () => {
+    grants({ fg: "granted", bg: "denied" });
+    const h = mountClockedIn(true);
+    await h.mount();
+    expect(disclosureCall()).toBeTruthy();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("not clocked in: no disclosure, no prompts", async () => {
+    grants();
+    const h = mountClockedIn(false);
+    await h.mount();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+});
+
+describe("manual request (Settings)", () => {
+  test("Not now returns false with no OS prompt; Continue returns the grant", async () => {
+    grants();
+    const h = mountClockedIn(false);
+    await h.mount();
+    let p;
+    await act(async () => { p = h.ref.v.requestPermissions(); await flush(); });
+    await press("Not now");
+    await expect(p).resolves.toBe(false);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    await act(async () => { p = h.ref.v.requestPermissions(); await flush(); });
+    expect(alertSpy).toHaveBeenCalledTimes(2); // Settings always shows it again
+    await act(async () => { alertSpy.mock.calls[1][2].find((b) => b.text === "Continue").onPress(); await flush(); });
+    await expect(p).resolves.toBe(true);
+    expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  test("two callers at once share one dialog", async () => {
+    grants();
+    const a = ensureLocationDisclosure();
+    const b = ensureLocationDisclosure();
+    await flush(10);
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    disclosureCall()[2].find((x) => x.text === "Continue").onPress();
+    await expect(a).resolves.toBe(true);
+    await expect(b).resolves.toBe(true);
+  });
+});
+
+test("source: the disclosure runs before the first OS prompt, plain JS only", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../src/hooks/useLocationTracking.js"), "utf8");
+  const iDisc = src.indexOf("await ensureLocationDisclosure()");
+  expect(iDisc).toBeGreaterThan(0);
+  expect(iDisc).toBeLessThan(src.indexOf("requestForegroundPermissionsAsync()"));
+  const util = fs.readFileSync(path.join(__dirname, "../src/utils/locationDisclosure.js"), "utf8");
+  expect(util).not.toMatch(/requireNativeModule|NativeModules/);
+  expect(util).not.toMatch(/request(Foreground|Background)PermissionsAsync/);
+});
