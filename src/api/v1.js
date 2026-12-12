@@ -28,6 +28,10 @@ const WORK_ACTIONS = {
 
 // Contract v1.2.1 rejects unknown request fields (400), so every body is built
 // from the spec's field list only. Undefined/null values are dropped.
+// Only these work actions accept deviceTime (#108). The server body is strict when OFFLINE_CLOCK_ENABLED
+// is on (unknown keys are 400), so nothing else is ever added to these bodies.
+export const CLOCK_DEVICE_TIME_ACTIONS = Object.freeze(["clock_in", "clock_out"]);
+
 export const BODY_FIELDS = {
   workPoint: ["latitude", "longitude", "accuracy"],
   location: ["latitude", "longitude", "accuracy", "timestamp", "batteryMode", "jobId"],
@@ -495,6 +499,12 @@ export function newDeletionIdempotencyKey() {
   );
 }
 
+// #108: one CSPRNG UUID v4 per clock tap (plain JS, no native module). A UUID matches the server's
+// Idempotency-Key rule (8-128 chars of A-Z a-z 0-9 . _ : -).
+export function newClockIdempotencyKey() {
+  return newDeletionIdempotencyKey();
+}
+
 export const ACCOUNT_DELETION_MESSAGES = Object.freeze({
   wrongPassword: "That password is incorrect. Check it and try again.",
   lastAdmin:
@@ -707,13 +717,20 @@ export function createV1Api(
 
     // --- clock in/out, work-session status
     getWorkStatus: () => call("/v1/work-sessions"),
-    workAction(action, point) {
+    // Prism API #108 (offline clock, main 3affcda6, docs/offline-clock.md): clock-in / clock-out take an
+    // optional body deviceTime (ISO-8601 with a zone, or epoch ms) and an optional Idempotency-Key header.
+    // Callers pass { idempotencyKey, deviceTime } from utils/clockAttempt.js so every retry of one tap sends
+    // the same key and the same tap time. Without them the call is exactly as before (fresh key per call,
+    // no deviceTime). deviceTime is only sent on clock-in / clock-out: lunch and break bodies stay empty.
+    workAction(action, point, { idempotencyKey, deviceTime } = {}) {
       const path = WORK_ACTIONS[action];
       if (!path) throw new Error(`Unknown work action: ${action}`);
-      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : undefined;
+      const body = point ? pickFields(point, BODY_FIELDS.workPoint) : {};
+      if (deviceTime && CLOCK_DEVICE_TIME_ACTIONS.includes(action)) body.deviceTime = deviceTime;
       return call(path, {
         method: "POST",
-        body: body && Object.keys(body).length ? body : undefined,
+        body: Object.keys(body).length ? body : undefined,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
     },
 

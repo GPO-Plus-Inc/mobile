@@ -48,3 +48,25 @@ export function clockedOutSession(prev) {
     breakActive: false,
   };
 }
+
+// Clock-in / clock-out answers carry the day's attendance row. Clocked in or out is read from its
+// `status` ONLY, never from clock_out_time: while a same-day second shift is open the server keeps the
+// first shift's clock_out_time (Prism #108, offlineClockController.js) and status says "clocked_in".
+// Lunch and break are on the clock. Anything else (no row, unknown status) is unknown.
+const ON_CLOCK_STATUSES = ["clocked_in", "lunch", "break"];
+export function clockStateFromAttendance(attendance) {
+  const status = attendance && typeof attendance === "object" ? String(attendance.status || "") : "";
+  if (ON_CLOCK_STATUSES.includes(status)) return CLOCK_IN;
+  if (status === "clocked_out") return CLOCK_OUT;
+  return CLOCK_UNKNOWN;
+}
+
+// The cached WorkSession with isClockedIn set from a clock answer's attendance.status, so the button
+// flips at once (GET /v1/work-sessions is refetched right after for the real totals). Returns `prev`
+// unchanged when the status is unknown or there is no well-formed cached session to update.
+export function sessionWithAttendance(prev, attendance) {
+  const state = clockStateFromAttendance(attendance);
+  if (state === CLOCK_UNKNOWN || !isWorkSession(prev)) return prev;
+  if (state === CLOCK_OUT) return clockedOutSession(prev);
+  return { ...prev, isClockedIn: true };
+}

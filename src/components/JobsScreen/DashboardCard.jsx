@@ -72,7 +72,7 @@ export function DashboardCard({
             onPress={() =>
               clockMutation.mutate(isClockedIn ? "clock_out" : "clock_in")
             }
-            disabled={clockMutation.isLoading}
+            disabled={clockMutation.isPending}
             style={{
               backgroundColor: isClockedIn ? "#EF4444" : "#10B981",
               paddingVertical: 10,
@@ -80,7 +80,7 @@ export function DashboardCard({
               borderRadius: 10,
               flexDirection: "row",
               alignItems: "center",
-              opacity: clockMutation.isLoading ? 0.7 : 1,
+              opacity: clockMutation.isPending ? 0.7 : 1,
             }}
           >
             <Power size={16} color="#FFFFFF" />
