@@ -23,6 +23,19 @@
         "EXPO_PUBLIC_API_BASE_URL": "https://stage-api.prismplus.ai"
       }
     },
+    "internal-stage": {
+      "distribution": "store",
+      "credentialsSource": "remote",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "SENTRY_DISABLE_AUTO_UPLOAD": "true",
+        "EXPO_PUBLIC_API_BASE_URL": "https://stage-api.prismplus.ai",
+        "EXPO_PUBLIC_API_ENV": "stage"
+      }
+    },
     "production": {
       "credentialsSource": "remote",
       "autoIncrement": "versionCode",
@@ -36,6 +49,12 @@
     }
   },
   "submit": {
+    "internal-stage": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft"
+      }
+    },
     "production": {
       "android": {
         "track": "internal",

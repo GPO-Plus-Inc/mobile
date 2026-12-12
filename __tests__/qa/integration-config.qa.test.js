@@ -82,8 +82,9 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
 });
 
 describe("QA 0028 (c): eas.json", () => {
-  const profiles = ["development", "preview", "production"];
-  test("three profiles, Sentry auto-upload off in all, remote credentials, #4 build types and submit track", () => {
+  // Item 91 (Dec 12): internal-stage added (store AAB, stage API, Play internal track, draft).
+  const profiles = ["development", "preview", "internal-stage", "production"];
+  test("four profiles, Sentry auto-upload off in all, remote credentials, #4 build types and submit track", () => {
     expect(Object.keys(eas.build).sort()).toEqual([...profiles].sort());
     for (const p of profiles) {
       expect(eas.build[p].env.SENTRY_DISABLE_AUTO_UPLOAD).toBe("true");
@@ -93,18 +94,22 @@ describe("QA 0028 (c): eas.json", () => {
     expect(eas.build.production.android.buildType).toBe("app-bundle");
     expect(eas.build.production.autoIncrement).toBe("versionCode");
     expect(eas.submit.production.android).toEqual({ track: "internal", releaseStatus: "draft" });
+    expect(eas.build["internal-stage"].android.buildType).toBe("app-bundle");
+    expect(eas.build["internal-stage"].distribution).toBe("store");
+    expect(eas.build["internal-stage"].autoIncrement).toBe(true);
+    expect(eas.submit["internal-stage"].android).toEqual({ track: "internal", releaseStatus: "draft" });
   });
   test("no secrets in eas.json (only public EXPO_PUBLIC_* URLs and the Sentry flag in env)", () => {
     const s = JSON.stringify(eas);
     expect(s).not.toMatch(/token|secret|password|dsn|apiKey|api_key|serviceAccount|\.p8|\.p12|keystore|@sentry\.io/i);
-    for (const p of profiles) for (const k of Object.keys(eas.build[p].env)) expect(k).toMatch(/^(SENTRY_DISABLE_AUTO_UPLOAD|EXPO_PUBLIC_API_BASE_URL)$/);
+    for (const p of profiles) for (const k of Object.keys(eas.build[p].env)) expect(k).toMatch(/^(SENTRY_DISABLE_AUTO_UPLOAD|EXPO_PUBLIC_API_BASE_URL|EXPO_PUBLIC_API_ENV)$/);
   });
   // INT-1: the client joins "/v1/..." paths onto EXPO_PUBLIC_API_BASE_URL (src/api/config.js
   // resolveApiUrl), and the API serves /v1/* at the origin (web uses https://api.prismplus.ai).
   // Bases are bare origins so requests do not become .../v1/v1/... . INT-1 flipped from known-defect to a passing test after the eas.json origin fix.
   test("INT-1: preview/production API base URLs are origins, so /v1 paths do not double", () => {
     const { resolveApiUrl } = require("../../src/api/config");
-    for (const p of ["preview", "production"]) {
+    for (const p of ["preview", "internal-stage", "production"]) {
       const base = eas.build[p].env.EXPO_PUBLIC_API_BASE_URL;
       expect(base).toMatch(/^https:\/\/[^/]+$/);
       expect(resolveApiUrl("/v1/me/account-deletion", base)).not.toMatch(/\/v1\/.*\/?v1\//);
