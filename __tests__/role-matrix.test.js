@@ -126,7 +126,7 @@ const ROUTE_KEYS = {
   viewLineItems: ["job.view", "job.view.assigned"],
   editLineItems: ["job.update", "job.update.assigned"],
   notifyOnWay: ["job.update", "job.update.assigned"],
-  sendDocument: ["job.update", "job.update.assigned"], // routePermissions.js:196
+  sendDocument: ["job.update", "job.update.assigned", "job.view"], // routePermissions.js:196 (job.view since API #105: Sales/Billing, customer on file only)
   sendDocumentCustomAddress: ["job.update"], // full key only: assigned-only callers get 403 RECIPIENT_OVERRIDE_NOT_ALLOWED
   listCompanyJobs: ["job.view"], // full key only: assigned-only roles may not list company jobs
   startUnassignedJobs: ["job.update"], // full key only: an unassigned job is outside .assigned scope
@@ -134,10 +134,6 @@ const ROUTE_KEYS = {
   gpsTracking: ["tracking.report"],
 };
 
-// The ONLY exception: Bryan's Dec 12 8:38 AM ruling (QA F-1, #48 r3) gives Billing (and Sales, not in SEED) the
-// customer-on-file send action before the API grants the key; until then the route answers 403 and the app shows its
-// fixed "no permission" string. Never add other entries here.
-const RULING_AHEAD_OF_API = { billingManager: ["sendDocument"] };
 describe("the app never offers an action the API would reject (seed permissions)", () => {
   test("every capability key has a route rule", () => {
     expect(Object.keys(ROUTE_KEYS).sort()).toEqual([...CAPABILITY_KEYS].sort());
@@ -146,7 +142,6 @@ describe("the app never offers an action the API would reject (seed permissions)
     test(`${role}: every ON capability is allowed by its server keys`, () => {
       const caps = ROLE_CAPABILITIES[role];
       for (const cap of CAPABILITY_KEYS) {
-        if (caps[cap] && (RULING_AHEAD_OF_API[role] || []).includes(cap)) continue;
         if (caps[cap]) expect(ROUTE_KEYS[cap].some((k) => keys.includes(k))).toBe(true);
       }
     });
@@ -161,6 +156,14 @@ describe("the app never offers an action the API would reject (seed permissions)
   });
   test("Billing Manager has no job.update, attendance.clock or tracking.report on the server", () => {
     for (const k of ["job.update", "job.update.assigned", "attendance.clock", "tracking.report"]) expect(SEED.billingManager).not.toContain(k);
+  });
+  test("Sales and Billing Manager send to the customer on file only (job.view since API #105; a to override is 403)", () => {
+    expect(ROUTE_KEYS.sendDocument).toContain("job.view");
+    expect(SEED.billingManager).toContain("job.view");
+    for (const r of ["Sales Manager", "Billing Manager"]) {
+      expect(getRoleCapabilities(r).sendDocument).toBe(true);
+      expect(getRoleCapabilities(r).sendDocumentCustomAddress).toBe(false);
+    }
   });
 });
 

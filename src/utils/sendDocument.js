@@ -3,9 +3,10 @@
 // API facts this file follows (Prism repo, apps/api unless noted):
 //  - body is strict { documentId, channel: "email", to? } (validation/schemas.js:110); documentId is the JOB id
 //    (controller/documents/sendDocumentController.js:3); only a Completed job has a document (:68, else 404).
-//  - route keys job.update OR job.update.assigned (config/routePermissions.js:196). Admin and Dispatch Manager
-//    hold job.update (office, org-wide); Technician and DSD Driver hold only job.update.assigned; Billing and
-//    Sales hold neither (403).
+//  - route keys job.update OR job.update.assigned OR job.view (config/routePermissions.js:196, since API #105).
+//    Admin and Dispatch Manager hold job.update (office, org-wide); Technician and DSD Driver hold only
+//    job.update.assigned; Billing and Sales Manager hold org-wide job.view, which since API #105 lets them send to
+//    the customer on file. A "to" override from them returns 403 RECIPIENT_OVERRIDE_NOT_ALLOWED.
 //  - body.to is for OFFICE callers only. An assigned-only caller that sends "to" at all, even the customer's own
 //    address, gets 403 RECIPIENT_OVERRIDE_NOT_ALLOWED (sendDocumentController.js:72). So a technician request
 //    NEVER carries "to".
@@ -72,7 +73,7 @@ export function customerEmailOnFile(job) {
 }
 
 // QA I-1 (Grokbot's call, Dec 12): who sees the customer's address IN FULL in the dialog. Office roles only: Admin,
-// Dispatch Manager, and (QA's ruling, to be confirmed by Grokbot) Sales Manager and Billing Manager. Technician,
+// Dispatch Manager, Sales Manager and Billing Manager (QA's ruling, confirmed by Grokbot). Technician,
 // DSD Driver and any unknown role see it masked (fail closed). Display only: it never changes the request.
 const FULL_CUSTOMER_EMAIL_ROLES = new Set(["admin", "dispatchManager", "billingManager", "sales manager"]);
 export function seesFullCustomerEmail(role) {
