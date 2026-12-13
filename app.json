@@ -109,7 +109,8 @@
           "microphonePermission": false
         }
       ],
-      "./plugins/withAndroidHardening"
+      "./plugins/withAndroidHardening",
+      "./plugins/withNotificationIcon"
     ],
     "web": {
       "bundler": "metro",
