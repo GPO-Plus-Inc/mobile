@@ -549,8 +549,8 @@ describe("Q5 settings start + dead code + platform surface", () => {
     expect(app.expo.android.permissions).toEqual([
       "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION",
       "android.permission.ACCESS_BACKGROUND_LOCATION", "android.permission.FOREGROUND_SERVICE",
-      "android.permission.FOREGROUND_SERVICE_LOCATION", "android.permission.CAMERA",
-    ]);
+      "android.permission.FOREGROUND_SERVICE_LOCATION", "android.permission.POST_NOTIFICATIONS", "android.permission.CAMERA",
+    ]); // Gate B F-1: POST_NOTIFICATIONS added for the foreground-service notice (Android 13+)
     const plug = fs.readFileSync(path.join(__dirname, "../../plugins/withAndroidHardening.js"), "utf8");
     expect(plug).toMatch(/allowBackup/);
     expect(plug).toMatch(/CropImageActivity/);
