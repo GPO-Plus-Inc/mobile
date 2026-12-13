@@ -19,6 +19,10 @@ import {
 } from "@/utils/locationDisclosure";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
+  alertNotificationsOff,
+  requestNotificationPermission,
+} from "@/utils/notificationPermission";
+import {
   LOCATION_STOP,
   stopLocationForRefusal,
   subscribeLocationStop,
@@ -50,6 +54,16 @@ export function __resetForegroundSenderForTests() {
 
 const isAppBackgrounded = () => AppState.currentState === "background";
 
+// Gate B F-2: the OS foreground grant as it is right now, for the Settings status. Read only (never asks).
+async function hasForegroundGrant() {
+  try {
+    const fg = await Location.getForegroundPermissionsAsync?.();
+    return fg?.status === "granted";
+  } catch {
+    return false;
+  }
+}
+
 async function hasBackgroundGrant() {
   try {
     const bg = await Location.getBackgroundPermissionsAsync();
@@ -62,7 +76,10 @@ async function hasBackgroundGrant() {
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
   const [isTracking, setIsTracking] = useState(false);
+  // hasPermission gates the request flow in this hook (disclosure + OS prompts run until it is true).
+  // osForegroundGranted only mirrors the OS grant for the Settings status (Gate B F-2); it never skips the flow.
   const [hasPermission, setHasPermission] = useState(false);
+  const [osForegroundGranted, setOsForegroundGranted] = useState(false);
   const [error, setError] = useState(null);
 
   // New state for manual controls
@@ -114,6 +131,15 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // Load settings from storage on mount
   useEffect(() => {
     loadLocationSettings();
+  }, []);
+
+  // Gate B F-2: show the real OS grant on mount and whenever the app comes back to the foreground.
+  const refreshOsGrant = async () => {
+    const granted = await hasForegroundGrant();
+    if (mountedRef.current) setOsForegroundGranted(granted);
+  };
+  useEffect(() => {
+    refreshOsGrant();
   }, []);
 
   const loadLocationSettings = async () => {
@@ -264,6 +290,10 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         return false;
       }
 
+      // Gate B F-1 (Android 13+): the foreground-service notice needs POST_NOTIFICATIONS. Asked here, after
+      // Continue and before background tracking starts, so the "A notification shows" line is true.
+      const notificationResult = await requestNotificationPermission();
+
       // Request background permissions for continuous tracking
       const { status: backgroundStatus } =
         await Location.requestBackgroundPermissionsAsync();
@@ -276,9 +306,14 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
           'To keep sharing your location while you\'re clocked in and the app is in the background, allow location access "Always". While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
           [{ text: "OK" }],
         );
+      } else if (notificationResult === "denied" || notificationResult === "never_ask_again") {
+        // Tracking still runs; only the notice is hidden. One honest alert per app run. (When the
+        // background grant was refused no foreground service runs, so the alert above is the only one.)
+        alertNotificationsOff(notificationResult);
       }
 
       setHasPermission(true);
+      setOsForegroundGranted(true);
       return true;
     } catch (error) {
       console.error("Error requesting location permissions:", error);
@@ -590,6 +625,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // running, nothing changes here. Clock-in gating, server stops and privacy mode still apply.
   const appStateHandlerRef = useRef(null);
   appStateHandlerRef.current = async (next) => {
+    if (next === "active") refreshOsGrant();
     if (next === "background") {
       if (!locationSubscription.current || backgroundStarted.current) return;
       pausedForBackgroundRef.current = { jobId: lastStartJobRef.current };
@@ -639,7 +675,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   return {
     location,
     isTracking,
-    hasPermission,
+    hasPermission: hasPermission || osForegroundGranted,
     error,
     // F3: start state, surfaced so the UI can show it
     trackingState,

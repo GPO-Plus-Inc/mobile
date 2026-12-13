@@ -49,31 +49,34 @@ export default function TabLayout() {
 
   const isClockedIn = queryClockStatus(workStatusQuery) === CLOCK_IN;
   // GPS only for roles the API lets report location (tracking.report); never for view-only roles.
-  useLocationTracking(null, isClockedIn && caps.gpsTracking);
+  const { isTracking: gpsCollecting } = useLocationTracking(null, isClockedIn && caps.gpsTracking);
 
   if (!isReady || !isAuthenticated || !isStaffRole(user?.role)) {
     return null;
   }
 
+  // Gate B F-3: "GPS On" means location is being collected (a watch or the background task is running),
+  // not just "clocked in". With location declined or still starting, it says "GPS Off".
+  const gpsOn = isClockedIn && gpsCollecting;
   const GPSBadge = () => (
     <View
       style={{
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 999,
-        backgroundColor: isClockedIn ? "#DCFCE7" : "#F3F4F6",
+        backgroundColor: gpsOn ? "#DCFCE7" : "#F3F4F6",
         borderWidth: 1,
-        borderColor: isClockedIn ? "#16A34A" : "#E5E7EB",
+        borderColor: gpsOn ? "#16A34A" : "#E5E7EB",
       }}
     >
       <Text
         style={{
-          color: isClockedIn ? "#166534" : "#6B7280",
+          color: gpsOn ? "#166534" : "#6B7280",
           fontSize: 12,
           fontWeight: "600",
         }}
       >
-        {isClockedIn ? "GPS On" : "GPS Off"}
+        {gpsOn ? "GPS On" : "GPS Off"}
       </Text>
     </View>
   );

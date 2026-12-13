@@ -75,7 +75,10 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
     expect(app.android.blockedPermissions).toEqual(expect.arrayContaining(union.android.blockedPermissions));
     // secfix N1: allowBackup is pinned to false in app.json (the union file leaves it unset).
     expect(app.android.allowBackup).toBe(false);
-    expect({ ...app.android, allowBackup: undefined, blockedPermissions: undefined }).toEqual({ ...union.android, allowBackup: undefined, blockedPermissions: undefined });
+    // Gate B F-1: permissions may only grow by POST_NOTIFICATIONS (foreground-service notice on Android 13+).
+    expect(app.android.permissions).toEqual(expect.arrayContaining(union.android.permissions));
+    expect(app.android.permissions.filter((p) => !union.android.permissions.includes(p))).toEqual(["android.permission.POST_NOTIFICATIONS"]);
+    expect({ ...app.android, allowBackup: undefined, blockedPermissions: undefined, permissions: undefined }).toEqual({ ...union.android, allowBackup: undefined, blockedPermissions: undefined, permissions: undefined });
     expect(plugin("expo-location")).toEqual(union.plugins.find((x) => Array.isArray(x) && x[0] === "expo-location")[1]);
     expect([app.slug, app.scheme, app.name]).toEqual([union.slug, union.scheme, union.name]);
   });

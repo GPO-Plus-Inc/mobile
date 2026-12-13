@@ -23,7 +23,11 @@ export function useUser() {
         // v1.1: GET /v1/me is the flat Me { id, name, email, role,
         // organization_id, permissions[] }. Jobs are scoped server-side, so there
         // is no allowed_job_types.
-        const merged = { ...(result.data || {}) };
+        // Gate B F-4: also accept the profile nested under "user" (the shape parseProfile accepts), so Settings
+        // never shows the placeholder name when /v1/me answered.
+        const body = result.data || {};
+        const nested = body.user && typeof body.user === "object" ? body.user : null;
+        const merged = { ...body, ...(nested || {}) };
         setData(merged);
       } else {
         setData(null);

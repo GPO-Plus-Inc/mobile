@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
 import { queryClockStatus, CLOCK_IN, sessionWithAttendance } from "@/utils/workSession";
-import { runClockAction, workActionErrorMessage } from "@/utils/clockAttempt";
+import { runClockAction, runWorkAction } from "@/utils/clockAttempt";
 
 // enabled=false for roles without attendance.clock: no clock/break calls are offered or made.
 export function useWorkStatus({ enabled = true } = {}) {
@@ -39,26 +39,14 @@ export function useWorkStatus({ enabled = true } = {}) {
   });
 
   const lunchMutation = useMutation({
-    mutationFn: async (action) => {
-      const result = await v1.workAction(action);
-      if (!result.ok) {
-        throw new Error(workActionErrorMessage(action, result));
-      }
-      return result.data;
-    },
+    mutationFn: (action) => runWorkAction(v1, action),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["work-status"] });
     },
   });
 
   const breakMutation = useMutation({
-    mutationFn: async (action) => {
-      const result = await v1.workAction(action);
-      if (!result.ok) {
-        throw new Error(workActionErrorMessage(action, result));
-      }
-      return result.data;
-    },
+    mutationFn: (action) => runWorkAction(v1, action),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["work-status"] });
     },

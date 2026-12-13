@@ -35,6 +35,7 @@ describe("QA 0020: app config", () => {
       "android.permission.ACCESS_BACKGROUND_LOCATION",
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_LOCATION",
+      "android.permission.POST_NOTIFICATIONS", // Gate B F-1: the foreground-service notice (Android 13+)
       "android.permission.CAMERA",
     ]);
     expect(app.android.permissions).not.toContain("android.permission.RECORD_AUDIO");

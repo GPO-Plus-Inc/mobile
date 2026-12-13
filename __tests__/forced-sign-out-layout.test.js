@@ -35,7 +35,7 @@ describe("S7-1: the forced-sign-out listener honours forceSignOut's result", () 
     onForcedSignOut({ action: "deferred" });
     expect(await readDeletionMarker()).not.toBeNull();
     expect(wipe).not.toHaveBeenCalled();
-    expect(router.replace).toHaveBeenCalledWith("/sign-in-required");
+    expect(router.replace).toHaveBeenCalledWith({ pathname: "/sign-in-required", params: { reason: "session-ended" } });
     expect(router.replace).not.toHaveBeenCalledWith(
       expect.objectContaining({ pathname: "/account-deleted" }),
     );
