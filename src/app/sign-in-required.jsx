@@ -1,5 +1,5 @@
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/utils/auth/useAuth";
 import { useAuthStore } from "@/utils/auth/store";
@@ -7,8 +7,15 @@ import { useAuthStore } from "@/utils/auth/store";
 // Web account deletion (https only). Fallback for a locked-out account; the in-app flow is primary.
 export const WEB_DELETE_ACCOUNT_URL = "https://prismplus.ai/delete-account";
 
+// Gate B F-4: only a session that really ended (forced sign-out) says so. A first launch, or any other way here,
+// just asks the user to sign in.
+export const SIGN_IN_REQUIRED_ENDED_BODY = "Your session ended or is no longer valid. Sign in again to continue.";
+export const SIGN_IN_REQUIRED_BODY = "Sign in to continue.";
+
 export default function SignInRequiredScreen() {
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams?.() || {};
+  const sessionEnded = params.reason === "session-ended";
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const { signOut } = useAuth();
 
@@ -58,7 +65,7 @@ export default function SignInRequiredScreen() {
     <View style={[styles.root, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 16 }]}>
       <Text style={styles.title}>Sign in required</Text>
       <Text style={styles.body}>
-        Your session ended or is no longer valid. Sign in again to continue.
+        {sessionEnded ? SIGN_IN_REQUIRED_ENDED_BODY : SIGN_IN_REQUIRED_BODY}
       </Text>
       <Pressable
         style={styles.button}

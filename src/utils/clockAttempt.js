@@ -171,12 +171,28 @@ async function sendClockAttempt(api, action, attempts, attempt, mayRetryWithServ
 
 // Lunch and break: fixed strings too (never the server's message).
 export const WORK_ACTION_ERROR_MESSAGES = Object.freeze({
+  CSPRNG_UNAVAILABLE: "This phone couldn't secure your request. Restart the app and try again, or ask the office to add it.",
   NOT_CLOCKED_IN: "Clock in first.",
   start_lunch: "Couldn't start lunch. Try again.",
   end_lunch: "Couldn't end lunch. Try again.",
   start_break: "Couldn't start your break. Try again.",
   end_break: "Couldn't end your break. Try again.",
 });
+// Gate B / #54 I-1: lunch and break taps send the same kind of key as the clock: a CSPRNG UUID v4 (global crypto,
+// then expo-crypto), never Math.random. One key per tap (these mutations do not auto-retry). With no secure
+// source nothing is sent and the fixed CSPRNG_UNAVAILABLE message is thrown.
+export async function runWorkAction(api, action) {
+  let idempotencyKey;
+  try {
+    idempotencyKey = newClockIdempotencyKey();
+  } catch {
+    throw new Error(WORK_ACTION_ERROR_MESSAGES.CSPRNG_UNAVAILABLE);
+  }
+  const result = await api.workAction(action, undefined, { idempotencyKey });
+  if (!result.ok) throw new Error(workActionErrorMessage(action, result));
+  return result.data;
+}
+
 export function workActionErrorMessage(action, result) {
   const code = errorCodeOf(result);
   if (code === "NOT_CLOCKED_IN") return WORK_ACTION_ERROR_MESSAGES.NOT_CLOCKED_IN;

@@ -16,5 +16,5 @@ export function onForcedSignOut(pending) {
   }
   // deferred, pending, cleared, none, or missing: leave the marker untouched
   // and send the user to the signed-out screen.
-  router.replace("/sign-in-required");
+  router.replace({ pathname: "/sign-in-required", params: { reason: "session-ended" } });
 }

@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useAuth } from "@/utils/auth/useAuth";
 import { useUser } from "@/utils/useUser";
+import { useAuthStore } from "@/utils/auth/store";
 import { useLocationTracking } from "@/hooks/useLocationTracking";
 import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { LocationControl } from "@/components/LocationControl";
@@ -21,7 +22,10 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
   const caps = useRoleCapabilities();
-  const { data: user } = useUser();
+  const { data: fetchedUser } = useUser();
+  // Gate B F-4: fall back to the session profile (from sign-in / app start) while /v1/me has not answered.
+  const sessionUser = useAuthStore((s) => s.user);
+  const user = fetchedUser || sessionUser;
   const { accent } = useBranding();
 
   // Location tracking hook with all new features
