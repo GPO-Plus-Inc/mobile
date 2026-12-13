@@ -308,6 +308,10 @@ export async function onChecklistWriteDropped(api, op, result) {
  *  - 404/409/422/other 4xx: dropped. 429/408/5xx/network error: kept with
  *    backoff (429 honors Retry-After) and the SAME Idempotency-Key.
  *  - After a retryable failure, later items for the same job wait (ordering).
+ *  - Security #132 N-2: a 429 is a per-user rate limit (replays count against it), so it STOPS the flush:
+ *    nothing else is sent in this pass, and every later op that would have been sent waits at least as long
+ *    as the 429'd op (Retry-After seconds or HTTP-date, else the backoff). They keep their order, keys and
+ *    retry counts (only the 429'd op counts an attempt); nothing is dropped.
  */
 export async function processQueue({
   ops,
@@ -416,6 +420,21 @@ export async function processQueue({
         );
         remaining.push({ ...op, retryCount, nextAttemptAt: now() + wait });
         if (jobKey) blockedJobs.add(jobKey);
+      }
+      if (result.status === 429) {
+        // Security #132 N-2: rate limited per user. Stop this flush; later ops wait too (order kept).
+        const notBefore = now() + Math.max(
+          backoffMs(retryCount),
+          result.retryAfter != null ? result.retryAfter * 1000 : 0,
+        );
+        for (const rest of list.slice(i + 1)) {
+          if (isRetiredOp(rest)) {
+            dropped.push({ op: rest, reason: RETIRED_ROUTE });
+            continue;
+          }
+          remaining.push({ ...rest, nextAttemptAt: Math.max(rest.nextAttemptAt || 0, notBefore) });
+        }
+        break;
       }
     }
   }

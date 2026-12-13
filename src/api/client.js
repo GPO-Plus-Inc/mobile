@@ -44,7 +44,22 @@ function secureSuffix() {
   }
   return out;
 }
+// Security #57 N-2: say once per process that the fallback is in use. Fixed text, no key material.
+export const KEY_FALLBACK_WARNING =
+  "[api] No secure random source: request keys use the time+counter fallback (unique on this device, not random).";
+let fallbackWarned = false;
+export function __resetKeyFallbackWarningForTests() {
+  fallbackWarned = false;
+}
 function fallbackSuffix() {
+  if (!fallbackWarned) {
+    fallbackWarned = true;
+    try {
+      console.warn(KEY_FALLBACK_WARNING);
+    } catch {
+      // logging must never break refresh / logout
+    }
+  }
   fallbackCounter = (fallbackCounter + 1) % 36 ** 4;
   const hr = Math.floor((globalThis.performance?.now?.() ?? 0) * 1000) % 36 ** 8;
   return fallbackCounter.toString(36).padStart(4, "0") + hr.toString(36).padStart(8, "0");
