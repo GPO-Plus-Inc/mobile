@@ -17,16 +17,21 @@ import useBranding from "@/utils/useBranding";
 import { CrashTestPanel } from "@/components/CrashTestPanel";
 import { v1 } from "@/api/v1";
 import { startTrackingIfClockedIn } from "@/utils/locationClockGate";
+import { useAnyLocationTracking } from "@/utils/locationTrackingStatus";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { signOut } = useAuth();
   const caps = useRoleCapabilities();
-  const { data: fetchedUser } = useUser();
-  // Gate B F-4: fall back to the session profile (from sign-in / app start) while /v1/me has not answered.
+  const { data: fetchedUser, loading: userLoading } = useUser();
+  // Gate B F-4 / Security #56 N-2: the session profile (from sign-in / app start) only stands in WHILE /v1/me is
+  // loading. After it has loaded, a failed /v1/me shows no name (the "User" placeholder), so the failure stays visible.
   const sessionUser = useAuthStore((s) => s.user);
-  const user = fetchedUser || sessionUser;
+  const user = fetchedUser || (userLoading ? sessionUser : null);
   const { accent } = useBranding();
+  // QA Gate B F-6: the tracking that really runs is owned by the tabs layout's hook (the F-3 GPS badge reads it),
+  // not by this screen's manual hook, so the status card reads the shared flag too.
+  const anyTracking = useAnyLocationTracking();
 
   // Location tracking hook with all new features
   const {
@@ -155,6 +160,7 @@ export default function SettingsScreen() {
         {caps.gpsTracking && (
         <LocationControl
           isTracking={isTracking}
+          trackingActive={isTracking || anyTracking}
           hasPermission={hasPermission}
           manualOverride={manualOverride}
           privacyMode={privacyMode}

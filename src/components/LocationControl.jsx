@@ -13,6 +13,7 @@ import { LOCATION_HISTORY_DISCLOSURE } from "@/constants/accountDeletion";
 
 export function LocationControl({
   isTracking,
+  trackingActive = isTracking,
   hasPermission,
   manualOverride,
   privacyMode,
@@ -62,14 +63,14 @@ export function LocationControl({
   const getTrackingStatus = () => {
     if (!hasPermission) return "No Permission";
     if (privacyMode) return "Privacy Mode";
-    if (isTracking) return batteryMode ? "Active (Battery Save)" : "Active";
+    if (trackingActive) return batteryMode ? "Active (Battery Save)" : "Active";
     return "Stopped";
   };
 
   const getStatusColor = () => {
     if (!hasPermission) return "#EF4444"; // Red
     if (privacyMode) return "#F59E0B"; // Yellow
-    if (isTracking) return "#10B981"; // Green
+    if (trackingActive) return "#10B981"; // Green
     return "#6B7280"; // Gray
   };
 
