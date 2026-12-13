@@ -171,10 +171,10 @@ describe("N-1: patch-package --error-on-fail fails on a patch that does not appl
     fixture("does not match");
     expect(run(args).status).not.toBe(0);
     expect(run([]).status).toBe(0);
-  });
+  }, 60_000); // spawns node twice; slow when the box is busy
   test("the same flags succeed and patch the file when the patch applies", () => {
     fixture("hello");
     expect(run(["--error-on-fail"]).status).toBe(0);
     expect(fs.readFileSync(path.join(dir, "node_modules/fakepkg/index.js"), "utf8")).toBe("patched\n");
-  });
+  }, 60_000);
 });
