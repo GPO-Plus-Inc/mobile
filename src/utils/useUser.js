@@ -2,6 +2,9 @@ import { useState, useEffect, useCallback } from "react";
 import { useAuthStore } from "./auth/store";
 import { v1 } from "@/api/v1";
 
+// The only fields a nested `user` object may fill in when the flat /v1/me body lacks them (Security #56 N-1).
+const NESTED_PROFILE_FIELDS = Object.freeze(["name", "email", "phone"]);
+
 export function useUser() {
   const isReady = useAuthStore((s) => s.isReady);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -23,11 +26,18 @@ export function useUser() {
         // v1.1: GET /v1/me is the flat Me { id, name, email, role,
         // organization_id, permissions[] }. Jobs are scoped server-side, so there
         // is no allowed_job_types.
-        // Gate B F-4: also accept the profile nested under "user" (the shape parseProfile accepts), so Settings
-        // never shows the placeholder name when /v1/me answered.
-        const body = result.data || {};
-        const nested = body.user && typeof body.user === "object" ? body.user : null;
-        const merged = { ...body, ...(nested || {}) };
+        // Gate B F-4 / Security #56 N-1: the flat Me is authoritative. A profile nested under "user" (the shape
+        // parseProfile also accepts) only fills a MISSING name / email / phone; it never supplies or overrides
+        // id, role, organization or permissions, and the nested object itself is not kept.
+        const { user: nested, ...flat } = result.data || {};
+        const merged = { ...flat };
+        if (nested && typeof nested === "object") {
+          for (const key of NESTED_PROFILE_FIELDS) {
+            if ((merged[key] === undefined || merged[key] === null || merged[key] === "") && nested[key] != null) {
+              merged[key] = nested[key];
+            }
+          }
+        }
         setData(merged);
       } else {
         setData(null);

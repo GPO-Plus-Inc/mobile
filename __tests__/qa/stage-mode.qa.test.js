@@ -334,6 +334,8 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     if (now.expo.extra) delete now.expo.extra.eas;
     // Gate B F-1: the only other app.json change since d2f7a50 is POST_NOTIFICATIONS (foreground-service notice).
     now.expo.android.permissions = now.expo.android.permissions.filter((p) => p !== "android.permission.POST_NOTIFICATIONS");
+    // Gate B vc5 F-7: the notification-icon config plugin (resources only) is the other addition.
+    now.expo.plugins = now.expo.plugins.filter((p) => p !== "./plugins/withNotificationIcon");
     expect(now).toEqual(base);
     // QA 0041 (mobile #50): restore the eas.json coverage the diff pin gave. Apart from the
     // internal-stage build and submit profiles, eas.json must still equal d2f7a50 exactly

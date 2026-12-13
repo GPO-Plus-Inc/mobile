@@ -34,10 +34,10 @@ function RootLayout() {
   }, [initiate]);
 
   useEffect(() => {
-    return apiClient.subscribeForcedSignOut((pending) => {
+    return apiClient.subscribeForcedSignOut((pending, info) => {
       // S7-1: use the result forceSignOut already computed. Do not resolve
       // again after the tokens are gone.
-      onForcedSignOut(pending);
+      onForcedSignOut(pending, info);
     });
   }, []);
 

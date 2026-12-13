@@ -19,6 +19,11 @@ import {
 } from "@/utils/locationDisclosure";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
+  clearLocationTrackingActive,
+  nextLocationTrackingId,
+  setLocationTrackingActive,
+} from "@/utils/locationTrackingStatus";
+import {
   alertNotificationsOff,
   requestNotificationPermission,
 } from "@/utils/notificationPermission";
@@ -116,6 +121,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // Job-less foreground sends: this hook's claim token, and the job id to resume with when the
   // foreground-only watch was paused because the app went to the background.
   const senderTokenRef = useRef({});
+  const statusIdRef = useRef(null);
+  if (statusIdRef.current === null) statusIdRef.current = nextLocationTrackingId();
   const pausedForBackgroundRef = useRef(null);
   const lastStartJobRef = useRef(jobId);
   // QA #38 L-3: only the live watch may send. Every watch gets a token; removing the watch (stop,
@@ -659,11 +666,17 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     return () => sub?.remove?.();
   }, []);
 
+  // QA Gate B F-6: publish whether this hook is collecting location, so other screens (Settings) can show it.
+  useEffect(() => {
+    setLocationTrackingActive(statusIdRef.current, isTracking);
+  }, [isTracking]);
+
   // Cleanup on unmount
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearLocationTrackingActive(statusIdRef.current);
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;

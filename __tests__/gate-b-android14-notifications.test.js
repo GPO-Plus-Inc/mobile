@@ -302,8 +302,9 @@ describe("F-4: first launch wording and the name in Settings", () => {
   });
   test("Settings falls back to the session profile; useUser accepts a profile nested under user", () => {
     const settings = read("src/app/(tabs)/settings.jsx");
-    expect(settings).toMatch(/const user = fetchedUser \|\| sessionUser;/);
-    expect(read("src/utils/useUser.js")).toMatch(/\{ \.\.\.body, \.\.\.\(nested \|\| \{\}\) \}/);
+    // Security #56 N-2: the fallback is only while /v1/me is loading (vc5 test below renders it).
+    expect(settings).toMatch(/const user = fetchedUser \|\| \(userLoading \? sessionUser : null\);/);
+    expect(read("src/utils/useUser.js")).toMatch(/NESTED_PROFILE_FIELDS/);
   });
 });
 

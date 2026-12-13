@@ -3,6 +3,7 @@ import { getApiEnvironment, isSameApiOrigin } from "./environments";
 import { AuthRequiredError } from "./errors";
 import { parseFeatureFlags, parseProfile } from "./session";
 import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
+import { secureRandomBytes } from "../utils/secureRandom";
 
 const AUTH_TOKEN_PATH = "/v1/auth/token";
 const AUTH_REFRESH_PATH = "/v1/auth/refresh";
@@ -26,9 +27,36 @@ function parseTokenPair(payload) {
 }
 
 // Spec: Idempotency-Key (8-128 chars) is required on /v1/auth/refresh and /v1/auth/logout.
+// Shape QA pins: prism-<base36 time>-<base36 random>. Security #56 I-1: the random part comes from the secure
+// source (global crypto, then expo-crypto), never Math.random.
+// No secure source (neither exists): refresh and logout must never break, and these keys are only replay
+// de-duplication (not secrets), so fall back to a key that is unique on this device but not unpredictable: time +
+// a per-process counter + the high-resolution clock. Still never Math.random.
+const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
+let fallbackCounter = 0;
+function secureSuffix() {
+  // Rejection sampling (252 = 7 * 36) so every character is uniform.
+  let out = "";
+  while (out.length < 16) {
+    for (const b of secureRandomBytes(24)) {
+      if (b < 252 && out.length < 16) out += ALPHABET[b % 36];
+    }
+  }
+  return out;
+}
+function fallbackSuffix() {
+  fallbackCounter = (fallbackCounter + 1) % 36 ** 4;
+  const hr = Math.floor((globalThis.performance?.now?.() ?? 0) * 1000) % 36 ** 8;
+  return fallbackCounter.toString(36).padStart(4, "0") + hr.toString(36).padStart(8, "0");
+}
 export function newIdempotencyKey() {
-  const rand = () => Math.random().toString(36).slice(2, 10);
-  return `prism-${Date.now().toString(36)}-${rand()}${rand()}`;
+  let suffix;
+  try {
+    suffix = secureSuffix();
+  } catch {
+    suffix = fallbackSuffix();
+  }
+  return `prism-${Date.now().toString(36)}-${suffix}`;
 }
 
 function mergeHeaders(initHeaders, accessToken) {
@@ -111,10 +139,13 @@ export function createApiClient({
     return () => forcedSignOutListeners.delete(listener);
   }
 
-  async function notifyForcedSignOut(detail) {
+  // detail = the pending-deletion result; info = { hadSession } (QA Gate B F-5): whether a refresh token existed
+  // when the sign-out started. No token = nobody was signed in (fresh install, relaunch after Sign Out), so
+  // listeners must not tell the user their session "ended".
+  async function notifyForcedSignOut(detail, info) {
     for (const listener of [...forcedSignOutListeners]) {
       try {
-        await listener(detail);
+        await listener(detail, info);
       } catch {
         // Listeners must not block wipe / sign-out.
       }
@@ -187,6 +218,12 @@ export function createApiClient({
 
   async function forceSignOut() {
     let pending = { action: "none" };
+    let hadSession = false;
+    try {
+      hadSession = !!(await storage.getRefreshToken());
+    } catch {
+      hadSession = false;
+    }
     try {
       await logoutOnServer({ allowRefresh: false });
     } finally {
@@ -214,7 +251,7 @@ export function createApiClient({
         // deletion is pending or deferred; wiped already cleared everything).
         await runClearUserData();
       }
-      await notifyForcedSignOut(pending);
+      await notifyForcedSignOut(pending, { hadSession });
     }
     throw new AuthRequiredError();
   }

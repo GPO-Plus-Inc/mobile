@@ -1,0 +1,18 @@
+diff --git a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+index 80647ab..8a7d429 100644
+--- a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
++++ b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+@@ -88,8 +88,12 @@ class LocationTaskService : Service() {
+       builder.setContentIntent(contentIntent)
+     }
+ 
++    // PRISM+: use the app's monochrome "notification_icon" drawable (added by plugins/withNotificationIcon.js) when
++    // it exists; otherwise keep the launcher icon as before.
++    val smallIcon = resources.getIdentifier("notification_icon", "drawable", packageName).takeIf { it != 0 }
++      ?: applicationInfo.icon
+     return builder.setCategory(Notification.CATEGORY_SERVICE)
+-      .setSmallIcon(applicationInfo.icon)
++      .setSmallIcon(smallIcon)
+       .build()
+   }
+ 

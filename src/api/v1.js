@@ -476,59 +476,10 @@ export const ACCOUNT_DELETION_PATH = "/v1/me/account-deletion";
 export const ACCOUNT_DELETION_CONFIRM_WORD = "DELETE";
 export const ACCOUNT_DELETION_TIMEOUT_MS = 30000;
 
-// S3: CSPRNG UUID for a deletion attempt. The shared newIdempotencyKey() is left
-// unchanged (other endpoints and QA still use its prism-<time>-<random> shape).
-function uuidFromGetRandomValues(cryptoObj) {
-  if (typeof cryptoObj?.getRandomValues !== "function") return null;
-  const bytes = new Uint8Array(16);
-  cryptoObj.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-// Security #54 L-1: Hermes may ship without crypto.getRandomValues / randomUUID. Order: globalThis.crypto
-// (when present), then expo-crypto's native CSPRNG. Never Math.random. expo-crypto is required lazily so a
-// build or test without its native module fails closed here (CSPRNG_UNAVAILABLE) instead of at import.
-export const CSPRNG_UNAVAILABLE = "CSPRNG_UNAVAILABLE";
-export class CsprngUnavailableError extends Error {
-  constructor() {
-    super("CSPRNG unavailable");
-    this.name = "CsprngUnavailableError";
-    this.code = CSPRNG_UNAVAILABLE;
-  }
-}
-function loadExpoCrypto() {
-  try {
-    return require("expo-crypto");
-  } catch {
-    return null;
-  }
-}
-function uuidFrom(source) {
-  try {
-    if (typeof source?.randomUUID === "function") {
-      const id = source.randomUUID();
-      if (typeof id === "string" && id.length >= 32) return id;
-    }
-  } catch {
-    // fall through to getRandomValues
-  }
-  try {
-    return uuidFromGetRandomValues(source);
-  } catch {
-    return null;
-  }
-}
-
-export function newDeletionIdempotencyKey() {
-  const fromGlobal = uuidFrom(globalThis.crypto);
-  if (fromGlobal) return fromGlobal;
-  const fromExpo = uuidFrom(loadExpoCrypto());
-  if (fromExpo) return fromExpo;
-  throw new CsprngUnavailableError();
-}
+// S3 / #54 L-1: CSPRNG helpers live in utils/secureRandom.js (shared with api/client.js); re-exported here so
+// existing imports keep working.
+import { CSPRNG_UNAVAILABLE, CsprngUnavailableError, newDeletionIdempotencyKey } from "../utils/secureRandom";
+export { CSPRNG_UNAVAILABLE, CsprngUnavailableError, newDeletionIdempotencyKey };
 
 // #108: one CSPRNG UUID v4 per clock tap (plain JS, no native module). A UUID matches the server's
 // Idempotency-Key rule (8-128 chars of A-Z a-z 0-9 . _ : -).
