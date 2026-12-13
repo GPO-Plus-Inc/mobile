@@ -32,7 +32,7 @@ describe("S7-1: the forced-sign-out listener honours forceSignOut's result", () 
   it("'deferred' from forceSignOut leaves the marker in place and does not wipe or navigate to account-deleted", async () => {
     await markDeletionStarted();
     const wipe = jest.fn(async () => {});
-    onForcedSignOut({ action: "deferred" });
+    onForcedSignOut({ action: "deferred" }, { hadSession: true });
     expect(await readDeletionMarker()).not.toBeNull();
     expect(wipe).not.toHaveBeenCalled();
     expect(router.replace).toHaveBeenCalledWith({ pathname: "/sign-in-required", params: { reason: "session-ended" } });
@@ -50,7 +50,7 @@ describe("S7-1: the forced-sign-out listener honours forceSignOut's result", () 
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     const listener = layout.slice(start, end);
-    expect(listener).toMatch(/onForcedSignOut\(pending\)/);
+    expect(listener).toMatch(/onForcedSignOut\(pending, info\)/);
     expect(listener).not.toMatch(/resolvePendingDeletion/);
 
     const resolve = jest.spyOn(require("../src/utils/pendingDeletion"), "resolvePendingDeletion");

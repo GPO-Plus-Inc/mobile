@@ -7,7 +7,10 @@ import { router } from "expo-router";
 import { useAuthStore } from "@/utils/auth/store";
 import { markWipeComplete } from "@/utils/wipeComplete";
 
-export function onForcedSignOut(pending) {
+// info.hadSession (from apiClient.forceSignOut): true only when a session really existed and was ended (a refused
+// refresh, a revoked session). With no session (fresh install, relaunch after Sign Out) the screen just asks the user
+// to sign in; the "session ended" wording needs hadSession === true (QA Gate B F-5).
+export function onForcedSignOut(pending, info) {
   useAuthStore.getState().clearAuth();
   if (pending?.action === "wiped") {
     markWipeComplete();
@@ -16,5 +19,9 @@ export function onForcedSignOut(pending) {
   }
   // deferred, pending, cleared, none, or missing: leave the marker untouched
   // and send the user to the signed-out screen.
-  router.replace({ pathname: "/sign-in-required", params: { reason: "session-ended" } });
+  if (info?.hadSession === true) {
+    router.replace({ pathname: "/sign-in-required", params: { reason: "session-ended" } });
+  } else {
+    router.replace("/sign-in-required");
+  }
 }
