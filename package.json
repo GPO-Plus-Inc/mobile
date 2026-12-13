@@ -3,7 +3,7 @@
   "main": "index",
   "version": "1.0.0",
   "scripts": {
-    "postinstall": "patch-package",
+    "postinstall": "patch-package --error-on-fail",
     "test": "jest"
   },
   "dependencies": {
@@ -31,7 +31,7 @@
     "expo-image-manipulator": "~14.0.7",
     "expo-image-picker": "~17.0.7",
     "expo-linking": "~8.0.7",
-    "expo-location": "~19.0.6",
+    "expo-location": "19.0.6",
     "expo-router": "~6.0.0",
     "expo-secure-store": "~15.0.6",
     "expo-splash-screen": "~31.0.8",
