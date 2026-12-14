@@ -1,56 +1,26 @@
-import { useState, useEffect, useCallback } from "react";
-import { Alert } from "react-native";
+import { useState, useCallback } from "react";
 import { v1 } from "@/api/v1";
 
-export function useActivityLog(jobId) {
-  const [activities, setActivities] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(true);
-  const [totalCount, setTotalCount] = useState(0);
+// Device Farm vc7 fix: the timeline is no longer fetched from GET /v1/jobs/:id/activity-log (not served by
+// the API, 404 on stage). The job screen passes the timeline read from GET /v1/jobs/:id (useJobDetail),
+// and onRefresh re-reads the job detail. No timeline data shows the quiet "No activities yet" state.
+export function useActivityLog(jobId, { timeline = [], loading: timelineLoading = false, onRefresh } = {}) {
+  const [posted, setPosted] = useState([]);
+  const base = Array.isArray(timeline) ? timeline : [];
+  // Entries posted from this screen since the last detail read go on top, unless the detail already has them.
+  const baseIds = new Set(base.map((a) => (a && a.id != null ? String(a.id) : null)));
+  const activities = [...posted.filter((a) => !(a && a.id != null && baseIds.has(String(a.id)))), ...base];
+  const loading = !!timelineLoading && activities.length === 0;
+  const loadingMore = false;
+  const hasMore = false; // the job detail carries the whole timeline
+  const totalCount = activities.length;
 
-  const limit = 20; // Activities per page
+  const refreshActivities = useCallback(() => {
+    setPosted([]);
+    return onRefresh ? onRefresh() : undefined;
+  }, [onRefresh]);
 
-  // Fetch activity timeline
-  const fetchActivities = async (offset = 0, append = false) => {
-    try {
-      if (offset === 0 && !append) {
-        setLoading(true);
-      } else {
-        setLoadingMore(true);
-      }
-
-      const response = await v1.listActivity(jobId, { limit, offset });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch activity log");
-      }
-
-      const data = response.data;
-
-      if (append) {
-        setActivities((prev) => [...prev, ...data.activities]);
-      } else {
-        setActivities(data.activities);
-      }
-
-      setHasMore(data.hasMore);
-      setTotalCount(data.totalCount);
-    } catch (error) {
-      console.error("Error fetching activities:", error);
-      Alert.alert("Error", "Failed to load activity timeline");
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
-  };
-
-  // Load more activities (pagination)
-  const loadMore = useCallback(() => {
-    if (!loadingMore && hasMore) {
-      fetchActivities(activities.length, true);
-    }
-  }, [loadingMore, hasMore, activities.length]);
+  const loadMore = useCallback(() => {}, []);
 
   // Log a new activity
   const logActivity = async (
@@ -73,8 +43,7 @@ export function useActivityLog(jobId) {
 
       if (result.success) {
         // Add the new activity to the top of the list
-        setActivities((prev) => [result.activity, ...prev]);
-        setTotalCount((prev) => prev + 1);
+        setPosted((prev) => [result.activity, ...prev]);
       } else {
         throw new Error(result.error || "Failed to log activity");
       }
@@ -198,13 +167,6 @@ export function useActivityLog(jobId) {
     );
   };
 
-  // Initial data fetch
-  useEffect(() => {
-    if (jobId) {
-      fetchActivities();
-    }
-  }, [jobId]);
-
   // Auto-log helper functions for common activities
   const logPhoto = (photoType, photoUrl) => {
     return logActivity("photo_captured", `${photoType} photo captured`, {
@@ -277,7 +239,7 @@ export function useActivityLog(jobId) {
     // Actions
     logActivity,
     loadMore,
-    refreshActivities: () => fetchActivities(),
+    refreshActivities,
 
     // Helper functions
     formatActivityTime,

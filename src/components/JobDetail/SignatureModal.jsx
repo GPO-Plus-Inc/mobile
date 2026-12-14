@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { X } from "lucide-react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import SignaturePad from "@/components/SignaturePad";
 
 export function SignatureModal({
@@ -27,6 +28,10 @@ export function SignatureModal({
       animationType="slide"
       presentationStyle="pageSheet"
     >
+      {/* Device Farm vc7 fix: on Android a React Native Modal is its own window, outside the app's
+          GestureHandlerRootView, so the pad's PanGestureHandler never received touches there. A root view
+          inside the modal gives the pad its gestures (react-native-gesture-handler already in the app). */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
         <View
           style={{
@@ -166,6 +171,7 @@ export function SignatureModal({
           </View>
         </ScrollView>
       </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

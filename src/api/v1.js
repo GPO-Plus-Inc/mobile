@@ -769,6 +769,9 @@ export function createV1Api(
           proof: d.proof || null,
           // v1.2.4/1.2.5 optional extras (web fields); absent on older servers.
           timeline: d.timeline || [],
+          // Device Farm vc7 fix: the job's activity list (mobile shape: id, activityType, description, at,
+          // actor_name) rides in the same response. The timeline reads it; no separate activity-log GET.
+          activity: Array.isArray(d.activity) ? d.activity.map(adaptActivity) : null,
           timelineComplete: d.timeline_complete ?? null,
           statusLabel: d.status_label ?? null,
         },

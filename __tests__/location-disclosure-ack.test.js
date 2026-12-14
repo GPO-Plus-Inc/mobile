@@ -115,14 +115,19 @@ describe("QA I-1: a foreground-only user is not shown the disclosure on every cl
     h.unmount();
   });
 
-  test("next session / clock-in with foreground only granted: no disclosure, tracking still starts", async () => {
+  // Security #65 (Grokbot ruling): flipped. A background OS prompt follows, so the disclosure comes first
+  // again even though this user acknowledged it (it used to expect no disclosure, QA I-1).
+  test("next session / clock-in with foreground only granted: disclosure shows before the background prompt, then tracking starts", async () => {
     signIn("tech-1");
     await saveLocationDisclosureAck("tech-1");
     grants({ fg: "granted", bg: "denied" });
     const h = mountClockedIn();
     await h.mount();
-    expect(disclosureCalls()).toHaveLength(0);
-    expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalled();
+    expect(disclosureCalls()).toHaveLength(1);
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled(); // disclosure before the prompt
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    await answer("Continue");
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled(); // already granted: never re-asked
     expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
     h.unmount();
   });
@@ -324,6 +329,15 @@ describe("Security L-1: the acknowledgement is per user", () => {
     const iAck = hook.indexOf("await recordLocationDisclosureAck(ackUserId)");
     expect(iBg).toBeGreaterThan(0);
     expect(iAck).toBeGreaterThan(iBg);
-    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(1);
+    // One call in the clock-in background step, one in the Settings flow; both after the background request.
+    // Security #65 M-1 adds a third call: the clock-in background step saves the ack when background was
+    // already granted and this user answered Continue on the disclosure.
+    // Security #65 D-2 adds a fourth call: a Continue on a clock-in disclosure while the signed-in user
+    // changed still records the ack for the user the dialog was opened for, and tracks nothing.
+    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(4);
+    // The same call text appears earlier, in the background-already-granted branch; check the one in the
+    // branch that requests background.
+    const iClockInAck = hook.indexOf("await recordLocationDisclosureAck(clockInAckUserRef.current.id)", iBg);
+    expect(iClockInAck).toBeGreaterThan(iBg);
   });
 });

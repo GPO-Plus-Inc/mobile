@@ -14,9 +14,12 @@ import {
 import { toBatteryMode } from "@/utils/locationBattery";
 import {
   ensureLocationDisclosure,
+  showLocationDisclosure,
   recordLocationDisclosureAck,
   captureLocationDisclosureUserId,
 } from "@/utils/locationDisclosure";
+import { hasLocationDisclosureAck } from "@/utils/locationDisclosureAck";
+import { useAuthStore } from "@/utils/auth/store";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   clearLocationTrackingActive,
@@ -25,7 +28,7 @@ import {
 } from "@/utils/locationTrackingStatus";
 import {
   alertNotificationsOff,
-  requestNotificationPermission,
+  requestNotificationPermissionOnce,
 } from "@/utils/notificationPermission";
 import {
   LOCATION_STOP,
@@ -77,6 +80,14 @@ async function hasBackgroundGrant() {
     return false;
   }
 }
+
+const alertBackgroundDenied = () => {
+  Alert.alert(
+    "Background Location",
+    'To keep sharing your location while you\'re clocked in and the app is in the background, allow location access "Always". While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
+    [{ text: "OK" }],
+  );
+};
 
 export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const [location, setLocation] = useState(null);
@@ -134,6 +145,26 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   // Play disclosure: "Not now" on the auto-start path (clock-in) is not asked again until the next
   // clock-in. Manual requests (Settings) always show the disclosure again.
   const disclosureDeclinedRef = useRef(false);
+  // Device Farm vc7 fix: the background step (disclosure, notifications, background) runs once per clock-in.
+  const backgroundStepDoneRef = useRef(false);
+  // Clock-in: true once the disclosure was answered Continue before the foreground prompt this clock-in.
+  const clockInDisclosureContinuedRef = useRef(false);
+  // The user id captured when that disclosure opened ({ id } so a null id is kept); null if none was shown.
+  const clockInAckUserRef = useRef(null);
+  // Security #65 M-1: set when the clock-in disclosure step let this clock-in proceed.
+  const clockInAckAfterContinueRef = useRef(false);
+  // QA #65 M-2: true once the disclosure rule and permission flow ran for the CURRENT clock-in. It is
+  // reset at clock-out, when the signed-in user changes and on sign-out, so every clock-in runs the
+  // full rule whatever hasPermission says. Restarts inside one clock-in (retry, resume, battery mode)
+  // do not ask again.
+  const clockInFlowDoneRef = useRef(false);
+  const flowUserRef = useRef(undefined);
+  // Security #65 D-2: bumped on every signed-in user change. A permission flow captures it at its start
+  // and aborts if it changed after any await, before any OS prompt and before tracking starts.
+  const userGenRef = useRef(0);
+  const flowsInFlightRef = useRef(0);
+  const rerunAfterFlowRef = useRef(false);
+  const flowStale = (gen, userId) => userGenRef.current !== gen || captureLocationDisclosureUserId() !== userId;
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -269,59 +300,243 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
+  // Device Farm vc7 fix: clock-in asks for the minimum.
+  //  - Clock-in (auto) path: whenever background location is not already granted, the existing disclosure
+  //    ("Location use while you're clocked in", Not now / Continue) comes BEFORE the first location prompt,
+  //    the foreground one included. Then foreground location is asked. After tracking starts, background
+  //    location is requested as a separate step; the notification prompt rides with that step, once per install.
+  //    "Not now" asks the OS for nothing and starts no tracking until the next clock-in (original meaning).
+  //  - Settings (manual) path: unchanged order (disclosure, foreground, notifications, background).
+  // A permission already granted is never requested again, and one the OS will not ask about again
+  // (canAskAgain === false) is not requested either.
+  const readPermission = async (getter) => {
+    try {
+      const res = await getter?.();
+      return { status: res?.status, canAskAgain: res?.canAskAgain !== false };
+    } catch {
+      return { status: undefined, canAskAgain: true };
+    }
+  };
+
+  const ensureForegroundPermission = async () => {
+    const fg = await readPermission(Location.getForegroundPermissionsAsync);
+    if (fg.status === "granted") return "granted";
+    if (fg.status === "denied" && !fg.canAskAgain) return "blocked";
+    const res = await Location.requestForegroundPermissionsAsync();
+    return res?.status === "granted" ? "granted" : "denied";
+  };
+
+  const alertForegroundRequired = () => {
+    Alert.alert(
+      "Location Permission Required",
+      "This app needs location access to track your position while you're clocked in. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.",
+      [{ text: "OK" }],
+    );
+  };
+
+  // Background step after clock-in: notifications (once), then background. The disclosure already ran
+  // before the foreground prompt (requestPermissions), so it is not shown again here.
+  const requestBackgroundAfterClockIn = async (startGen = userGenRef.current, startUserId = captureLocationDisclosureUserId()) => {
+    // Security #65 D-2: stop this step if the signed-in user changed since tracking started.
+    const stale = () => flowStale(startGen, startUserId);
+    try {
+      if (await hasBackgroundGrant()) {
+        if (stale()) return;
+        // Nothing to request; the foreground-service notice still needs notifications (once).
+        await requestNotificationPermissionOnce();
+        if (stale()) return;
+        // Security #65 M-1: this user answered Continue on the disclosure while background was already
+        // granted, so save their acknowledgement (nothing is saved without a captured user id).
+        if (clockInAckAfterContinueRef.current && clockInAckUserRef.current) {
+          clockInAckAfterContinueRef.current = false;
+          await recordLocationDisclosureAck(clockInAckUserRef.current.id);
+        }
+        return;
+      }
+      const bg = await readPermission(Location.getBackgroundPermissionsAsync);
+      if (stale()) return;
+      if (bg.status === "denied" && !bg.canAskAgain) return; // permanently denied: no prompt
+      if (backgroundStepDoneRef.current) return; // once per clock-in
+      if (!clockInDisclosureContinuedRef.current) return; // background is never asked without the disclosure
+      backgroundStepDoneRef.current = true;
+      if (!autoRef.current || !mountedRef.current) return;
+
+      const notificationResult = await requestNotificationPermissionOnce();
+      if (stale()) return;
+
+      const before = await readPermission(Location.getBackgroundPermissionsAsync);
+      if (stale()) return;
+      let backgroundStatus = before.status;
+      if (backgroundStatus !== "granted" && !(backgroundStatus === "denied" && !before.canAskAgain)) {
+        ({ status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync());
+      }
+      if (stale()) return;
+      if (clockInAckUserRef.current) await recordLocationDisclosureAck(clockInAckUserRef.current.id);
+      if (backgroundStatus !== "granted") {
+        alertBackgroundDenied();
+      } else if (notificationResult === "denied" || notificationResult === "never_ask_again") {
+        // Tracking still runs; only the notice is hidden. One honest alert per app run.
+        alertNotificationsOff(notificationResult);
+      }
+      // "Always" granted after the foreground-only start: start the background task now (still clocked in).
+      if (
+        (await hasBackgroundGrant()) &&
+        !stale() &&
+        autoRef.current &&
+        mountedRef.current &&
+        !backgroundStarted.current &&
+        !privacyMode &&
+        !isAppBackgrounded()
+      ) {
+        try {
+          await startBackgroundUpdates();
+        } catch (error) {
+          console.error("Error starting background location:", error?.message || error);
+        }
+      }
+    } catch (error) {
+      console.error("Error requesting background location permission:", error?.message || error);
+    }
+  };
+
   // Request location permissions
   const requestPermissions = async () => {
     try {
-      // Play background-location policy: the in-app disclosure comes before any OS prompt. It is
-      // shown once per signed-in user (skipped after this user's acknowledgement while the foreground
-      // grant is held; see src/utils/locationDisclosure.js). "Not now" asks the OS for nothing and
-      // shows no other alert.
-      // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
+      if (autoRef.current) {
+        // Clock-in: disclosure first. Security #65 (Grokbot ruling): the disclosure shows when EITHER
+        // (a) the current user has not acknowledged it (and always with no signed-in user id, Security
+        // #53 L-1), OR (b) an OS location prompt is about to follow (foreground or background not granted
+        // and Android can still prompt; background is only asked once foreground is granted). It is
+        // skipped only when THIS user acknowledged it AND no OS location prompt will follow.
+        clockInDisclosureContinuedRef.current = false;
+        clockInAckUserRef.current = null;
+        clockInAckAfterContinueRef.current = false;
+        const flowGen = userGenRef.current;
+        const ackUserId = captureLocationDisclosureUserId();
+        const stale = () => flowStale(flowGen, ackUserId);
+        flowsInFlightRef.current += 1;
+        try {
+          const fgNow = await readPermission(Location.getForegroundPermissionsAsync);
+          if (stale()) return false;
+          const bgNow = await readPermission(Location.getBackgroundPermissionsAsync);
+          if (stale()) return false;
+          const fgPromptFollows = fgNow.status !== "granted" && fgNow.canAskAgain;
+          const bgPromptFollows =
+            bgNow.status !== "granted" && bgNow.canAskAgain && !(fgNow.status !== "granted" && !fgNow.canAskAgain);
+          const osPromptFollows = fgPromptFollows || bgPromptFollows;
+          // An unreadable acknowledgement counts as not acknowledged (fails toward showing).
+          const acked = ackUserId !== null && (await hasLocationDisclosureAck(ackUserId));
+          if (stale()) return false;
+          if (!acked || osPromptFollows) {
+            // Play background-location policy: the in-app disclosure comes before any OS location prompt.
+            // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
+            // ensureLocationDisclosure() skips for an acknowledged user whose foreground grant is held; when
+            // an OS prompt still follows (background), show the disclosure directly instead.
+            const proceed =
+              acked && fgNow.status === "granted" ? await showLocationDisclosure() : await ensureLocationDisclosure();
+            // Security #65 D-2: the user changed while the disclosure was open; this answer is not the new
+            // user's, so nothing is tracked for them. A Continue still records the acknowledgement for the
+            // user the dialog was opened for (Security #53 N-2), never for the new user.
+            if (stale()) {
+              if (proceed) await recordLocationDisclosureAck(ackUserId);
+              return false;
+            }
+            if (!proceed) {
+              disclosureDeclinedRef.current = true;
+              return false; // "Not now": the OS is asked for nothing and tracking does not start
+            }
+            disclosureDeclinedRef.current = false;
+            clockInDisclosureContinuedRef.current = true;
+            clockInAckUserRef.current = { id: ackUserId };
+            clockInAckAfterContinueRef.current = true;
+          }
+          const fg = await ensureForegroundPermission();
+          if (stale()) return false;
+          if (fg !== "granted") {
+            if (fg === "denied") alertForegroundRequired();
+            return false;
+          }
+          setHasPermission(true);
+          setOsForegroundGranted(true);
+          return true;
+        } finally {
+          flowsInFlightRef.current -= 1;
+          if (flowsInFlightRef.current === 0 && rerunAfterFlowRef.current) {
+            rerunAfterFlowRef.current = false;
+            if (mountedRef.current) setRetryTick((t) => t + 1);
+          }
+        }
+      }
+
+      // Settings (manual): Play background-location policy, the in-app disclosure comes before any OS prompt.
+      // Security #65 D-1 (Grokbot ruling): Settings follows the same rule as clock-in. The disclosure shows
+      // when EITHER this user has not acknowledged it (always with no user id) OR an OS location prompt is
+      // about to follow. No exemption for Settings.
+      const flowGen = userGenRef.current;
       const ackUserId = captureLocationDisclosureUserId();
-      const proceed = await ensureLocationDisclosure();
-      if (!proceed) {
-        disclosureDeclinedRef.current = true;
+      const stale = () => flowStale(flowGen, ackUserId);
+      flowsInFlightRef.current += 1;
+      try {
+      const fgNow = await readPermission(Location.getForegroundPermissionsAsync);
+      if (stale()) return false;
+      const bgNow = await readPermission(Location.getBackgroundPermissionsAsync);
+      if (stale()) return false;
+      const fgPromptFollows = fgNow.status !== "granted" && fgNow.canAskAgain;
+      const bgPromptFollows =
+        bgNow.status !== "granted" && bgNow.canAskAgain && !(fgNow.status !== "granted" && !fgNow.canAskAgain);
+      const osPromptFollows = fgPromptFollows || bgPromptFollows;
+      const acked = ackUserId !== null && (await hasLocationDisclosureAck(ackUserId));
+      if (stale()) return false;
+      if (!acked || osPromptFollows) {
+        // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
+        const proceed =
+          acked && fgNow.status === "granted" ? await showLocationDisclosure() : await ensureLocationDisclosure();
+        if (stale()) return false;
+        if (!proceed) {
+          disclosureDeclinedRef.current = true;
+          return false;
+        }
+        disclosureDeclinedRef.current = false;
+      }
+      const fg = await ensureForegroundPermission();
+      if (stale()) return false;
+      if (fg !== "granted") {
+        alertForegroundRequired();
         return false;
       }
-      disclosureDeclinedRef.current = false;
 
-      // Request foreground permissions
-      const { status: foregroundStatus } =
-        await Location.requestForegroundPermissionsAsync();
-      if (foregroundStatus !== "granted") {
-        Alert.alert(
-          "Location Permission Required",
-          "This app needs location access to track your position while you're clocked in. While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.",
-          [{ text: "OK" }],
-        );
-        return false;
+      // Gate B F-1 (Android 13+): the foreground-service notice needs POST_NOTIFICATIONS.
+      // Security #65 N-1: Settings also respects the once-per-install notification flag.
+      const notificationResult = await requestNotificationPermissionOnce();
+      if (stale()) return false;
+
+      const before = await readPermission(Location.getBackgroundPermissionsAsync);
+      let backgroundStatus = before.status;
+      if (backgroundStatus !== "granted" && !(backgroundStatus === "denied" && !before.canAskAgain)) {
+        ({ status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync());
       }
-
-      // Gate B F-1 (Android 13+): the foreground-service notice needs POST_NOTIFICATIONS. Asked here, after
-      // Continue and before background tracking starts, so the "A notification shows" line is true.
-      const notificationResult = await requestNotificationPermission();
-
-      // Request background permissions for continuous tracking
-      const { status: backgroundStatus } =
-        await Location.requestBackgroundPermissionsAsync();
+      if (stale()) return false;
       // Security L-1 / QA I-1: both OS prompts have now been requested after the disclosure, so this
       // user is not shown it again on the next clock-in. Never throws.
       await recordLocationDisclosureAck(ackUserId);
       if (backgroundStatus !== "granted") {
-        Alert.alert(
-          "Background Location",
-          'To keep sharing your location while you\'re clocked in and the app is in the background, allow location access "Always". While your account is active, your location history is kept for 1 year, then deleted. It is also deleted when your account is deleted.',
-          [{ text: "OK" }],
-        );
+        alertBackgroundDenied();
       } else if (notificationResult === "denied" || notificationResult === "never_ask_again") {
-        // Tracking still runs; only the notice is hidden. One honest alert per app run. (When the
-        // background grant was refused no foreground service runs, so the alert above is the only one.)
+        // Tracking still runs; only the notice is hidden. One honest alert per app run.
         alertNotificationsOff(notificationResult);
       }
 
+      if (stale()) return false;
       setHasPermission(true);
       setOsForegroundGranted(true);
       return true;
+      } finally {
+        flowsInFlightRef.current -= 1;
+        if (flowsInFlightRef.current === 0 && rerunAfterFlowRef.current) {
+          rerunAfterFlowRef.current = false;
+          if (mountedRef.current) setRetryTick((t) => t + 1);
+        }
+      }
     } catch (error) {
       console.error("Error requesting location permissions:", error);
       setError("Failed to get location permissions");
@@ -452,6 +667,29 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }, delay);
   };
 
+  // Background collection with the "Always" grant and a task defined at module scope
+  // (src/tasks/backgroundLocationTask.js). Options unchanged.
+  const startBackgroundUpdates = async (config = getLocationConfig()) => {
+    if (!TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
+      throw new Error("Background location task is not defined");
+    }
+    await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+      accuracy: config.background.accuracy,
+      timeInterval: config.background.timeInterval,
+      distanceInterval: config.background.distanceInterval,
+      showsBackgroundLocationIndicator: true,
+      pausesUpdatesAutomatically: false,
+      // Android: a foreground service keeps collection alive in the background.
+      foregroundService: {
+        notificationTitle: "PRISM+ Technician",
+        notificationBody: "Sharing your location while you are clocked in.",
+        notificationColor: "#1F2937",
+      },
+    });
+    backgroundStarted.current = true;
+    if (mountedRef.current) setBackgroundActive(true);
+  };
+
   // Start continuous location tracking
   const startTracking = async (currentJobId = jobId) => {
     if (isTracking || privacyMode || startingRef.current) return;
@@ -463,16 +701,33 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (mountedRef.current) setTrackingState("paused");
       return;
     }
+    // Security #65 D-2: the signed-in user this start belongs to.
+    const startGen = userGenRef.current;
+    const startUserId = captureLocationDisclosureUserId();
+    const startStale = () => autoRef.current && flowStale(startGen, startUserId);
 
-    if (!hasPermission) {
+    // QA #65 M-2: on the clock-in path the disclosure rule runs on every clock-in, not only while
+    // hasPermission is false (it never went back to false, and the tabs layout stays mounted).
+    if (autoRef.current ? !clockInFlowDoneRef.current : !hasPermission) {
       const granted = await requestPermissions();
       if (!granted) {
         setTrackingState("idle");
         return;
       }
+      // Security #65 D-2: the user changed during the flow; do not mark it done or track for the new user.
+      if (startStale()) {
+        setTrackingState("idle");
+        return;
+      }
+      if (autoRef.current) clockInFlowDoneRef.current = true;
+    }
+    if (startStale()) {
+      setTrackingState("idle");
+      return;
     }
 
     startingRef.current = true;
+    let startedOk = false;
     lastStartJobRef.current = currentJobId;
     setTrackingState("starting");
     try {
@@ -496,6 +751,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
           // server stop, unmount). Same guard for the job-bound branch. The Settings hook is created
           // with trackingEnabled false and started by hand, so the live watch, not the prop, decides.
           if (fromRemovedWatch(watchToken)) return;
+          // Security #65 D-2: nothing is sent for a start whose signed-in user has changed.
+          if (startStale()) return;
 
           // Send location update to server
           if (currentJobId) {
@@ -511,29 +768,25 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
           }
         },
       );
+      // Security #65 D-2: the user changed while the watch was starting.
+      if (startStale()) {
+        await cleanupTracking();
+        if (mountedRef.current) setTrackingState("idle");
+        return;
+      }
 
       // Background collection needs the "Always" grant and a task defined at module
       // scope (src/tasks/backgroundLocationTask.js). Without the grant, track in the
       // foreground only; any other failure to start the task is a failed start.
       const bgGranted = await hasBackgroundGrant();
       if (bgGranted) {
-        if (!TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK)) {
-          throw new Error("Background location task is not defined");
-        }
-        await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
-          accuracy: config.background.accuracy,
-          timeInterval: config.background.timeInterval,
-          distanceInterval: config.background.distanceInterval,
-          showsBackgroundLocationIndicator: true,
-          pausesUpdatesAutomatically: false,
-          // Android: a foreground service keeps collection alive in the background.
-          foregroundService: {
-            notificationTitle: "PRISM+ Technician",
-            notificationBody: "Sharing your location while you are clocked in.",
-            notificationColor: "#1F2937",
-          },
-        });
-        backgroundStarted.current = true;
+        await startBackgroundUpdates(config);
+      }
+      // Security #65 D-2: the user changed while tracking was starting; stop what was started.
+      if (startStale()) {
+        await cleanupTracking();
+        if (mountedRef.current) setTrackingState("idle");
+        return;
       }
 
       if (!mountedRef.current) {
@@ -546,13 +799,61 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       setBackgroundActive(backgroundStarted.current);
       setIsTracking(true);
       setTrackingState("tracking");
+      startedOk = true;
     } catch (error) {
       console.error("Error starting location tracking:", error?.message || error);
       await handleStartFailure();
     } finally {
       startingRef.current = false;
     }
+    // Device Farm vc7 fix: background location is asked separately, after clock-in tracking started.
+    if (startedOk && autoRef.current && mountedRef.current && !startStale()) {
+      await requestBackgroundAfterClockIn(startGen, startUserId);
+    }
   };
+
+  // QA #65 M-2: when the signed-in user id changes (including sign-out), forget the permission and
+  // disclosure state of the previous user, so the next start runs the full disclosure rule for the new one.
+  const signedInUserId = useAuthStore((s) => {
+    const id = s?.user?.id;
+    return id === null || id === undefined || id === "" ? null : String(id);
+  });
+  useEffect(() => {
+    if (flowUserRef.current === undefined) {
+      flowUserRef.current = signedInUserId;
+      return;
+    }
+    if (flowUserRef.current === signedInUserId) return;
+    flowUserRef.current = signedInUserId;
+    // Security #65 D-2: invalidate any permission flow still in progress for the previous user.
+    userGenRef.current += 1;
+    clockInFlowDoneRef.current = false;
+    disclosureDeclinedRef.current = false;
+    backgroundStepDoneRef.current = false;
+    clockInDisclosureContinuedRef.current = false;
+    clockInAckUserRef.current = null;
+    clockInAckAfterContinueRef.current = false;
+    setHasPermission(false);
+    if (!autoRef.current) return; // Settings (manual) hook: nothing is auto-tracked
+    // Security #65 D-2: if the previous user is being tracked (or a start is under way), stop the
+    // foreground watch and background updates, then let the auto-start effect run the disclosure rule
+    // for the new user. If a flow is still in progress, it re-runs once that flow has returned.
+    pausedForBackgroundRef.current = null;
+    const wasActive =
+      !!locationSubscription.current || backgroundStarted.current || startingRef.current;
+    const finish = () => {
+      if (!mountedRef.current) return;
+      setIsTracking(false);
+      setTrackingState("idle");
+      if (flowsInFlightRef.current > 0) rerunAfterFlowRef.current = true;
+      else setRetryTick((t) => t + 1);
+    };
+    if (wasActive) {
+      cleanupTracking().catch(() => {}).finally(finish);
+    } else {
+      finish();
+    }
+  }, [signedInUserId]);
 
   // User-initiated retry after the app gave up.
   const retryTracking = useCallback(async () => {
@@ -591,6 +892,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     if (!trackingEnabled) {
       serverStopRef.current = null;
       disclosureDeclinedRef.current = false; // the next clock-in shows the disclosure again
+      backgroundStepDoneRef.current = false; // the next clock-in may run the background step again
+      clockInFlowDoneRef.current = false; // QA #65 M-2: the next clock-in runs the disclosure rule again
       pausedForBackgroundRef.current = null; // clocked out while backgrounded: nothing to resume
       failuresRef.current = 0;
       setStartFailures(0);

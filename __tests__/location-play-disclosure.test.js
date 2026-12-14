@@ -278,9 +278,13 @@ test("source: clock-in code neither imports the location hook nor the disclosure
 
 test("source: the disclosure runs before the first OS prompt, plain JS only", () => {
   const src = fs.readFileSync(path.join(__dirname, "../src/hooks/useLocationTracking.js"), "utf8");
-  const iDisc = src.indexOf("await ensureLocationDisclosure()");
+  // The foreground OS request lives in ensureForegroundPermission; on the clock-in path the disclosure
+  // call comes before that helper is used.
+  const clockIn = src.slice(src.indexOf("// Clock-in: disclosure first"));
+  const iDisc = clockIn.indexOf("await ensureLocationDisclosure()");
   expect(iDisc).toBeGreaterThan(0);
-  expect(iDisc).toBeLessThan(src.indexOf("requestForegroundPermissionsAsync()"));
+  expect(iDisc).toBeLessThan(clockIn.indexOf("await ensureForegroundPermission()"));
+  expect(src.indexOf("Location.requestForegroundPermissionsAsync()", src.indexOf("const ensureForegroundPermission"))).toBeGreaterThan(0);
   const util = fs.readFileSync(path.join(__dirname, "../src/utils/locationDisclosure.js"), "utf8");
   expect(util).not.toMatch(/requireNativeModule|NativeModules/);
   expect(util).not.toMatch(/request(Foreground|Background)PermissionsAsync/);
