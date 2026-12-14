@@ -93,15 +93,20 @@ describe("replay verdicts", () => {
     expect(out.remaining.map((o) => o.data.jobId)).toEqual(["j2", "j3"]);
     expect(out.dropped[0].status).toBe(403);
   });
-  it("network errors never hit the attempt cap; Retry-After is honored on 503", async () => {
+  it("network errors never hit the attempt cap; Retry-After is honored on 429 (main #58), not 503", async () => {
     let ops = [mk("j1")];
     for (let i = 0; i < MAX_ATTEMPTS + 2; i++) {
       const out = await processQueue({ ops: ops.map((o) => ({ ...o, nextAttemptAt: 0 })), api: apiOf(() => { throw new TypeError("Network request failed"); }), deps, session: owner });
       ops = out.remaining;
     }
     expect(ops).toHaveLength(1);
-    const out = await processQueue({ ops: [mk("j1")], api: apiOf(() => ({ ok: false, status: 503, data: {}, retryAfter: 120 })), deps, session: owner });
+    // Main (#58): Retry-After is honored on 429 (capped at MAX_RETRY_AFTER_MS); a 503 uses the backoff.
+    const out = await processQueue({ ops: [mk("j1")], api: apiOf(() => ({ ok: false, status: 429, data: {}, retryAfter: 120 })), deps, session: owner });
     expect(out.remaining[0].nextAttemptAt).toBe(1000 + 120_000);
+    expect(out.rateLimited).toBe(true);
+    const o503 = await processQueue({ ops: [mk("j1")], api: apiOf(() => ({ ok: false, status: 503, data: {}, retryAfter: 120 })), deps, session: owner });
+    expect(o503.remaining[0].nextAttemptAt).toBeLessThan(1000 + 120_000);
+    expect(o503.rateLimited).toBe(false);
   });
   it("conflicts are dropped (never re-sent) and surfaced", async () => {
     const out = await processQueue({ ops: [mk("j1")], api: apiOf(() => ({ ok: false, status: 409, data: { errorCode: "CHECKLIST_CHANGED" } })), deps, session: owner });
