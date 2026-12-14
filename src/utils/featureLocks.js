@@ -50,3 +50,10 @@ export function mockOnlyRoutesEnabled() {
   const dev = typeof __DEV__ !== "undefined" ? __DEV__ : false;
   return dev && process.env.EXPO_PUBLIC_ENABLE_MOCK_ONLY_ROUTES === "1";
 }
+
+// Offline-first (item 64): queue Start / Pause / Complete while offline. OFF until Security clears it
+// (Security #31 I1). Off = exactly today's behavior: status changes are online only, nothing is queued.
+export const OFFLINE_STATUS_QUEUE_ENABLED = false;
+export function offlineStatusQueueEnabled() {
+  return OFFLINE_STATUS_QUEUE_ENABLED;
+}

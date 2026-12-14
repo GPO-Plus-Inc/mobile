@@ -33,8 +33,13 @@ export function inventoryLogReason(source) {
 function logFailure(action, source) {
   console.error(action, inventoryLogReason(source));
 }
+import { isNetworkError } from "@/utils/offlineCapture";
 
-export function useJobInventory(jobId) {
+// Offline-first (item 64): quantity edits and removals of EXISTING lines may be queued (the API takes an
+// Idempotency-Key on PUT/DELETE line-items; PUT sets an absolute quantity). Adding lines stays online:
+// it needs the catalog lookup and a server line id.
+// offline: { isOnline, queueLineItemUpdate, queueLineItemRemove } from useOfflineSync (optional).
+export function useJobInventory(jobId, offline = {}) {
   const [lineItems, setLineItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [scanningInventory, setScanningInventory] = useState(false);
@@ -222,6 +227,9 @@ export function useJobInventory(jobId) {
       const lineItem = lineItems.find((item) => item.id === lineItemId);
       if (!lineItem) return false;
       if (refuseLocked(lineItemId)) return false;
+      if (offline.isOnline === false && offline.queueLineItemUpdate) {
+        return await queueQuantity(lineItem, newQuantity);
+      }
       const response = await v1.updateLineItem(jobId, {
         lineItemId,
         quantity: newQuantity,
@@ -246,8 +254,39 @@ export function useJobInventory(jobId) {
       );
       return true;
     } catch (error) {
+      const lineItem = lineItems.find((item) => item.id === lineItemId);
+      if (isNetworkError(error) && offline.queueLineItemUpdate && lineItem && !isLineLocked(lineItem)) {
+        return await queueQuantity(lineItem, newQuantity);
+      }
       logFailure("Error updating quantity:", error);
       Alert.alert("Error", "Failed to update quantity");
+      return false;
+    }
+  };
+
+  const applyQuantity = (lineItemId, newQuantity) =>
+    setLineItems((prev) =>
+      prev.map((item) =>
+        item.id === lineItemId ? { ...item, quantity: newQuantity, total: newQuantity * (item.unit_price || 0) } : item,
+      ),
+    );
+  const queueQuantity = async (lineItem, newQuantity) => {
+    try {
+      await offline.queueLineItemUpdate({ jobId, lineItemId: lineItem.id, quantity: newQuantity, description: lineItem.description });
+      applyQuantity(lineItem.id, newQuantity);
+      return true;
+    } catch {
+      Alert.alert("Not saved", "That change couldn't be saved on this phone. Try again when you're back online.");
+      return false;
+    }
+  };
+  const queueRemove = async (lineItemId) => {
+    try {
+      await offline.queueLineItemRemove({ jobId, lineItemId });
+      setLineItems((prev) => prev.filter((item) => item.id !== lineItemId));
+      return true;
+    } catch {
+      Alert.alert("Not saved", "That change couldn't be saved on this phone. Try again when you're back online.");
       return false;
     }
   };
@@ -255,6 +294,11 @@ export function useJobInventory(jobId) {
   // DELETE /v1/jobs/{jobId}/line-items?lineItemId=
   const removeItem = async (lineItemId) => {
     if (!jobId || !lineItemId) return false;
+    // A locked hidden-service line is never queued offline either.
+    if (offline.isOnline === false && offline.queueLineItemRemove) {
+      if (refuseLocked(lineItemId)) return false;
+      return queueRemove(lineItemId);
+    }
     try {
       if (refuseLocked(lineItemId)) return false;
       const response = await v1.deleteLineItem(jobId, lineItemId);
@@ -267,6 +311,10 @@ export function useJobInventory(jobId) {
       setLineItems((prev) => prev.filter((item) => item.id !== lineItemId));
       return true;
     } catch (error) {
+      if (isNetworkError(error) && offline.queueLineItemRemove) {
+        if (refuseLocked(lineItemId)) return false; // locked hidden-service line: never queued
+        return queueRemove(lineItemId);
+      }
       logFailure("Error removing item:", error);
       Alert.alert("Error", "Failed to remove item");
       return false;

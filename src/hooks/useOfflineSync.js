@@ -30,6 +30,22 @@ import {
 } from "@/api/offlineStorage";
 import { isLocalWipeInProgress, onLocalWipeBegin } from "@/utils/wipeGate";
 import { isDeletionPending } from "@/utils/pendingDeletion";
+import {
+  mutateStoredOps,
+  mergeAfterReplay,
+  onQueueChange,
+  tryBeginReplay,
+  endReplay,
+  issuesFromDropped,
+  recordSyncIssues,
+  readSyncIssues,
+  dismissSyncIssue as dismissStoredSyncIssue,
+  SYNC_FAILED_MESSAGE,
+} from "@/api/offlineQueueStore";
+import { setNetworkReachable, onNetworkChange } from "@/utils/networkState";
+import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
+import { enqueueStatusAction, replayStatusQueue } from "@/utils/statusQueue";
+
 
 // F2: identity of the signed-in user, from the session profile (/v1/me).
 // The API origin is part of the identity (F6): the same user id on stage and prod is not the same session.
@@ -61,6 +77,8 @@ export function useOfflineSync() {
   // view-only role). The op is already dropped; the job screen shows that checklist read-only.
   const [readOnlyChecklistJobIds, setReadOnlyChecklistJobIds] = useState([]);
   const [lastSyncTime, setLastSyncTime] = useState(null);
+  // Offline-first: writes the server refused for good (conflict, 403, 404, 422, gave up), per owner.
+  const [syncIssues, setSyncIssues] = useState([]);
 
   const syncTimeoutRef = useRef(null);
   const connectivityCheckRef = useRef(null);
@@ -77,6 +95,18 @@ export function useOfflineSync() {
     startConnectivityMonitoring();
     loadPendingOperations();
     loadLastSyncTime();
+    readSyncIssues(currentOwner()).then(setSyncIssues).catch(() => {});
+    // Every instance sees every change to the stored queue (queued here or in another instance).
+    const stopQueueWatch = onQueueChange((ops) => {
+      opsRef.current = ops;
+      setPendingOperations(ops);
+    });
+    // Any instance (or request) that sees the API come back starts a replay here.
+    const stopNetWatch = onNetworkChange((net, { cameOnline }) => {
+      onlineRef.current = net.online !== false;
+      setIsOnline(net.online !== false);
+      if (cameOnline) syncWhenOnline();
+    });
     // M1: show a pending one-time notice (older-version queue cleared) on this instance too.
     readLegacyQueueNotice().then((text) => {
       if (text) setSyncNotice(text);
@@ -106,10 +136,13 @@ export function useOfflineSync() {
         setLastSyncTime(null);
         setSyncError(null);
         setReadOnlyChecklistJobIds([]);
+        setSyncIssues([]);
       }
     });
 
     return () => {
+      stopQueueWatch();
+      stopNetWatch();
       stopWrites();
       stopOnSignOut();
       if (syncTimeoutRef.current) {
@@ -139,6 +172,7 @@ export function useOfflineSync() {
       const wasOffline = !onlineRef.current;
       onlineRef.current = reachable;
       setIsOnline(reachable);
+      setNetworkReachable(reachable);
       if (wasOffline && reachable) {
         syncWhenOnline();
       }
@@ -146,6 +180,7 @@ export function useOfflineSync() {
     } catch (error) {
       onlineRef.current = false;
       setIsOnline(false);
+      setNetworkReachable(false);
       return false;
     }
   };
@@ -157,14 +192,16 @@ export function useOfflineSync() {
     }, 30000);
   };
 
-  const persistOps = async (ops) => {
-    if (isLocalWipeInProgress()) return;
-    opsRef.current = ops;
-    setPendingOperations(ops);
-    await AsyncStorage.setItem(
-      STORAGE_KEYS.PENDING_OPERATIONS,
-      JSON.stringify(ops),
-    );
+  // Read-modify-write of the STORED queue under the shared lock (offlineQueueStore). Never writes an
+  // in-memory snapshot over ops another instance queued meanwhile.
+  const mutateOps = async (fn) => {
+    if (isLocalWipeInProgress()) return null;
+    const next = await mutateStoredOps(fn);
+    if (next) {
+      opsRef.current = next;
+      setPendingOperations(next);
+    }
+    return next;
   };
 
   const loadPendingOperations = async () => {
@@ -204,7 +241,7 @@ export function useOfflineSync() {
           }
           return;
         }
-        await persistOps(operations);
+        await mutateOps((cur) => ensureKeys(dropRetiredOps(cur).kept));
         if (retired > 0) {
           console.info(`[offlineSync] dropped ${retired} queued op(s) for retired routes`);
           if (typeof __DEV__ !== "undefined" && __DEV__) {
@@ -243,7 +280,7 @@ export function useOfflineSync() {
         throw new Error("Sign in before queueing offline work");
       }
       const newOperation = createOperation(operation, Date.now(), owner);
-      await persistOps([...opsRef.current, newOperation]);
+      await mutateOps((cur) => [...cur, newOperation]);
 
       if (onlineRef.current) {
         syncWhenOnline();
@@ -306,30 +343,40 @@ export function useOfflineSync() {
   // with the same Idempotency-Key.
   const syncWhenOnline = async () => {
     if (isLocalWipeInProgress()) return;
-    if (
-      !onlineRef.current ||
-      syncingRef.current ||
-      opsRef.current.length === 0
-    ) {
+    if (!onlineRef.current || syncingRef.current) return;
+    if (opsRef.current.length === 0) {
+      await replayStatusQueueNow(new Set());
       return;
     }
     // F2: replay only under a known session, and never write back after a sign-out.
     const session = currentOwner();
     if (!session) return;
     const epoch = getSessionEpoch();
+    // One replay at a time across every instance.
+    if (!tryBeginReplay()) return;
     syncingRef.current = true;
     setIsSyncing(true);
     setSyncError(null);
+    const snapshot = opsRef.current;
 
     try {
-      const { remaining, dropped, done, signedOut } = await processQueue({
-        ops: opsRef.current,
+      const { remaining, dropped, done, signedOut, parked = [], rateLimited = false } = await processQueue({
+        ops: snapshot,
         api: v1,
         deps: syncDeps,
         session,
       });
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
-      await persistOps(remaining);
+      // signedOut discards the queue (as before); otherwise merge: ops queued during the replay stay.
+      await mutateOps((cur) => (signedOut ? [] : mergeAfterReplay(cur, snapshot, remaining)));
+      const issues = [
+        ...issuesFromDropped(dropped, session),
+        ...issuesFromDropped(parked.map((op) => ({ op, reason: "ROUTE_NOT_AVAILABLE", status: 404 })), session),
+      ];
+      if (issues.length > 0 && !signedOut) {
+        await recordSyncIssues(issues);
+        setSyncIssues(await readSyncIssues(session));
+      }
 
       const foreign = dropped.filter((d) => d.reason === OWNER_MISMATCH);
       if (foreign.length > 0) await discardFiles(foreign.map((d) => d.op));
@@ -375,6 +422,13 @@ export function useOfflineSync() {
         );
       }
 
+      // Status changes go after the general queue; a job with general work still waiting keeps its
+      // status changes waiting too (a queued Complete never beats its photos or checklist). A 429 hold
+      // (Security #132 N-2) holds the status queue as well.
+      if (!signedOut && !rateLimited) {
+        await replayStatusQueueNow(new Set(remaining.map((op) => op.data?.jobId).filter(Boolean).map(String)));
+      }
+
       if (remaining.length > 0 && !signedOut) {
         const nextAt = Math.min(
           ...remaining.map((op) => op.nextAttemptAt || 0),
@@ -391,10 +445,37 @@ export function useOfflineSync() {
       };
     } catch (error) {
       console.error("Sync process failed:", error);
-      setSyncError("Sync failed: " + error.message);
+      setSyncError(SYNC_FAILED_MESSAGE);
     } finally {
+      endReplay();
       syncingRef.current = false;
       setIsSyncing(false);
+    }
+  };
+
+  // Flag-gated offline status queue (Security ruling Dec 12). Never throws.
+  const statusRetryRef = useRef(0);
+  const replayStatusQueueNow = async (deferJobIds) => {
+    if (!offlineStatusQueueEnabled() || isLocalWipeInProgress()) return;
+    const session = currentOwner();
+    if (!session) return;
+    try {
+      const r = await replayStatusQueue({ api: v1, session, deferJobIds });
+      if (r.issues.length > 0) setSyncIssues(await readSyncIssues(session));
+      if (r.signedOut) {
+        await apiClient.forceSignOut();
+        return;
+      }
+      if (r.held > 0 && deferJobIds.size === 0) {
+        statusRetryRef.current += 1;
+        const delay = Math.max(r.retryAfterMs || 0, Math.min(1000 * 2 ** statusRetryRef.current, 300_000));
+        if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+        syncTimeoutRef.current = setTimeout(syncWhenOnline, delay);
+      } else if (r.held === 0) {
+        statusRetryRef.current = 0;
+      }
+    } catch {
+      // the next sync tries again
     }
   };
 
@@ -461,6 +542,40 @@ export function useOfflineSync() {
     return await queueOperation({ type: "planogram_cell", data, idempotencyKey });
   };
 
+  // Flag-gated (featureLocks.OFFLINE_STATUS_QUEUE_ENABLED, off): Start / Pause / Complete while offline.
+  // (encrypted status queue, one UUIDv4 key per tap; see src/utils/statusQueue.js)
+  const queueJobStatus = async ({ jobId, status }) => {
+    const action = await enqueueStatusAction({ owner: currentOwner(), jobId, status });
+    if (onlineRef.current) syncWhenOnline();
+    return action.key;
+  };
+
+  // One pending quantity per line item: a later edit replaces the earlier one (absolute values).
+  const queueLineItemUpdate = async ({ jobId, lineItemId, quantity, description }) => {
+    const owner = currentOwner();
+    if (!owner) throw new Error("Sign in before queueing offline work");
+    const op = createOperation({ type: "line_item_update", data: { jobId, lineItemId, quantity, description } }, Date.now(), owner);
+    await mutateOps((cur) => [
+      ...cur.filter((o) => !(o.type === "line_item_update" && o.data?.jobId === jobId && o.data?.lineItemId === lineItemId)),
+      op,
+    ]);
+    if (onlineRef.current) syncWhenOnline();
+    return op.id;
+  };
+
+  // A removal supersedes any pending quantity edit of the same line.
+  const queueLineItemRemove = async ({ jobId, lineItemId }) => {
+    const owner = currentOwner();
+    if (!owner) throw new Error("Sign in before queueing offline work");
+    const op = createOperation({ type: "line_item_remove", data: { jobId, lineItemId } }, Date.now(), owner);
+    await mutateOps((cur) => [
+      ...cur.filter((o) => !(o.type === "line_item_update" && o.data?.jobId === jobId && o.data?.lineItemId === lineItemId)),
+      op,
+    ]);
+    if (onlineRef.current) syncWhenOnline();
+    return op.id;
+  };
+
   const queueActivityLogEntry = async (activityData) => {
     return await queueOperation({
       type: "activity_log",
@@ -479,7 +594,7 @@ export function useOfflineSync() {
         throw new Error("Sign in before queueing offline work");
       }
       const newOperation = createOperation({ type: "checklist_update", data }, Date.now(), owner);
-      await persistOps(coalesceChecklistOps(opsRef.current, newOperation));
+      await mutateOps((cur) => coalesceChecklistOps(cur, newOperation));
       if (onlineRef.current) {
         syncWhenOnline();
       }
@@ -502,6 +617,11 @@ export function useOfflineSync() {
       await dismissLegacyQueueNotice();
     },
     lastSyncTime,
+    syncIssues,
+    dismissSyncIssue: async (id) => {
+      await dismissStoredSyncIssue(id);
+      setSyncIssues(await readSyncIssues(currentOwner()));
+    },
     pendingOperations,
     pendingCount: pendingOperations.length,
 
@@ -521,6 +641,9 @@ export function useOfflineSync() {
     queuePlanogramCell,
     queueActivityLogEntry,
     queueChecklistUpdate,
+    queueJobStatus,
+    queueLineItemUpdate,
+    queueLineItemRemove,
   };
 }
 

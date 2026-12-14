@@ -1,4 +1,5 @@
 import { View, Text, TouchableOpacity, Alert } from "react-native";
+import { syncIssueMessage, syncIssueTitle } from "@/api/offlineQueueStore";
 import {
   Wifi,
   WifiOff,
@@ -18,6 +19,8 @@ export function OfflineSyncStatus({
   onDismissNotice,
   lastSyncTime,
   pendingCount,
+  syncIssues = [],
+  onDismissIssue,
   onForceSync,
   onClearOfflineData,
 }) {
@@ -305,6 +308,26 @@ export function OfflineSyncStatus({
             {pendingCount} operations waiting to sync: photos, locations, time
             entries, and activity logs
           </Text>
+        </View>
+      )}
+
+      {/* Offline-first: changes the server refused (fixed text keyed on the error code). */}
+      {syncIssues.length > 0 && (
+        <View testID="sync-issues" style={{ marginTop: 16 }}>
+          <Text style={{ fontSize: 14, fontWeight: "600", color: "#991B1B", marginBottom: 6 }}>
+            {syncIssues.length === 1 ? "1 change wasn't applied" : syncIssues.length + " changes weren't applied"}
+          </Text>
+          {syncIssues.map((issue) => (
+            <View key={issue.id} testID="sync-issue" style={{ padding: 10, backgroundColor: "#FEF2F2", borderRadius: 8, marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: "600", color: "#7F1D1D" }}>{syncIssueTitle(issue.type)}</Text>
+              <Text style={{ fontSize: 12, color: "#7F1D1D", marginTop: 2 }}>{syncIssueMessage(issue.code, issue.status)}</Text>
+              {onDismissIssue ? (
+                <TouchableOpacity accessibilityRole="button" onPress={() => onDismissIssue(issue.id)} style={{ marginTop: 6 }}>
+                  <Text style={{ fontSize: 12, color: "#2563EB" }}>Dismiss</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ))}
         </View>
       )}
     </View>

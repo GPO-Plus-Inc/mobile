@@ -7,6 +7,9 @@ import { useJobs } from "@/hooks/useJobs";
 import { Header } from "@/components/JobsScreen/Header";
 import { JobsList } from "@/components/JobsScreen/JobsList";
 import useBranding from "@/utils/useBranding";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { useIsOffline } from "@/hooks/useNetworkState";
+import { usePendingSyncCount } from "@/hooks/usePendingSyncCount";
 
 export default function JobsScreen() {
   const insets = useSafeAreaInsets();
@@ -23,7 +26,11 @@ export default function JobsScreen() {
     loadMore,
     hasMore,
     loadingMore,
+    lastUpdated,
+    fromCache,
   } = useJobs(user);
+  const offline = useIsOffline();
+  const pendingCount = usePendingSyncCount();
 
   const isBootLoading = userLoading || loading; // don't block on workStatusQuery
 
@@ -47,6 +54,7 @@ export default function JobsScreen() {
       <StatusBar style="dark" />
 
       <Header userName={user?.name} insets={insets} />
+      <OfflineBanner offline={offline} fromCache={fromCache} lastUpdated={lastUpdated} pendingCount={pendingCount} />
 
       <JobsList
         jobs={jobs}
