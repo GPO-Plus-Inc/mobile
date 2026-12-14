@@ -6,7 +6,7 @@ import { normalizeRole } from "./staffAccess";
  *
  * Each service may carry a boolean that Bryan sets in the web admin. A flagged service is hidden from
  * field roles: DSD Drivers and Technicians. Admin, Sales Manager, Dispatch Manager and Billing Manager
- * still see every service. Prism API also drops flagged services from what a field role gets back, so
+ * still see every service; unknown, null or missing roles are restricted too (Grokbot, Dec 14). Prism API also drops flagged services from what a field role gets back, so
  * this is defense in depth: the picker never shows a flagged service to a field role even if one
  * slips through.
  *
@@ -49,13 +49,28 @@ export function isTechnicianRole(role) {
   return normalizeRole(role) === "technician";
 }
 
-// Field roles that never see a flagged service (Bryan, Dec 12): DSD Driver and Technician.
-export function roleHidesFlaggedServices(role) {
-  return isDsdDriverRole(role) || isTechnicianRole(role);
+// Allowlist of roles (Grokbot ruling, Dec 14): only the known office roles may see hidden services.
+// Every other role is restricted and gets the same allowlist filter as Technician and DSD Driver:
+// Technician, DSD Driver, and any unknown, null, missing or malformed role (fail closed).
+// Roles are matched with the app's normalizeRole, so Dispatch Manager and Billing Manager count only
+// with their exact names (the staff gate's exact-match rule); any other spelling is unrecognized.
+const OFFICE_ROLES_SEEING_HIDDEN_SERVICES = Object.freeze(
+  new Set(["admin", "sales manager", "dispatchManager", "billingManager"]),
+);
+
+export function roleMaySeeHiddenServices(role) {
+  const normalized = normalizeRole(role);
+  return typeof normalized === "string" && OFFICE_ROLES_SEEING_HIDDEN_SERVICES.has(normalized);
 }
 
-// Services a role may see in the services picker. DSD Drivers and Technicians get only the positively
-// visible services; every other role gets the list unchanged. A non-array input gives [].
+// True when the role is restricted: Technician, DSD Driver, or any role not on the office allowlist.
+export function roleHidesFlaggedServices(role) {
+  return !roleMaySeeHiddenServices(role);
+}
+
+// Services a role may see in the services picker. Restricted roles (DSD Driver, Technician, and any
+// unknown, null or missing role) get only the positively visible services; known office roles get the
+// list unchanged. A non-array input gives [].
 export function servicesVisibleToRole(services, role) {
   if (!Array.isArray(services)) return [];
   if (!roleHidesFlaggedServices(role)) return services;

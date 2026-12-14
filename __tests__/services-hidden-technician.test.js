@@ -67,10 +67,12 @@ afterEach(() => {
 });
 
 describe("helper: which roles hide flagged services", () => {
-  it("Technician (any spelling) and DSD Driver hide; office roles and unknown roles do not", () => {
+  // Re-pinned (Grokbot Dec 14): unknown, null and missing roles fail closed.
+  it("Technician (any spelling), DSD Driver and unknown/null/missing roles are restricted; known office roles are not", () => {
     for (const r of TECH) { expect(isTechnicianRole(r)).toBe(true); expect(roleHidesFlaggedServices(r)).toBe(true); }
     for (const r of DSD) { expect(isTechnicianRole(r)).toBe(false); expect(roleHidesFlaggedServices(r)).toBe(true); }
-    for (const r of [...OFFICE, "Office Dispatcher", "customer", "", null, undefined]) expect(roleHidesFlaggedServices(r)).toBe(false);
+    for (const r of OFFICE) expect(roleHidesFlaggedServices(r)).toBe(false);
+    for (const r of ["Office Dispatcher", "customer", "", null, undefined]) expect(roleHidesFlaggedServices(r)).toBe(true);
   });
   // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
   it("Technician: servicesVisibleToRole keeps only false or absent, keeps order, does not mutate", () => {

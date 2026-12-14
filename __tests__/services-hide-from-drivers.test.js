@@ -82,9 +82,11 @@ describe("serviceVisibility helper", () => {
     // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
     expect(servicesVisibleToRole(ALL, "DSD Driver").map((s) => s.id)).toEqual(["s2", "s3"]);
     expect(servicesVisibleToRole(ALL, "technician").map((s) => s.id)).toEqual(["s2", "s3"]);
-    for (const r of ["admin", "Dispatch Manager", "Billing Manager", "Sales Manager", null]) {
+    // Re-pinned by mobile/hidden-services-followups (Grokbot Dec 14): unknown, null, missing and unrecognized roles fail closed like Tech/DSD.
+    for (const r of ["admin", "Dispatch Manager", "Billing Manager", "Sales Manager"]) {
       expect(servicesVisibleToRole(ALL, r)).toEqual(ALL);
     }
+    expect(servicesVisibleToRole(ALL, null).map((s) => s.id)).toEqual(["s2", "s3"]);
     expect(servicesVisibleToRole(undefined, "DSD Driver")).toEqual([]);
     expect(servicesVisibleToRole({ services: ALL }, "technician")).toEqual([]);
   });

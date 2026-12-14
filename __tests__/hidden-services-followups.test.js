@@ -43,7 +43,8 @@ const trees = [];
 const unmountAll = () => { while (trees.length) { const t = trees.pop(); act(() => t.unmount()); } };
 
 const TECH_DSD = ["Technician", "technician", "tech", "DSD Driver", "dsd_driver", "DSD"];
-const OFFICE = ["Admin", "admin", "Sales Manager", "Dispatch Manager", "Billing Manager", null, undefined, "Nobody"];
+const OFFICE = ["Admin", "admin", "Sales Manager", "Dispatch Manager", "Billing Manager"];
+const UNKNOWN = [null, undefined, "Nobody"];
 const MALFORMED = [null, undefined, "true", "false", "TRUE", "", 1, 0, "1", "yes", [], [true], [false], {}, { v: false }, NaN, new Boolean(false), new Boolean(true)];
 
 describe("QA L-1: allowlist, fail safe", () => {
@@ -70,6 +71,11 @@ describe("QA L-1: allowlist, fail safe", () => {
       ...MALFORMED.map((v, i) => ({ id: "m" + i, [F]: v })),
       null,
     ];
+    expect(servicesVisibleToRole(list, role).map((s) => s.id)).toEqual(["absent", "false"]);
+  });
+
+  it.each(UNKNOWN)("unknown/null/missing role %j is restricted like Tech/DSD", (role) => {
+    const list = [{ id: "absent" }, { id: "false", [F]: false }, { id: "t", [F]: true }, { id: "n", [F]: null }];
     expect(servicesVisibleToRole(list, role).map((s) => s.id)).toEqual(["absent", "false"]);
   });
 
@@ -310,5 +316,103 @@ describe("#106 Low-2: hidden-service lines locked for Technician and DSD", () =>
     const tree = await renderSection({ readOnly: true, isLineLocked: () => true });
     expect(texts(tree)).not.toContain(HIDDEN_LINE_LOCKED_MESSAGE);
     expect(byId(tree, "line-item-qty-l1")).toHaveLength(1);
+  });
+});
+
+// Grokbot ruling (Dec 14): the role check is an allowlist of known office roles. Unknown, null, missing
+// or unrecognized roles fail closed and get the same service allowlist and hidden-line lock as Tech/DSD.
+describe("role allowlist: unknown, null or missing roles fail closed", () => {
+  const RESTRICTED = [null, undefined, "", "   ", "Nobody", "Stock Clerk", "customer", "dispatch", "dispatch manager", "DISPATCH MANAGER", "billing manager", "Office Dispatcher", 42, {}, { name: "Nobody" }];
+  const OFFICE_OK = ["Admin", "ADMIN", " admin ", "Administrator", "Sales Manager", "SALES MANAGER", "sales_manager", "Dispatch Manager", " Dispatch Manager ", "Billing Manager", { name: "Admin" }];
+  const MIXED_FIELD = ["Technician", "TECHNICIAN", "TeCh", "DSD Driver", "dsd DRIVER", "Dsd_Driver"];
+  const list = () => [{ id: "absent" }, { id: "false", [F]: false }, { id: "true", [F]: true }, { id: "null", [F]: null }, { id: "str", [F]: "false" }];
+
+  it.each(RESTRICTED.map((r, i) => [i, r]))("restricted role #%i sees only absent/false services", (_i, role) => {
+    expect(servicesVisibleToRole(list(), role).map((s) => s.id)).toEqual(["absent", "false"]);
+  });
+
+  it("a user with no role property at all is restricted", () => {
+    expect(servicesVisibleToRole(list(), {}.role).map((s) => s.id)).toEqual(["absent", "false"]);
+  });
+
+  it.each(MIXED_FIELD)("mixed-case field role %j stays restricted", (role) => {
+    expect(servicesVisibleToRole(list(), role).map((s) => s.id)).toEqual(["absent", "false"]);
+  });
+
+  it.each(OFFICE_OK.map((r, i) => [i, r]))("known office role #%i keeps the list unchanged", (_i, role) => {
+    const l = list();
+    expect(servicesVisibleToRole(l, role)).toBe(l);
+  });
+
+  it.each(RESTRICTED.map((r, i) => [i, r]))("restricted role #%i: hidden lines lock by flag and by remembered id", (_i, role) => {
+    expect(isHiddenLineLocked({ id: "a", [F]: true }, role)).toBe(true);
+    expect(isHiddenLineLocked({ id: "a", [F]: "x" }, role)).toBe(true);
+    expect(isHiddenLineLocked({ id: "a" }, role, new Set(["a"]))).toBe(true);
+    expect(isHiddenLineLocked({ id: "a", [F]: false }, role)).toBe(false);
+    expect(isHiddenLineLocked({ id: "a" }, role)).toBe(false);
+  });
+
+  it.each(OFFICE_OK.map((r, i) => [i, r]))("known office role #%i: lines never lock", (_i, role) => {
+    expect(isHiddenLineLocked({ id: "a", [F]: true }, role)).toBe(false);
+    expect(isHiddenLineLocked({ id: "a" }, role, new Set(["a"]))).toBe(false);
+  });
+
+  describe("hook", () => {
+    let alertSpy, errSpy;
+    beforeEach(() => {
+      alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+      errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+      v1.listLineItems.mockResolvedValue({ ok: true, status: 200, data: { lineItems: [
+        { id: "l1", serviceId: "s1", itemType: "service", quantity: 2, description: "Hidden line" },
+      ] } });
+    });
+    afterEach(() => {
+      unmountAll();
+      alertSpy.mockRestore();
+      errSpy.mockRestore();
+      useAuthStore.setState({ user: null });
+      jest.clearAllMocks();
+    });
+
+    const CASES = [["null role", null], ["missing role", undefined], ["empty role", ""], ["unknown role", "Nobody"], ["mixed-case unknown", "nObOdY"], ["lowercase dispatch manager", "dispatch manager"]];
+    it.each(CASES)("%s: 404 SERVICE_UNAVAILABLE on update locks the line with the fixed message", async (_l, role) => {
+      useAuthStore.setState({ user: role === undefined ? { id: "u1" } : { id: "u1", role } });
+      const { ref } = await mountHook();
+      v1.updateLineItem.mockResolvedValue(UNAVAIL);
+      let ok;
+      await act(async () => { ok = await ref.current.updateQuantity("l1", 3); });
+      expect(ok).toBe(false);
+      expect(alertSpy.mock.calls).toEqual([["Service Locked", HIDDEN_LINE_LOCKED_MESSAGE]]);
+      expect(ref.current.isLineLocked({ id: "l1" })).toBe(true);
+      v1.deleteLineItem.mockClear();
+      await act(async () => { await ref.current.removeItem("l1"); });
+      expect(v1.deleteLineItem).not.toHaveBeenCalled();
+      expect(JSON.stringify(errSpy.mock.calls)).not.toContain(RAW);
+    });
+
+    it.each(CASES)("%s: 404 SERVICE_UNAVAILABLE on remove locks the line and keeps it", async (_l, role) => {
+      useAuthStore.setState({ user: role === undefined ? { id: "u1" } : { id: "u1", role } });
+      const { ref } = await mountHook();
+      v1.deleteLineItem.mockResolvedValue(UNAVAIL);
+      await act(async () => { await ref.current.removeItem("l1"); });
+      expect(alertSpy).toHaveBeenCalledWith("Service Locked", HIDDEN_LINE_LOCKED_MESSAGE);
+      expect(ref.current.lineItems.map((l) => l.id)).toEqual(["l1"]);
+      expect(ref.current.isLineLocked({ id: "l1" })).toBe(true);
+    });
+
+    it("signed out (no user): restricted, locked line refused", async () => {
+      useAuthStore.setState({ user: null });
+      const { ref } = await mountHook();
+      expect(ref.current.isLineLocked({ id: "l1", [F]: true })).toBe(true);
+    });
+
+    it.each(["Admin", "Dispatch Manager"])("%s: 404 SERVICE_UNAVAILABLE keeps the generic error, no lock", async (role) => {
+      useAuthStore.setState({ user: { id: "u1", role } });
+      const { ref } = await mountHook();
+      v1.updateLineItem.mockResolvedValue(UNAVAIL);
+      await act(async () => { await ref.current.updateQuantity("l1", 3); });
+      expect(alertSpy).toHaveBeenCalledWith("Error", "Failed to update quantity");
+      expect(ref.current.isLineLocked({ id: "l1" })).toBe(false);
+    });
   });
 });
