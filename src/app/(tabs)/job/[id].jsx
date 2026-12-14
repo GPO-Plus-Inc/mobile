@@ -119,6 +119,7 @@ export default function JobDetailScreen() {
     checklist,
     attachments,
     signatures,
+    timeline: jobTimeline,
     loading,
     refreshing,
     onRefresh,
@@ -231,7 +232,11 @@ export default function JobDetailScreen() {
     logDocumentAction,
     logDocumentShare,
     logNotification,
-  } = useActivityLog(id);
+  } = useActivityLog(id, {
+    timeline: jobTimeline,
+    loading,
+    onRefresh: fetchJobDetail,
+  });
 
   // Removed per-job location tracking; handled globally on Clock In
 
@@ -536,6 +541,7 @@ export default function JobDetailScreen() {
           hasMore={hasMoreActivities}
           loadMore={loadMoreActivities}
           refreshActivities={refreshActivities}
+          totalCount={activityCount}
           formatActivityTime={formatActivityTime}
           getActivityDisplay={getActivityDisplay}
           refreshing={refreshing}
