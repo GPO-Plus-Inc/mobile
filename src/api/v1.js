@@ -788,7 +788,7 @@ export function createV1Api(
     },
 
     // Offline status queue replay (flag-gated, Security ruling Dec 12): the action's stored key, and the
-    // device time ONLY as occurredAt. Never actual_start / actual_end / completedAt from the device.
+    // device time ONLY as occurredAt. Never actual_start / actual_end or a completion time from the device (#127).
     // occurredAt is left out entirely when absent (the API #120 too_old / in_future re-send).
     replayJobStatus(id, { status, occurredAt }, opts = {}) {
       const when = occurredAt == null ? {} : { occurredAt };

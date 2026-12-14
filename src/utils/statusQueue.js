@@ -22,7 +22,7 @@
 //     (mobileJobsController idempotent(): non-2xx -> idempotency.release), so the next request with that key
 //     and a different body is a fresh claim, not an IDEMPOTENCY_CONFLICT (409 on this API, not 422). Reusing
 //     it also means a lost 2xx of the re-send replays instead of applying twice.
-//  7. Device time goes out ONLY as occurredAt (never completedAt / cancelledAt / actual_start / actual_end).
+//  7. Device time goes out ONLY as occurredAt (never the server-owned completion / cancellation times, actual_start or actual_end).
 import * as SecureStore from "expo-secure-store";
 import { withQueueLock, recordSyncIssues } from "@/api/offlineQueueStore";
 import { ownerFromProfile, ownerMatches, MAX_RETRY_AFTER_MS } from "@/api/offlineQueue";
