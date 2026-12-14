@@ -11,6 +11,17 @@ import { Alert } from "react-native";
 import { useJobActions } from "../src/hooks/useJobActions";
 import { SAVED_OFFLINE_MESSAGE } from "../src/utils/offlineCapture";
 import { CLOCK_IN } from "../src/utils/workSession";
+import { getStatusActions } from "../src/utils/jobStatusActions";
+
+// QA #61 M-1: the statuses the job screen's buttons really send (not stand-ins).
+function sentBy(label) {
+  let sent;
+  const actions = getStatusActions({ id: "j1", status: "in_progress" }, [], (s) => { sent = s; });
+  const action = actions.find((a) => a.label === label);
+  if (!action) throw new Error("no " + label);
+  action.action();
+  return sent;
+}
 const { v1 } = require("../src/api/v1");
 
 const job = { id: "j1", status: "assigned" };
@@ -41,8 +52,16 @@ test("flag off (default): offline Start is NOT queued; the online call runs as t
   expect(Alert.alert).toHaveBeenCalledWith("Error", "Failed to update job status");
 });
 
-test("flag on: offline Start / Pause / Complete are queued without calling the API", async () => {
-  for (const status of ["in_progress", "assigned", "completed"]) {
+test("the job screen's Pause sends the API's pause status", () => {
+  jest.spyOn(console, "log").mockImplementation(() => {});
+  expect(sentBy("Pause Job")).toBe("scheduled");
+});
+
+test("flag on: offline Start / Pause / Complete (the real button statuses) are queued without calling the API", async () => {
+  jest.spyOn(console, "log").mockImplementation(() => {});
+  const statuses = ["in_progress", sentBy("Pause Job"), sentBy("Complete Job")];
+  expect(statuses).toEqual(["in_progress", "scheduled", "completed"]);
+  for (const status of statuses) {
     const queueJobStatus = jest.fn(async () => "id");
     await run({ ...base, isOnline: false, queueJobStatus, statusQueueEnabled: true }, status);
     expect(queueJobStatus).toHaveBeenCalledWith({ jobId: "j1", status });

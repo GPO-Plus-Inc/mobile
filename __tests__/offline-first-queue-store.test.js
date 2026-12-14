@@ -84,14 +84,24 @@ describe("replay verdicts", () => {
     expect(out.remaining[0].idempotencyKey).toBe(a.idempotencyKey);
     expect(out.dropped).toEqual([]);
   });
-  it("403 stops the run and leaves later ops untouched", async () => {
+  it("403 (QA #61 L-3, same rule as the status queue): that op is dropped, the rest of THAT job waits untouched, other jobs go on", async () => {
     const calls = [];
-    const ops = [mk("j1"), mk("j2"), mk("j3")];
-    const out = await processQueue({ ops, api: apiOf((j) => { calls.push(j); return { ok: false, status: 403, data: {} }; }), deps, session: owner });
-    expect(calls).toEqual(["j1"]);
-    expect(out.stopped).toBe("forbidden");
-    expect(out.remaining.map((o) => o.data.jobId)).toEqual(["j2", "j3"]);
-    expect(out.dropped[0].status).toBe(403);
+    const a1 = mk("j1");
+    const a2 = mk("j1");
+    const b1 = mk("j2");
+    const out = await processQueue({
+      ops: [a1, a2, b1],
+      api: apiOf((j) => { calls.push(j); return j === "j1" ? { ok: false, status: 403, data: {} } : { ok: true, status: 200, data: {} }; }),
+      deps,
+      session: owner,
+    });
+    expect(calls).toEqual(["j1", "j2"]);
+    expect(out.dropped.map((d) => [d.op.id, d.status])).toEqual([[a1.id, 403]]);
+    expect(out.remaining.map((o) => o.id)).toEqual([a2.id]);
+    expect(out.remaining[0]).toEqual(a2); // untouched
+    expect(out.done.map((d) => d.op.id)).toEqual([b1.id]);
+    expect(out.forbiddenJobs).toEqual(["j1"]);
+    expect(syncIssueMessage(out.dropped[0].reason, 403)).toBe("You no longer have permission to make this change.");
   });
   it("network errors never hit the attempt cap; Retry-After is honored on 429 (main #58), not 503", async () => {
     let ops = [mk("j1")];

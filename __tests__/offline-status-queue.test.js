@@ -264,7 +264,7 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
     });
     await replayStatusQueue({ api: x, session: A, now });
     const stored = await readStatusQueue(A);
-    expect(stored).toEqual([{ jobId: "j1", status: "completed", key: s.key, occurredAt: s.occurredAt, noOccurredAt: true }]);
+    expect(stored).toEqual([{ jobId: "j1", status: "completed", key: s.key, occurredAt: s.occurredAt, noOccurredAt: true, serverRetries: 1 }]);
     const r = await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(3);
     expect(x.calls.slice(1).every((c) => !("occurredAt" in c) && c.key === s.key)).toBe(true);
@@ -434,6 +434,59 @@ describe("L-1 / L-2 / N-3 (M2, M7): storage and session guards", () => {
     await enq("j2", "completed", A2);
     expect((await readStatusQueue(A)).map((a) => a.jobId)).toEqual(["j1"]);
     expect((await readStatusQueue(A2)).map((a) => a.jobId)).toEqual(["j2"]);
+  });
+});
+
+describe("QA #61: M-1 Pause, L-2 5xx cap, L-3 403", () => {
+  const { STATUS_QUEUE_MAX_SERVER_RETRIES } = require("@/utils/statusQueue");
+  it("M-1: Pause ('scheduled', what the job screen sends) queues and replays as PUT {status: scheduled}", async () => {
+    const seen = [];
+    const v1 = createV1Api(async (path, init) => {
+      seen.push({ path, method: init.method, body: JSON.parse(init.body) });
+      return { ok: true, status: 200, text: async () => "{}", headers: { get: () => null } };
+    });
+    const p = await enq("507f1f77bcf86cd799439011", "scheduled");
+    expect(pendingStatusLabel([p], "507f1f77bcf86cd799439011")).toBe("Pause waiting to sync");
+    const r = await replayStatusQueue({ api: v1, session: A, now });
+    expect(r.done).toHaveLength(1);
+    expect(seen).toEqual([{ path: "/v1/jobs/507f1f77bcf86cd799439011", method: "PUT", body: { status: "scheduled", occurredAt: p.occurredAt } }]);
+  });
+  it("L-2: 5xx retries are counted, stored, and capped; then the action is given up with a fixed issue", async () => {
+    expect(STATUS_QUEUE_MAX_SERVER_RETRIES).toBe(12);
+    await enq("j1", "in_progress");
+    await enq("j1", "completed");
+    const x = api(() => ({ ok: false, status: 503, data: {} }));
+    for (let i = 1; i < STATUS_QUEUE_MAX_SERVER_RETRIES; i++) {
+      const r = await replayStatusQueue({ api: x, session: A, now });
+      expect(r.held).toBe(2);
+      expect((await readStatusQueue(A))[0].serverRetries).toBe(i);
+    }
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(STATUS_QUEUE_MAX_SERVER_RETRIES);
+    expect(r.issues.map((i) => i.code)).toEqual(["max_attempts", "STATUS_QUEUE_STOPPED"]);
+    expect(syncIssueMessage("max_attempts", 503)).toBe("This change couldn't be synced after several tries.");
+    expect(await readStatusQueue(A)).toEqual([]);
+  });
+  it("L-2: network errors, 408, 429 and IDEMPOTENCY_IN_PROGRESS never count toward the cap", async () => {
+    await enq("j1", "in_progress");
+    const answers = [{ ok: false, status: 0, data: {} }, { ok: false, status: 408, data: {} }, { ok: false, status: 429, data: {} }, { ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_IN_PROGRESS" } }];
+    for (let i = 0; i < 20; i++) {
+      await replayStatusQueue({ api: api(() => answers[i % 4]), session: A, now });
+    }
+    const left = await readStatusQueue(A);
+    expect(left).toHaveLength(1);
+    expect(left[0].serverRetries).toBeUndefined();
+  });
+  it("L-3: 403 drops that action with the fixed FORBIDDEN text, stops that job only; other jobs go on", async () => {
+    await enq("j1", "in_progress");
+    await enq("j2", "in_progress");
+    await enq("j1", "scheduled");
+    const x = api((j) => (j === "j1" ? { ok: false, status: 403, data: { errorCode: "FORBIDDEN", error: "SERVER TEXT" } } : ok));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls.map((c) => c.jobId)).toEqual(["j1", "j2"]);
+    expect(r.done.map((d) => d.jobId)).toEqual(["j2"]);
+    expect(r.issues.map((i) => [i.jobId, i.code])).toEqual([["j1", "FORBIDDEN"], ["j1", "STATUS_QUEUE_STOPPED"]]);
+    expect(syncIssueMessage("FORBIDDEN", 403)).toBe("You no longer have permission to make this change.");
   });
 });
 
