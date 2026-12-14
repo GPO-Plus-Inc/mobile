@@ -15,6 +15,7 @@ import {
   isRetiredOp,
   OWNER_MISMATCH,
   RETIRED_ROUTE,
+  MAX_RETRY_AFTER_MS,
 } from "@/api/offlineQueue";
 import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
@@ -378,7 +379,8 @@ export function useOfflineSync() {
         const nextAt = Math.min(
           ...remaining.map((op) => op.nextAttemptAt || 0),
         );
-        const delay = Math.max(1000, nextAt - Date.now());
+        // Security #58 L-1: never schedule past the Retry-After cap (and keep the delay finite).
+        const delay = Math.min(Math.max(1000, nextAt - Date.now()), MAX_RETRY_AFTER_MS);
         if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
         syncTimeoutRef.current = setTimeout(syncWhenOnline, delay);
       }

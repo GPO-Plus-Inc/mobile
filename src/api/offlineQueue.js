@@ -24,6 +24,37 @@ export function backoffMs(retryCount) {
 // F2: every queued op is bound to the {user_id, org_id} of the session that created it.
 // On replay an op whose owner is missing or differs from the current session is
 // dropped (never sent), so work queued by one user can't replay under the next.
+// Security #58 L-1: the longest a server Retry-After can hold the queue (15 minutes).
+export const MAX_RETRY_AFTER_MS = 15 * 60 * 1000;
+
+// Retry-After (seconds as a number or string, or an HTTP-date) in ms, clamped to
+// [0, MAX_RETRY_AFTER_MS]. Huge, Infinity or far-future values clamp to the cap;
+// missing, negative, NaN, garbage or past values give 0 (the caller's backoff wins).
+export function retryAfterMs(value, nowMs = Date.now()) {
+  if (value == null || value === "" || typeof value === "boolean") return 0;
+  let ms;
+  const n = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isNaN(n) && String(value).trim() !== "") {
+    ms = n * 1000;
+  } else if (typeof value === "string") {
+    const at = Date.parse(value);
+    if (!Number.isFinite(at)) return 0;
+    ms = at - nowMs;
+  } else {
+    return 0;
+  }
+  if (Number.isNaN(ms) || ms <= 0) return 0;
+  return Math.min(ms, MAX_RETRY_AFTER_MS);
+}
+
+// The hold after a retryable failure: always finite and at least the backoff.
+export function retryHoldMs(retryCount, status, retryAfter, nowMs = Date.now()) {
+  const base = backoffMs(retryCount);
+  const ra = status === 429 ? retryAfterMs(retryAfter, nowMs) : 0;
+  const hold = Math.max(base, ra);
+  return Number.isFinite(hold) ? hold : MAX_RETRY_AFTER_MS;
+}
+
 export const OWNER_MISMATCH = "owner_mismatch";
 
 const idStr = (v) => (v == null || v === "" ? null : String(v));
@@ -363,8 +394,11 @@ export async function processQueue({
       continue;
     }
 
+    // Security #58 L-1: a stored time beyond the cap (e.g. from an uncapped older build) is stale; send now.
+    const heldUntil = op.nextAttemptAt || 0;
+    const t = now();
     if (
-      (op.nextAttemptAt || 0) > now() ||
+      (heldUntil > t && heldUntil <= t + MAX_RETRY_AFTER_MS) ||
       (jobKey && blockedJobs.has(jobKey))
     ) {
       remaining.push(op);
@@ -412,27 +446,23 @@ export async function processQueue({
       if (retryCount >= maxAttempts) {
         dropped.push({ op, reason: "max_attempts", status: result.status });
       } else {
-        const wait = Math.max(
-          backoffMs(retryCount),
-          result.status === 429 && result.retryAfter != null
-            ? result.retryAfter * 1000
-            : 0,
-        );
+        const wait = retryHoldMs(retryCount, result.status, result.retryAfter, now());
         remaining.push({ ...op, retryCount, nextAttemptAt: now() + wait });
         if (jobKey) blockedJobs.add(jobKey);
       }
       if (result.status === 429) {
         // Security #132 N-2: rate limited per user. Stop this flush; later ops wait too (order kept).
-        const notBefore = now() + Math.max(
-          backoffMs(retryCount),
-          result.retryAfter != null ? result.retryAfter * 1000 : 0,
-        );
+        // Security #58 L-1: the hold is capped at MAX_RETRY_AFTER_MS and always finite.
+        const holdStart = now();
+        const notBefore = holdStart + retryHoldMs(retryCount, 429, result.retryAfter, holdStart);
+        const latest = holdStart + MAX_RETRY_AFTER_MS;
         for (const rest of list.slice(i + 1)) {
           if (isRetiredOp(rest)) {
             dropped.push({ op: rest, reason: RETIRED_ROUTE });
             continue;
           }
-          remaining.push({ ...rest, nextAttemptAt: Math.max(rest.nextAttemptAt || 0, notBefore) });
+          const own = Number.isFinite(rest.nextAttemptAt) ? rest.nextAttemptAt : 0;
+          remaining.push({ ...rest, nextAttemptAt: Math.max(Math.min(own, latest), notBefore) });
         }
         break;
       }
