@@ -14,7 +14,7 @@ export function pendingStatusLabel(actions, jobId) {
   return (LABEL[mine[mine.length - 1].status] || "Status change") + " waiting to sync";
 }
 
-export export function sessionOwner() {
+export function sessionOwner() {
   const o = ownerFromProfile(useAuthStore.getState().user);
   if (!o) return null;
   const origin = apiOrigin(getApiBaseUrl);
