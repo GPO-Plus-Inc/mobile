@@ -115,6 +115,7 @@
     "picomatch@2": ">=2.3.2 <3",
     "picomatch@3": ">=3.0.2 <4",
     "picomatch@4": ">=4.0.4 <5",
-    "@expo/devcert": ">=1.2.1 <2"
+    "@expo/devcert": ">=1.2.1 <2",
+    "decode-uri-component": "0.5.1"
   }
 }
