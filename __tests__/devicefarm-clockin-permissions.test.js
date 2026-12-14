@@ -2,11 +2,12 @@
 // separately afterwards, behind the existing disclosure; the notification prompt is asked once per install;
 // permissions already granted or permanently denied are not asked again.
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
+const mockSecure = new Map();
 jest.mock("expo-secure-store", () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
-  getItemAsync: jest.fn(async () => null),
-  setItemAsync: jest.fn(async () => {}),
-  deleteItemAsync: jest.fn(async () => {}),
+  getItemAsync: jest.fn(async (k) => (mockSecure.has(k) ? mockSecure.get(k) : null)),
+  setItemAsync: jest.fn(async (k, v) => { mockSecure.set(k, v); }),
+  deleteItemAsync: jest.fn(async (k) => { mockSecure.delete(k); }),
 }));
 jest.mock("expo-task-manager", () => ({ defineTask: jest.fn(), isTaskDefined: jest.fn(() => true) }));
 jest.mock("@/api/v1", () => ({ v1: { post: jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })), get: jest.fn() } }));
@@ -35,6 +36,7 @@ import { useLocationTracking, __resetForegroundSenderForTests } from "../src/hoo
 import { __resetLocationDisclosureForTests } from "../src/utils/locationDisclosure";
 import { LOCATION_DISCLOSURE_TITLE } from "../src/constants/locationDisclosure";
 import { NOTIFICATION_ASKED_FLAG } from "../src/utils/notificationPermissionAsked";
+import { saveLocationDisclosureAck, hasLocationDisclosureAck } from "../src/utils/locationDisclosureAck";
 import { useAuthStore } from "../src/utils/auth/store";
 
 const flush = async (n = 30) => { for (let i = 0; i < n; i++) await Promise.resolve(); };
@@ -56,6 +58,7 @@ function grants({ fg = { status: "undetermined" }, bg = { status: "undetermined"
 beforeEach(async () => {
   jest.clearAllMocks();
   await AsyncStorage.clear();
+  mockSecure.clear();
   __resetLocationDisclosureForTests();
   __resetForegroundSenderForTests();
   useAuthStore.getState().setAuth({ user: { id: "tech-1" }, isAuthenticated: true });
@@ -124,7 +127,8 @@ describe("clock-in permission prompts", () => {
     h.unmount();
   });
 
-  test("already granted: clock-in asks for nothing and shows no disclosure", async () => {
+  test("already granted and this user acknowledged: clock-in asks for nothing and shows no disclosure", async () => {
+    await saveLocationDisclosureAck("tech-1");
     grants({ fg: { status: "granted" }, bg: { status: "granted" } });
     PermissionsAndroid.check.mockImplementation(async () => true);
     const h = mount(true);
@@ -160,6 +164,7 @@ describe("clock-in permission prompts", () => {
   });
 
   test("notification permission is asked once per install, not again on the next clock-in", async () => {
+    await saveLocationDisclosureAck("tech-1");
     grants({ fg: { status: "granted" }, bg: { status: "granted" } });
     notifRequest.mockImplementation(async () => { order.push("reqNotif"); return PermissionsAndroid.RESULTS.DENIED; });
     const h = mount(true);
@@ -190,4 +195,137 @@ test("source: notification permission uses PermissionsAndroid only; expo-notific
   expect(src).not.toMatch(/from "expo-notifications"/);
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8"));
   expect(pkg.dependencies["expo-notifications"]).toBeUndefined();
+});
+
+// Security #65 M-1 and Grokbot's disclosure ruling: at clock-in the disclosure shows when EITHER the
+// current user has not acknowledged it, OR an OS location prompt is about to follow.
+describe("Security #65: clock-in disclosure is per user and comes before any OS location prompt", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+
+  test("a second user with both grants already held sees the disclosure, and nothing is tracked until Continue", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-2");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    await answer("Continue");
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(true);
+    h.unmount();
+  });
+
+  test("a second user with both grants held: Not now tracks nothing", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-2");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    await answer("Not now");
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    h.unmount();
+  });
+
+  test("signed-in user without an ack, both grants held: the disclosure shows", async () => {
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  for (const fgStatus of ["undetermined", "denied"]) {
+    test(`background granted while foreground is ${fgStatus}: the disclosure comes before the foreground prompt`, async () => {
+      await saveLocationDisclosureAck("tech-1");
+      grants({ fg: { status: fgStatus, canAskAgain: true }, bg: { status: "granted" } });
+      const h = mount(true);
+      await h.mount();
+      expect(disclosures()).toHaveLength(1);
+      expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+      expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+      await answer("Continue");
+      expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+      expect(order.indexOf("alert:" + LOCATION_DISCLOSURE_TITLE)).toBeLessThan(order.indexOf("reqFg"));
+      expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+      h.unmount();
+    });
+  }
+
+  test("acknowledged user, foreground granted, background not granted: the disclosure shows again because a background prompt follows", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    await answer("Continue");
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(order.indexOf("alert:" + LOCATION_DISCLOSURE_TITLE)).toBeLessThan(order.indexOf("reqBg"));
+    h.unmount();
+  });
+
+  test("acknowledged user, foreground granted, background permanently denied: no OS prompt follows, so no disclosure", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: false } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(0);
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  test("acknowledged user, both grants held: skipped on the next clock-in too (ack saved after Continue)", async () => {
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    await answer("Continue");
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    await h.set(false);
+    await h.set(true);
+    expect(disclosures()).toHaveLength(1);
+    h.unmount();
+  });
+});
+
+// Security #65 N-1 / QA Low: Settings uses the same once-per-install notification flag.
+describe("Security #65 N-1: Settings notification request respects the once-per-install flag", () => {
+  test("Settings after a denial at clock-in does not ask for notifications again", async () => {
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    notifRequest.mockImplementation(async () => { order.push("reqNotif"); return PermissionsAndroid.RESULTS.DENIED; });
+    const h = mount(true);
+    await h.mount();
+    await answer("Continue"); // tech-1 has no ack yet, both grants held
+    expect(notifRequest).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem(NOTIFICATION_ASKED_FLAG)).toBe("1");
+    await act(async () => { await h.ref.v.requestPermissions(); await flush(); });
+    expect(notifRequest).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+
+  test("Settings asks once when notifications were never asked, then not again", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    notifRequest.mockImplementation(async () => { order.push("reqNotif"); return PermissionsAndroid.RESULTS.DENIED; });
+    const h = mount(false);
+    await h.mount();
+    await act(async () => { await h.ref.v.requestPermissions(); await flush(); });
+    expect(notifRequest).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem(NOTIFICATION_ASKED_FLAG)).toBe("1");
+    await act(async () => { await h.ref.v.requestPermissions(); await flush(); });
+    expect(notifRequest).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
 });

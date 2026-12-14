@@ -64,8 +64,11 @@ function notif({ checked = false, result = "granted" } = {}) {
   jest.spyOn(PermissionsAndroid, "check").mockImplementation(async () => { order.push("checkNotif"); return checked; });
   return jest.spyOn(PermissionsAndroid, "request").mockImplementation(async (p) => { order.push("reqNotif:" + p); return result; });
 }
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
+  // Security #65 N-1: Settings now uses the once-per-install notification flag, so each test starts
+  // with notifications never asked.
+  await require("@react-native-async-storage/async-storage").clear();
   __resetNotificationPermissionForTests();
   order = [];
   Location.getForegroundPermissionsAsync.mockImplementation(async () => ({ status: "undetermined" }));

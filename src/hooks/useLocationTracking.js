@@ -14,9 +14,11 @@ import {
 import { toBatteryMode } from "@/utils/locationBattery";
 import {
   ensureLocationDisclosure,
+  showLocationDisclosure,
   recordLocationDisclosureAck,
   captureLocationDisclosureUserId,
 } from "@/utils/locationDisclosure";
+import { hasLocationDisclosureAck } from "@/utils/locationDisclosureAck";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   clearLocationTrackingActive,
@@ -25,7 +27,6 @@ import {
 } from "@/utils/locationTrackingStatus";
 import {
   alertNotificationsOff,
-  requestNotificationPermission,
   requestNotificationPermissionOnce,
 } from "@/utils/notificationPermission";
 import {
@@ -149,6 +150,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const clockInDisclosureContinuedRef = useRef(false);
   // The user id captured when that disclosure opened ({ id } so a null id is kept); null if none was shown.
   const clockInAckUserRef = useRef(null);
+  // Security #65 M-1: set when the clock-in disclosure step let this clock-in proceed.
+  const clockInAckAfterContinueRef = useRef(false);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -325,6 +328,12 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (await hasBackgroundGrant()) {
         // Nothing to request; the foreground-service notice still needs notifications (once).
         await requestNotificationPermissionOnce();
+        // Security #65 M-1: this user answered Continue on the disclosure while background was already
+        // granted, so save their acknowledgement (nothing is saved without a captured user id).
+        if (clockInAckAfterContinueRef.current && clockInAckUserRef.current) {
+          clockInAckAfterContinueRef.current = false;
+          await recordLocationDisclosureAck(clockInAckUserRef.current.id);
+        }
         return;
       }
       const bg = await readPermission(Location.getBackgroundPermissionsAsync);
@@ -372,15 +381,30 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const requestPermissions = async () => {
     try {
       if (autoRef.current) {
-        // Clock-in: disclosure first (unless background is already granted), then foreground location only.
+        // Clock-in: disclosure first. Security #65 (Grokbot ruling): the disclosure shows when EITHER
+        // (a) the current user has not acknowledged it (and always with no signed-in user id, Security
+        // #53 L-1), OR (b) an OS location prompt is about to follow (foreground or background not granted
+        // and Android can still prompt; background is only asked once foreground is granted). It is
+        // skipped only when THIS user acknowledged it AND no OS location prompt will follow.
         clockInDisclosureContinuedRef.current = false;
         clockInAckUserRef.current = null;
-        // Security #53 L-1: with no signed-in user id the disclosure is never skipped on OS grants alone.
-        if (!(await hasBackgroundGrant()) || captureLocationDisclosureUserId() === null) {
+        clockInAckAfterContinueRef.current = false;
+        const ackUserId = captureLocationDisclosureUserId();
+        const fgNow = await readPermission(Location.getForegroundPermissionsAsync);
+        const bgNow = await readPermission(Location.getBackgroundPermissionsAsync);
+        const fgPromptFollows = fgNow.status !== "granted" && fgNow.canAskAgain;
+        const bgPromptFollows =
+          bgNow.status !== "granted" && bgNow.canAskAgain && !(fgNow.status !== "granted" && !fgNow.canAskAgain);
+        const osPromptFollows = fgPromptFollows || bgPromptFollows;
+        // An unreadable acknowledgement counts as not acknowledged (fails toward showing).
+        const acked = ackUserId !== null && (await hasLocationDisclosureAck(ackUserId));
+        if (!acked || osPromptFollows) {
           // Play background-location policy: the in-app disclosure comes before any OS location prompt.
           // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
-          const ackUserId = captureLocationDisclosureUserId();
-          const proceed = await ensureLocationDisclosure();
+          // ensureLocationDisclosure() skips for an acknowledged user whose foreground grant is held; when
+          // an OS prompt still follows (background), show the disclosure directly instead.
+          const proceed =
+            acked && fgNow.status === "granted" ? await showLocationDisclosure() : await ensureLocationDisclosure();
           if (!proceed) {
             disclosureDeclinedRef.current = true;
             return false; // "Not now": the OS is asked for nothing and tracking does not start
@@ -388,6 +412,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
           disclosureDeclinedRef.current = false;
           clockInDisclosureContinuedRef.current = true;
           clockInAckUserRef.current = { id: ackUserId };
+          clockInAckAfterContinueRef.current = true;
         }
         const fg = await ensureForegroundPermission();
         if (fg !== "granted") {
@@ -416,7 +441,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       }
 
       // Gate B F-1 (Android 13+): the foreground-service notice needs POST_NOTIFICATIONS.
-      const notificationResult = await requestNotificationPermission();
+      // Security #65 N-1: Settings also respects the once-per-install notification flag.
+      const notificationResult = await requestNotificationPermissionOnce();
 
       const before = await readPermission(Location.getBackgroundPermissionsAsync);
       let backgroundStatus = before.status;
