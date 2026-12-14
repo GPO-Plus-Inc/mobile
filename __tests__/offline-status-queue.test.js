@@ -14,7 +14,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import {
   enqueueStatusAction, readStatusQueue, replayStatusQueue, wipeStatusQueues, uuidv4, UUID_V4_RE,
-  STATUS_QUEUE_MAX_AGE_MS, STATUS_QUEUE_MAX_ITEMS, StatusQueueFullError, JOB_CHANGED_OFFLINE, STATUS_QUEUE_EXPIRED, statusQueueKey,
+  STATUS_QUEUE_MAX_ITEMS, StatusQueueFullError, JOB_CHANGED_OFFLINE, statusQueueKey, isOccurredAtWindowRejection,
 } from "@/utils/statusQueue";
 import { readSyncIssues, syncIssueMessage, __resetQueueStoreForTests } from "@/api/offlineQueueStore";
 import { bumpSessionEpoch } from "@/utils/sessionReset";
@@ -198,17 +198,110 @@ describe("5. stale-state 409", () => {
   });
 });
 
-describe("6. 72 h max age", () => {
-  it("older actions are not sent; they are removed and shown", async () => {
-    await enq("j1", "in_progress");
-    clock += STATUS_QUEUE_MAX_AGE_MS + 1;
-    await enq("j2", "in_progress");
+const HOUR = 60 * 60 * 1000;
+const windowReject = (code) => ({
+  ok: false,
+  status: 400,
+  data: { error: "x", errorCode: "VALIDATION_ERROR", errorDetails: [{ code, path: "occurredAt" }] },
+});
+
+describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt", () => {
+  it.each(["too_old", "in_future"])("%s: re-sent once, same key, occurredAt absent; then done", async (code) => {
+    const s = await enq("j1", "in_progress");
+    clock += code === "too_old" ? 73 * HOUR : 0;
+    const x = api((j, body, n) => (n === 1 ? windowReject(code) : ok));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(2);
+    expect(x.calls[0]).toEqual({ jobId: "j1", status: "in_progress", occurredAt: s.occurredAt, key: s.key });
+    expect(x.calls[1]).toEqual({ jobId: "j1", status: "in_progress", key: s.key });
+    expect("occurredAt" in x.calls[1]).toBe(false);
+    expect(r.done).toHaveLength(1);
+    expect(r.issues).toEqual([]);
+    expect(await readStatusQueue(A)).toEqual([]);
+  });
+  it("an over-72h action is sent (no client-side expiry); the server decides", async () => {
+    await enq("j1", "completed");
+    clock += 30 * 24 * HOUR;
     const x = api();
     const r = await replayStatusQueue({ api: x, session: A, now });
-    expect(x.calls.map((c) => c.jobId)).toEqual(["j2"]);
-    expect(r.issues.map((i) => [i.jobId, i.code])).toEqual([["j1", STATUS_QUEUE_EXPIRED]]);
-    expect(syncIssueMessage(STATUS_QUEUE_EXPIRED)).toMatch(/more than 72 hours old/);
+    expect(x.calls).toHaveLength(1);
+    expect(r.done).toHaveLength(1);
+  });
+  it("never loops: a second window rejection is not re-sent again; the job stops with an issue", async () => {
+    await enq("j1", "in_progress");
+    await enq("j1", "completed");
+    const x = api(() => windowReject("too_old"));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(2);
+    expect(r.issues.map((i) => i.code)).toEqual(["VALIDATION_ERROR", "STATUS_QUEUE_STOPPED"]);
+    await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(2);
     expect(await readStatusQueue(A)).toEqual([]);
+  });
+  it("the mark survives a retryable answer on the re-send: later passes never send occurredAt or fall back again", async () => {
+    const s = await enq("j1", "completed");
+    let n = 0;
+    const x = api(() => {
+      n += 1;
+      if (n === 1) return windowReject("in_future");
+      if (n === 2) return { ok: false, status: 503, data: {} };
+      return n === 3 ? windowReject("in_future") : ok;
+    });
+    await replayStatusQueue({ api: x, session: A, now });
+    const stored = await readStatusQueue(A);
+    expect(stored).toEqual([{ jobId: "j1", status: "completed", key: s.key, occurredAt: s.occurredAt, noOccurredAt: true }]);
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(3);
+    expect(x.calls.slice(1).every((c) => !("occurredAt" in c) && c.key === s.key)).toBe(true);
+    expect(r.issues.map((i) => i.code)).toEqual(["VALIDATION_ERROR"]);
+    expect(await readStatusQueue(A)).toEqual([]);
+  });
+  it("a 409 on the re-send is still never retried (condition 5)", async () => {
+    await enq("j1", "in_progress");
+    await enq("j1", "assigned");
+    const x = api((j, b, n) => (n === 1 ? windowReject("too_old") : { ok: false, status: 409, data: { errorCode: "JOB_CHANGED" } }));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(2);
+    expect(r.issues.map((i) => i.code)).toEqual([JOB_CHANGED_OFFLINE, JOB_CHANGED_OFFLINE]);
+  });
+  it("other 400s (invalid_date, other paths, no details) are not re-sent", async () => {
+    expect(isOccurredAtWindowRejection(windowReject("invalid_date"))).toBe(false);
+    expect(isOccurredAtWindowRejection({ ok: false, status: 400, data: { errorDetails: [{ code: "too_old", path: "status" }] } })).toBe(false);
+    expect(isOccurredAtWindowRejection({ ok: false, status: 400, data: {} })).toBe(false);
+    expect(isOccurredAtWindowRejection({ ...windowReject("too_old"), status: 422 })).toBe(false);
+    expect(isOccurredAtWindowRejection({ ok: false, status: 400, data: { error: { code: "VALIDATION_ERROR", details: [{ code: "in_future", path: ["occurredAt"] }] } } })).toBe(true);
+    await enq("j1", "in_progress");
+    const x = api(() => windowReject("invalid_date"));
+    await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(1);
+  });
+  it("a session change before the re-send: nothing is re-sent", async () => {
+    await enq("j1", "in_progress");
+    const x = api(() => { bumpSessionEpoch(); return windowReject("too_old"); });
+    await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(1);
+  });
+  it("occurredAt is full ISO 8601 with Z", async () => {
+    const s = await enq("j1", "in_progress");
+    expect(s.occurredAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+});
+
+describe("secure random source", () => {
+  it("no CSPRNG: nothing is queued (never Math.random)", async () => {
+    const sr = require("@/utils/secureRandom");
+    const spy = jest.spyOn(sr, "secureRandomBytes").mockImplementation(() => {
+      throw new sr.CsprngUnavailableError();
+    });
+    const rnd = jest.spyOn(Math, "random");
+    try {
+      await expect(enq("j1", "in_progress")).rejects.toMatchObject({ code: "CSPRNG_UNAVAILABLE" });
+      expect(await readStatusQueue(A)).toEqual([]);
+      expect(rnd).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      rnd.mockRestore();
+    }
   });
 });
 
@@ -227,6 +320,28 @@ describe("7. device time only as occurredAt", () => {
       { path: "/v1/jobs/507f1f77bcf86cd799439011/complete", method: "POST", body: { occurredAt: c.occurredAt }, key: c.key },
     ]);
     expect(JSON.stringify(seen)).not.toMatch(/completedAt|cancelledAt|actual_start|actual_end/);
+  });
+  it("the #120 re-send body has no occurredAt key at all (PUT {status}, /complete {})", async () => {
+    const seen = [];
+    const v1 = createV1Api(async (path, init) => {
+      seen.push({ path, body: JSON.parse(init.body), key: init.headers["Idempotency-Key"] });
+      const n = seen.length;
+      const text = n % 2 === 1
+        ? JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "SERVER TEXT", details: [{ code: "too_old", path: "occurredAt" }] } })
+        : "{}";
+      return { ok: n % 2 === 0, status: n % 2 === 0 ? 200 : 400, text: async () => text, headers: { get: () => null } };
+    });
+    const s = await enq("507f1f77bcf86cd799439011", "in_progress");
+    const c = await enq("507f1f77bcf86cd799439011", "completed");
+    const r = await replayStatusQueue({ api: v1, session: A, now });
+    expect(seen.map((x) => [x.path.endsWith("/complete") ? "complete" : "put", x.body, x.key])).toEqual([
+      ["put", { status: "in_progress", occurredAt: s.occurredAt }, s.key],
+      ["put", { status: "in_progress" }, s.key],
+      ["complete", { occurredAt: c.occurredAt }, c.key],
+      ["complete", {}, c.key],
+    ]);
+    expect(r.done).toHaveLength(2);
+    expect(r.issues).toEqual([]);
   });
 });
 

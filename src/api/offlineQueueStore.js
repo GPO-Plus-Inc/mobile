@@ -137,7 +137,6 @@ const ISSUE_TEXT = Object.freeze({
   NOT_FOUND: "This job is no longer available to you.",
   max_attempts: "This change couldn't be synced after several tries.",
   JOB_CHANGED_OFFLINE: "This job changed while you were offline, so your status change wasn't applied. Open the job to see its current status.",
-  STATUS_QUEUE_EXPIRED: "This status change is more than 72 hours old, so it wasn't sent. Open the job and update it again.",
   STATUS_QUEUE_STOPPED: "An earlier status change for this job wasn't accepted, so this one wasn't sent.",
   NOT_CLOCKED_IN: "You weren't clocked in, so this status change wasn't applied.",
   ROUTE_NOT_AVAILABLE: "Activity notes can't be sent to the server yet. They are kept on this phone and will be sent later.",
