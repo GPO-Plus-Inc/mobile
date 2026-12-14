@@ -62,6 +62,8 @@ export default function SettingsScreen() {
     dismissSyncNotice,
     lastSyncTime,
     pendingCount,
+    syncIssues,
+    dismissSyncIssue,
     forceSync,
     clearOfflineData,
   } = useOfflineSync();
@@ -152,6 +154,8 @@ export default function SettingsScreen() {
           onDismissNotice={dismissSyncNotice}
           lastSyncTime={lastSyncTime}
           pendingCount={pendingCount}
+          syncIssues={syncIssues}
+          onDismissIssue={dismissSyncIssue}
           onForceSync={forceSync}
           onClearOfflineData={clearOfflineData}
         />

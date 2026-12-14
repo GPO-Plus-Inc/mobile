@@ -12,6 +12,11 @@ import {
 import { isNetworkError } from "@/utils/offlineCapture";
 import { CLOCK_OUT, CLOCK_UNKNOWN, CLOCK_IN } from "@/utils/workSession";
 import { isNotClockedInResult, showClockInPrompt } from "@/utils/clockInPrompt";
+import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
+import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
+
+// Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
+const QUEUEABLE = new Set(["in_progress", "assigned", "completed"]);
 
 const REFETCH_AFTER_REJECT = new Set([403, 404, 409, 422]);
 
@@ -45,7 +50,21 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     queueChecklistUpdate,
     officeStart, // Admin / Dispatch Manager starting an UNASSIGNED job: no clock-in gate, no timer (#29)
     onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
+    queueJobStatus, // useOfflineSync.queueJobStatus; used only when the offline status queue flag is on
+    statusQueueEnabled = offlineStatusQueueEnabled(),
   } = controls;
+  // Flag off (default): never queue a status change; behavior is exactly the online-only flow.
+  const canQueueStatus = (s) => statusQueueEnabled === true && typeof queueJobStatus === "function" && QUEUEABLE.has(s);
+  const queueStatus = async (s) => {
+    try {
+      await queueJobStatus({ jobId: job.id || job._id, status: s });
+      Alert.alert("Saved offline", SAVED_OFFLINE_MESSAGE);
+      return true;
+    } catch {
+      Alert.alert("Not saved", "That change couldn't be saved on this phone. Try again when you're back online.");
+      return false;
+    }
+  };
 
   const updateJobStatus = useCallback(
     async (newStatus) => {
@@ -78,6 +97,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
       }
 
       console.log("Updating job status from", job.status, "to", newStatus);
+      if (isOnline === false && canQueueStatus(newStatus)) {
+        await queueStatus(newStatus);
+        return;
+      }
       setUpdating(true);
       try {
         // The server rejects completion while a timer is open (TIME_ENTRY_OPEN),
@@ -198,13 +221,17 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           }
         }
       } catch (error) {
+        if (isNetworkError(error) && canQueueStatus(newStatus)) {
+          await queueStatus(newStatus);
+          return;
+        }
         console.error("Failed to update job status:", error);
         Alert.alert("Error", "Failed to update job status");
       } finally {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart, isOnline, queueJobStatus, statusQueueEnabled],
   );
 
   // PM-7 (3): an offline tick that could not be queued (no signed-in identity, or storage failed) is rolled

@@ -32,6 +32,8 @@ import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
 import { DocumentShareModal } from "@/components/JobDetail/DocumentShareModal";
 import { OnTheWayModal } from "@/components/JobDetail/OnTheWayModal";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { usePendingStatusLabel } from "@/hooks/usePendingStatusActions";
 import { SendDocumentSection } from "@/components/JobDetail/SendDocumentSection";
 import { SendDocumentModal } from "@/components/JobDetail/SendDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -106,6 +108,10 @@ export default function JobDetailScreen() {
     queueActivityLogEntry,
     queueChecklistUpdate,
     readOnlyChecklistJobIds = [],
+    pendingCount: pendingSyncCount = 0,
+    queueJobStatus,
+    queueLineItemUpdate,
+    queueLineItemRemove,
   } = useOfflineSync();
 
   const {
@@ -118,7 +124,11 @@ export default function JobDetailScreen() {
     onRefresh,
     fetchJobDetail,
     setChecklist,
+    fromCache: detailFromCache,
+    lastUpdated: detailLastUpdated,
   } = useJobDetail(id);
+  // Flag-gated offline status queue: "Start waiting to sync" on this job until it replays.
+  const pendingStatus = usePendingStatusLabel(id);
 
   // Checklist writes the server refused for good (409 JOB_CLOSED, or 403 for a view-only role),
   // live or on replay: show the checklist read-only. A Completed/Cancelled job is read-only
@@ -166,6 +176,7 @@ export default function JobDetailScreen() {
           onClockInRequired: () => router.push("/(tabs)/home"),
           isOnline,
           queueChecklistUpdate,
+          queueJobStatus,
           onChecklistReadOnly: () => setChecklistLocked(true),
         },
   );
@@ -197,7 +208,7 @@ export default function JobDetailScreen() {
     addService,
     updateQuantity,
     removeItem,
-  } = useJobInventory(id);
+  } = useJobInventory(id, { isOnline, queueLineItemUpdate, queueLineItemRemove });
 
   // Service reports for a completed job (GET /v1/jobs/:id/service-reports, signed pdf_url). Nothing is
   // created from the app: POST service-report and the invoice routes are not served.
@@ -415,6 +426,13 @@ export default function JobDetailScreen() {
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
       <StatusBar style="dark" />
 
+      <OfflineBanner
+        offline={isOnline === false}
+        fromCache={detailFromCache}
+        lastUpdated={detailLastUpdated}
+        pendingCount={pendingSyncCount}
+        pendingStatus={pendingStatus}
+      />
       <JobHeader
         job={job}
         formattedTime={formattedTime}

@@ -56,6 +56,7 @@ export async function clearUserDataOnSignOut() {
     ["offlineStorage", () => clearOfflineStorage()],
     ["jobCaches", () => clearJobCaches()],
     ["locationBatches", () => clearLocationBatches()],
+    ["statusQueue", () => require("@/utils/statusQueue").wipeStatusQueues()],
   ];
   for (const [name, run] of steps) {
     try {

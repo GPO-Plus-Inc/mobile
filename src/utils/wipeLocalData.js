@@ -125,7 +125,17 @@ export const WIPE_STEPS = [
   ["backgroundLocation", stopBackgroundLocation],
   ["queuedFiles", deleteQueuedFiles],
   // Full wipe: both environments' token pairs (Security F6), not only the active one.
-  ["secureStoreTokens", () => tokenStorage.wipe({ allEnvironments: true })],
+  // The offline status queue lives in SecureStore too, so it goes with the tokens (same critical step).
+  ["secureStoreTokens", async () => {
+    let tokenError = null;
+    try {
+      await tokenStorage.wipe({ allEnvironments: true });
+    } catch (e) {
+      tokenError = e;
+    }
+    await require("@/utils/statusQueue").wipeStatusQueues();
+    if (tokenError) throw tokenError;
+  }],
   ["apiSession", () => apiClient.wipeSession()],
   ["asyncStorage", clearAsyncStorage],
   ["queryCache", () => queryClient.clear()],
