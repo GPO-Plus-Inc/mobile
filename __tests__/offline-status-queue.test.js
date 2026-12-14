@@ -15,8 +15,10 @@ import * as SecureStore from "expo-secure-store";
 import {
   enqueueStatusAction, readStatusQueue, replayStatusQueue, wipeStatusQueues, uuidv4, UUID_V4_RE,
   STATUS_QUEUE_MAX_ITEMS, StatusQueueFullError, JOB_CHANGED_OFFLINE, statusQueueKey, isOccurredAtWindowRejection,
+  STATUS_QUEUE_MAX_AGE_MS, STATUS_QUEUE_EXPIRED, STATUS_SAVED_AT_SERVER_TIME,
 } from "@/utils/statusQueue";
-import { readSyncIssues, syncIssueMessage, __resetQueueStoreForTests } from "@/api/offlineQueueStore";
+import { readSyncIssues, syncIssueMessage, syncNoteMessage, isSyncNote, __resetQueueStoreForTests } from "@/api/offlineQueueStore";
+import { beginLocalWipe, endLocalWipe } from "@/utils/wipeGate";
 import { bumpSessionEpoch } from "@/utils/sessionReset";
 import { createV1Api } from "@/api/v1";
 import { pendingStatusLabel } from "@/hooks/usePendingStatusActions";
@@ -130,7 +132,7 @@ describe("3. FIFO per job, oldest first, one in flight", () => {
     expect(max).toBe(1);
     await enq("j1", "completed");
     await enq("j2", "assigned");
-    const y = api((j) => (j === "j1" ? { ok: false, status: 503, data: {}, retryAfter: 30 } : ok));
+    const y = api((j) => (j === "j1" ? { ok: false, status: 429, data: {}, retryAfter: 30 } : ok));
     const r = await replayStatusQueue({ api: y, session: A, now });
     expect(y.calls.map((c) => c.jobId)).toEqual(["j1"]);
     expect(r.retryAfterMs).toBe(30000);
@@ -208,7 +210,7 @@ const windowReject = (code) => ({
 describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt", () => {
   it.each(["too_old", "in_future"])("%s: re-sent once, same key, occurredAt absent; then done", async (code) => {
     const s = await enq("j1", "in_progress");
-    clock += code === "too_old" ? 73 * HOUR : 0;
+    // under the local 72 h cap: the server's clock disagrees with the phone's (skew)
     const x = api((j, body, n) => (n === 1 ? windowReject(code) : ok));
     const r = await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(2);
@@ -218,14 +220,27 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
     expect(r.done).toHaveLength(1);
     expect(r.issues).toEqual([]);
     expect(await readStatusQueue(A)).toEqual([]);
+    // one fixed, non-alarming note for this action (Security I-r2-2 pattern)
+    expect(r.notes.map((n) => [n.id, n.code, n.kind])).toEqual([[s.key, STATUS_SAVED_AT_SERVER_TIME, "note"]]);
+    const shown = await readSyncIssues(A);
+    expect(shown).toHaveLength(1);
+    expect(isSyncNote(shown[0])).toBe(true);
+    expect(syncNoteMessage(shown[0].code)).toBe("Synced. This change was saved at the time it reached the server.");
+    expect(JSON.stringify(shown)).not.toMatch(/occurredAt|message|error/);
   });
-  it("an over-72h action is sent (no client-side expiry); the server decides", async () => {
-    await enq("j1", "completed");
-    clock += 30 * 24 * HOUR;
-    const x = api();
+  it("no note when the first send (with occurredAt) is accepted", async () => {
+    await enq("j1", "in_progress");
+    const r = await replayStatusQueue({ api: api(), session: A, now });
+    expect(r.notes).toEqual([]);
+    expect(await readSyncIssues(A)).toEqual([]);
+  });
+  it("the note is shown once per action, even if recorded again", async () => {
+    const s = await enq("j1", "in_progress");
+    const x = api((j, b, n) => (n === 1 ? windowReject("in_future") : ok));
     const r = await replayStatusQueue({ api: x, session: A, now });
-    expect(x.calls).toHaveLength(1);
-    expect(r.done).toHaveLength(1);
+    const { recordSyncIssues } = require("@/api/offlineQueueStore");
+    await recordSyncIssues(r.notes);
+    expect((await readSyncIssues(A)).filter((i) => i.id === s.key)).toHaveLength(1);
   });
   it("never loops: a second window rejection is not re-sent again; the job stops with an issue", async () => {
     await enq("j1", "in_progress");
@@ -249,10 +264,11 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
     });
     await replayStatusQueue({ api: x, session: A, now });
     const stored = await readStatusQueue(A);
-    expect(stored).toEqual([{ jobId: "j1", status: "completed", key: s.key, occurredAt: s.occurredAt, noOccurredAt: true }]);
+    expect(stored).toEqual([{ jobId: "j1", status: "completed", key: s.key, occurredAt: s.occurredAt, noOccurredAt: true, serverRetries: 1 }]);
     const r = await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(3);
     expect(x.calls.slice(1).every((c) => !("occurredAt" in c) && c.key === s.key)).toBe(true);
+    expect(r.notes).toEqual([]); // that re-send was refused: no "synced" note
     expect(r.issues.map((i) => i.code)).toEqual(["VALIDATION_ERROR"]);
     expect(await readStatusQueue(A)).toEqual([]);
   });
@@ -284,6 +300,193 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
   it("occurredAt is full ISO 8601 with Z", async () => {
     const s = await enq("j1", "in_progress");
     expect(s.occurredAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+});
+
+describe("L-3: 72 h local maximum age by tap time", () => {
+  it("older than 72 h: never sent, dropped, fixed redo message; the job's later actions stop; other jobs go on", async () => {
+    const old = await enq("j1", "in_progress");
+    clock += 60 * HOUR;
+    await enq("j2", "in_progress");
+    clock += 13 * HOUR; // j1 is now 73 h old, j2 13 h
+    await enq("j1", "completed");
+    const x = api();
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls.map((c) => c.jobId + ":" + c.status)).toEqual(["j2:in_progress"]);
+    expect(r.issues.map((i) => [i.jobId, i.code])).toEqual([["j1", STATUS_QUEUE_EXPIRED], ["j1", "STATUS_QUEUE_STOPPED"]]);
+    expect(r.issues[0].id).toBe(old.key);
+    expect(syncIssueMessage(STATUS_QUEUE_EXPIRED)).toBe("A status change from more than 3 days ago couldn't sync. Please redo it.");
+    expect(await readStatusQueue(A)).toEqual([]);
+    expect((await readSyncIssues(A)).map((i) => i.code).sort()).toEqual([STATUS_QUEUE_EXPIRED, "STATUS_QUEUE_STOPPED"].sort());
+  });
+  it("exactly 72 h is still sent; an unreadable tap time is not", async () => {
+    await enq("j1", "in_progress");
+    clock += STATUS_QUEUE_MAX_AGE_MS;
+    const x = api();
+    await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(1);
+    SecureStore.__mem.set(statusQueueKey(A), JSON.stringify({ u: "uA", o: "o1", r: null, a: [{ j: "j9", s: "in_progress", k: uuidv4(), t: "not a date" }] }));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(1);
+    expect(r.issues.map((i) => i.code)).toEqual([STATUS_QUEUE_EXPIRED]);
+  });
+  it("a marked (no occurredAt) action is still capped by its tap time", async () => {
+    const s = await enq("j1", "completed");
+    const x = api((j, b, n) => (n === 1 ? windowReject("in_future") : { ok: false, status: 503, data: {} }));
+    await replayStatusQueue({ api: x, session: A, now });
+    expect((await readStatusQueue(A))[0].noOccurredAt).toBe(true);
+    clock += STATUS_QUEUE_MAX_AGE_MS + 1;
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(2);
+    expect(r.issues.map((i) => [i.id, i.code])).toEqual([[s.key, STATUS_QUEUE_EXPIRED]]);
+  });
+});
+
+describe("N-1: Retry-After on 429 only", () => {
+  it.each([[503, null], [500, null], [408, null], [0, null], [429, 60000]])("status %s with Retry-After 60 -> %s", async (status, expected) => {
+    await enq("j1", "in_progress");
+    const r = await replayStatusQueue({ api: api(() => ({ ok: false, status, data: {}, retryAfter: 60 })), session: A, now });
+    expect(r.retryAfterMs).toBe(expected);
+    expect(r.held).toBe(1);
+  });
+  it("429 Retry-After is capped at 15 min", async () => {
+    await enq("j1", "in_progress");
+    const r = await replayStatusQueue({ api: api(() => ({ ok: false, status: 429, data: {}, retryAfter: 86400 })), session: A, now });
+    expect(r.retryAfterMs).toBe(15 * 60 * 1000);
+  });
+});
+
+describe("L-1 / L-2 / N-3 (M2, M7): storage and session guards", () => {
+  function spyStorage({ failIndexWrite = false, onRead } = {}) {
+    const log = [];
+    return {
+      log,
+      getItem: async (k) => { if (onRead) onRead(k); return SecureStore.__mem.has(k) ? SecureStore.__mem.get(k) : null; },
+      setItem: async (k, v) => {
+        log.push(k);
+        if (failIndexWrite && k === "prism_status_queue_index") throw new Error("disk");
+        SecureStore.__mem.set(k, v);
+      },
+      removeItem: async (k) => { SecureStore.__mem.delete(k); },
+    };
+  }
+  it("L-1: the index entry is written before the queue value", async () => {
+    const st = spyStorage();
+    await enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st });
+    expect(st.log).toEqual(["prism_status_queue_index", statusQueueKey(A)]);
+    expect(JSON.parse(SecureStore.__mem.get("prism_status_queue_index"))).toEqual([statusQueueKey(A)]);
+  });
+  it("L-1: if the index write fails, the queue value is never written (so the wipe can't miss it)", async () => {
+    const st = spyStorage({ failIndexWrite: true });
+    await expect(enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st })).rejects.toThrow();
+    expect(SecureStore.__mem.has(statusQueueKey(A))).toBe(false);
+  });
+  it("L-1: an unreadable index fails closed (nothing queued) and the wipe still clears it", async () => {
+    SecureStore.__mem.set("prism_status_queue_index", "{not json");
+    await expect(enq("j1", "in_progress")).rejects.toThrow();
+    expect(SecureStore.__mem.has(statusQueueKey(A))).toBe(false);
+    await wipeStatusQueues();
+    expect(SecureStore.__mem.has("prism_status_queue_index")).toBe(false);
+    await enq("j1", "in_progress");
+    expect(await readStatusQueue(A)).toHaveLength(1);
+  });
+  it("L-1: the wipe removes every listed queue key and only prism_status_queue_ keys", async () => {
+    await enq("j1", "in_progress", A);
+    await enq("j2", "in_progress", A2);
+    SecureStore.__mem.set("prism.v1.accessToken", "tok");
+    SecureStore.__mem.set("prism_status_queue_index", JSON.stringify([statusQueueKey(A), statusQueueKey(A2), "prism.v1.accessToken"]));
+    await wipeStatusQueues();
+    expect([...SecureStore.__mem.keys()]).toEqual(["prism.v1.accessToken"]);
+  });
+  it("L-2 / M7: a session change during enqueue's read writes nothing", async () => {
+    let bumped = false;
+    const st = spyStorage({ onRead: (k) => { if (!bumped && k === statusQueueKey(A)) { bumped = true; bumpSessionEpoch(); } } });
+    await expect(enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st })).rejects.toThrow("Session changed");
+    expect(st.log).toEqual([]);
+    expect(SecureStore.__mem.size).toBe(0);
+  });
+  it("M7: no enqueue while a wipe is running, or after a session change before the lock", async () => {
+    beginLocalWipe();
+    let reads = 0;
+    const st = spyStorage({ onRead: () => { reads += 1; } });
+    try {
+      await expect(enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st })).rejects.toThrow("Session changed");
+    } finally {
+      endLocalWipe();
+    }
+    expect(reads).toBe(0); // refused before touching storage at all
+    const { withQueueLock } = require("@/api/offlineQueueStore");
+    let release;
+    const held = withQueueLock(() => new Promise((res) => { release = res; }));
+    for (let i = 0; i < 20 && !release; i++) await new Promise((r) => setTimeout(r, 0));
+  for (let i = 0; i < 20 && !release; i++) await new Promise((r) => setTimeout(r, 0));
+    const p = enq("j1", "in_progress");
+    bumpSessionEpoch();
+    release();
+    await held;
+    await expect(p).rejects.toThrow("Session changed");
+    expect(SecureStore.__mem.size).toBe(0);
+  });
+  it("M2: the org is part of the storage key; one user's two orgs never share or overwrite a queue", async () => {
+    expect(statusQueueKey(A)).not.toBe(statusQueueKey(A2));
+    expect(statusQueueKey(A)).not.toBe(statusQueueKey({ user_id: "uA", org_id: null }));
+    await enq("j1", "in_progress", A);
+    await enq("j2", "completed", A2);
+    expect((await readStatusQueue(A)).map((a) => a.jobId)).toEqual(["j1"]);
+    expect((await readStatusQueue(A2)).map((a) => a.jobId)).toEqual(["j2"]);
+  });
+});
+
+describe("QA #61: M-1 Pause, L-2 5xx cap, L-3 403", () => {
+  const { STATUS_QUEUE_MAX_SERVER_RETRIES } = require("@/utils/statusQueue");
+  it("M-1: Pause ('scheduled', what the job screen sends) queues and replays as PUT {status: scheduled}", async () => {
+    const seen = [];
+    const v1 = createV1Api(async (path, init) => {
+      seen.push({ path, method: init.method, body: JSON.parse(init.body) });
+      return { ok: true, status: 200, text: async () => "{}", headers: { get: () => null } };
+    });
+    const p = await enq("507f1f77bcf86cd799439011", "scheduled");
+    expect(pendingStatusLabel([p], "507f1f77bcf86cd799439011")).toBe("Pause waiting to sync");
+    const r = await replayStatusQueue({ api: v1, session: A, now });
+    expect(r.done).toHaveLength(1);
+    expect(seen).toEqual([{ path: "/v1/jobs/507f1f77bcf86cd799439011", method: "PUT", body: { status: "scheduled", occurredAt: p.occurredAt } }]);
+  });
+  it("L-2: 5xx retries are counted, stored, and capped; then the action is given up with a fixed issue", async () => {
+    expect(STATUS_QUEUE_MAX_SERVER_RETRIES).toBe(12);
+    await enq("j1", "in_progress");
+    await enq("j1", "completed");
+    const x = api(() => ({ ok: false, status: 503, data: {} }));
+    for (let i = 1; i < STATUS_QUEUE_MAX_SERVER_RETRIES; i++) {
+      const r = await replayStatusQueue({ api: x, session: A, now });
+      expect(r.held).toBe(2);
+      expect((await readStatusQueue(A))[0].serverRetries).toBe(i);
+    }
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls).toHaveLength(STATUS_QUEUE_MAX_SERVER_RETRIES);
+    expect(r.issues.map((i) => i.code)).toEqual(["max_attempts", "STATUS_QUEUE_STOPPED"]);
+    expect(syncIssueMessage("max_attempts", 503)).toBe("This change couldn't be synced after several tries.");
+    expect(await readStatusQueue(A)).toEqual([]);
+  });
+  it("L-2: network errors, 408, 429 and IDEMPOTENCY_IN_PROGRESS never count toward the cap", async () => {
+    await enq("j1", "in_progress");
+    const answers = [{ ok: false, status: 0, data: {} }, { ok: false, status: 408, data: {} }, { ok: false, status: 429, data: {} }, { ok: false, status: 409, data: { errorCode: "IDEMPOTENCY_IN_PROGRESS" } }];
+    for (let i = 0; i < 20; i++) {
+      await replayStatusQueue({ api: api(() => answers[i % 4]), session: A, now });
+    }
+    const left = await readStatusQueue(A);
+    expect(left).toHaveLength(1);
+    expect(left[0].serverRetries).toBeUndefined();
+  });
+  it("L-3: 403 drops that action with the fixed FORBIDDEN text, stops that job only; other jobs go on", async () => {
+    await enq("j1", "in_progress");
+    await enq("j2", "in_progress");
+    await enq("j1", "scheduled");
+    const x = api((j) => (j === "j1" ? { ok: false, status: 403, data: { errorCode: "FORBIDDEN", error: "SERVER TEXT" } } : ok));
+    const r = await replayStatusQueue({ api: x, session: A, now });
+    expect(x.calls.map((c) => c.jobId)).toEqual(["j1", "j2"]);
+    expect(r.done.map((d) => d.jobId)).toEqual(["j2"]);
+    expect(r.issues.map((i) => [i.jobId, i.code])).toEqual([["j1", "FORBIDDEN"], ["j1", "STATUS_QUEUE_STOPPED"]]);
+    expect(syncIssueMessage("FORBIDDEN", 403)).toBe("You no longer have permission to make this change.");
   });
 });
 

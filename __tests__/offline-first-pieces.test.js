@@ -2,7 +2,7 @@ jest.mock("@react-native-async-storage/async-storage", () => require("@react-nat
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React from "react";
 import renderer, { act } from "react-test-renderer";
-import { processQueue, createOperation, PARK_MS } from "@/api/offlineQueue";
+import { processQueue, createOperation, PARK_MS, ACTIVITY_NOTE_MAX_TRIES } from "@/api/offlineQueue";
 import { clearJobCaches } from "@/api/offlineStorage";
 import { readCachedJobDetail, writeCachedJobDetail, MAX_CACHED_JOB_DETAILS, jobDetailCacheKey } from "@/utils/jobDetailCache";
 import { bumpSessionEpoch, getSessionEpoch } from "@/utils/sessionReset";
@@ -114,7 +114,7 @@ describe("line items", () => {
 });
 
 describe("activity notes on the unserved route", () => {
-  it("a 404 parks the note (kept, reported once, retried later); it never drops or blocks the job", async () => {
+  it("a 404 parks the note (kept, retried later, not reported yet); it never blocks the job", async () => {
     const note = createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "x" } }, 0, owner);
     const tick = createOperation({ type: "checklist_update", data: { jobId: "j1", items: [] } }, 0, owner);
     const a = {
@@ -127,8 +127,28 @@ describe("activity notes on the unserved route", () => {
     expect(r.remaining[0]).toMatchObject({ id: note.id, parked: true, nextAttemptAt: 1000 + PARK_MS });
     expect(r.done.map((d) => d.op.id)).toEqual([tick.id]);
     const again = await processQueue({ ops: r.remaining.map((o) => ({ ...o, nextAttemptAt: 0 })), api: a, deps, session: owner });
-    expect(again.parked).toEqual([]); // reported only once
+    expect(again.parked).toEqual([]);
     expect(again.remaining).toHaveLength(1);
-    expect(syncIssueMessage("ROUTE_NOT_AVAILABLE", 404)).toMatch(/kept on this phone/);
+    expect(again.dropped).toEqual([]);
+  });
+  it("QA #61 L-1: bounded. After ACTIVITY_NOTE_MAX_TRIES 404s the note is removed (slot and badge freed) with ONE fixed issue", async () => {
+    expect(ACTIVITY_NOTE_MAX_TRIES).toBe(4);
+    let ops = [createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note", description: "x" } }, 0, owner)];
+    const a = { createActivity: async () => ({ ok: false, status: 404, data: {} }) };
+    const issues = [];
+    for (let i = 1; i <= ACTIVITY_NOTE_MAX_TRIES; i++) {
+      const r = await processQueue({ ops: ops.map((o) => ({ ...o, nextAttemptAt: 0 })), api: a, deps, session: owner });
+      issues.push(...issuesFromDropped(r.dropped, owner, 0));
+      ops = r.remaining;
+      if (i < ACTIVITY_NOTE_MAX_TRIES) expect(ops).toHaveLength(1);
+    }
+    expect(ops).toEqual([]);
+    expect(pendingCountOf(ops)).toBe(0);
+    expect(issues.map((i) => i.code)).toEqual(["ACTIVITY_NOTE_NOT_SENT"]);
+    expect(syncIssueMessage("ACTIVITY_NOTE_NOT_SENT", 404)).toBe("An activity note couldn't be sent to the server after several tries, so it was removed from this phone.");
+    // and nothing more is ever sent for it
+    const calls = [];
+    await processQueue({ ops, api: { createActivity: async () => { calls.push(1); return { ok: false, status: 404, data: {} }; } }, deps, session: owner });
+    expect(calls).toEqual([]);
   });
 });

@@ -369,10 +369,9 @@ export function useOfflineSync() {
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       // signedOut discards the queue (as before); otherwise merge: ops queued during the replay stay.
       await mutateOps((cur) => (signedOut ? [] : mergeAfterReplay(cur, snapshot, remaining)));
-      const issues = [
-        ...issuesFromDropped(dropped, session),
-        ...issuesFromDropped(parked.map((op) => ({ op, reason: "ROUTE_NOT_AVAILABLE", status: 404 })), session),
-      ];
+      // QA #61 L-1: a parked activity note is reported once, when it is given up (ACTIVITY_NOTE_NOT_SENT in dropped).
+      void parked;
+      const issues = issuesFromDropped(dropped, session);
       if (issues.length > 0 && !signedOut) {
         await recordSyncIssues(issues);
         setSyncIssues(await readSyncIssues(session));
@@ -461,7 +460,7 @@ export function useOfflineSync() {
     if (!session) return;
     try {
       const r = await replayStatusQueue({ api: v1, session, deferJobIds });
-      if (r.issues.length > 0) setSyncIssues(await readSyncIssues(session));
+      if (r.issues.length + (r.notes ? r.notes.length : 0) > 0) setSyncIssues(await readSyncIssues(session));
       if (r.signedOut) {
         await apiClient.forceSignOut();
         return;

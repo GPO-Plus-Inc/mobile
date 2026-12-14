@@ -14,11 +14,14 @@ import {
   peekBytes,
 } from "@/utils/uploadRules";
 
-// Offline-first (item 64). POST /v1/jobs/:id/activity-log is not served by the API (a0cb8755): a queued
-// activity note that gets 404 is PARKED (kept, shown once as not applied, retried every PARK_MS), never
-// dropped, so it can be sent once the route exists.
+// Offline-first (item 64). POST /v1/jobs/:id/activity-log may not be served yet: a queued activity note
+// that gets 404 is PARKED (kept, retried every PARK_MS, never blocks the job). QA #61 L-1: bounded. After
+// ACTIVITY_NOTE_MAX_TRIES answers of 404 it is removed (frees its queue slot and the pending badge) and the
+// tech sees one fixed sync issue (ACTIVITY_NOTE_NOT_SENT).
 export const PARK_MS = 6 * 60 * 60 * 1000;
+export const ACTIVITY_NOTE_MAX_TRIES = 4;
 export const ROUTE_NOT_AVAILABLE = "ROUTE_NOT_AVAILABLE";
+export const ACTIVITY_NOTE_NOT_SENT = "ACTIVITY_NOTE_NOT_SENT";
 
 
 export const MAX_ATTEMPTS = 12;
@@ -419,6 +422,7 @@ export async function processQueue({
   }
 
   let rateLimited = false; // a 429 stopped this run: nothing else (status queue included) is sent now
+  const forbiddenJobs = []; // jobs that answered 403 in this run
   for (let i = 0; i < list.length; i++) {
     const op = list[i];
     const jobKey = op.data?.jobId || null;
@@ -452,9 +456,14 @@ export async function processQueue({
     }
 
     if (op.type === "activity_log" && result.status === 404) {
-      // Route not served: keep it (never dropped), report once, try again later. Does not hold the job.
+      // Route not served: keep it and try again later (does not hold the job), up to ACTIVITY_NOTE_MAX_TRIES.
+      const tries = (op.parkCount || 0) + 1;
+      if (tries >= ACTIVITY_NOTE_MAX_TRIES) {
+        dropped.push({ op, reason: ACTIVITY_NOTE_NOT_SENT, status: 404 });
+        continue;
+      }
       if (!op.parked) parked.push(op);
-      remaining.push({ ...op, parked: true, nextAttemptAt: now() + PARK_MS });
+      remaining.push({ ...op, parked: true, parkCount: tries, nextAttemptAt: now() + PARK_MS });
       continue;
     }
     const network = result.status === 0;
@@ -483,10 +492,12 @@ export async function processQueue({
       ) {
         await onChecklistWriteDropped(api, op, result);
       }
-      if (verdict === "stop") {
-        // 403: keep everything after it exactly as it was and stop this run.
-        for (const rest of list.slice(i + 1)) remaining.push(rest);
-        return { remaining, dropped, done, parked, signedOut: false, stopped: "forbidden" };
+      if (verdict === "stop" && jobKey) {
+        // 403 (QA #61 L-3, same rule as the status queue): this op is dropped with the fixed FORBIDDEN
+        // issue and the rest of THIS job's work is not sent in this run (kept, untouched, for the next
+        // run); other jobs go on.
+        blockedJobs.add(jobKey);
+        forbiddenJobs.push(String(jobKey));
       }
     } else {
       const retryCount = (op.retryCount || 0) + 1;
@@ -519,5 +530,5 @@ export async function processQueue({
       }
     }
   }
-  return { remaining, dropped, done, parked, signedOut: false, rateLimited };
+  return { remaining, dropped, done, parked, signedOut: false, rateLimited, forbiddenJobs };
 }

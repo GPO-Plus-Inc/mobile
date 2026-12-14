@@ -16,7 +16,8 @@ import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
 
 // Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
-const QUEUEABLE = new Set(["in_progress", "assigned", "completed"]);
+// QA #61 M-1: Pause is "scheduled" on the job screen (jobStatusActions); "assigned" kept for other callers.
+const QUEUEABLE = new Set(["in_progress", "scheduled", "assigned", "completed"]);
 
 const REFETCH_AFTER_REJECT = new Set([403, 404, 409, 422]);
 
