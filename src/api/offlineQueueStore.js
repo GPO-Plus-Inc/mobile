@@ -139,6 +139,7 @@ const ISSUE_TEXT = Object.freeze({
   JOB_CHANGED_OFFLINE: "This job changed while you were offline, so your status change wasn't applied. Open the job to see its current status.",
   STATUS_QUEUE_STOPPED: "An earlier status change for this job wasn't accepted, so this one wasn't sent.",
   NOT_CLOCKED_IN: "You weren't clocked in, so this status change wasn't applied.",
+  STATUS_QUEUE_EXPIRED: "A status change from more than 3 days ago couldn't sync. Please redo it.",
   ROUTE_NOT_AVAILABLE: "Activity notes can't be sent to the server yet. They are kept on this phone and will be sent later.",
 });
 const TYPE_TEXT = Object.freeze({
@@ -158,6 +159,14 @@ export function syncIssueMessage(code, status) {
   if (status === 404) return ISSUE_TEXT.NOT_FOUND;
   if (status === 409) return "This change conflicted with a newer change and wasn't applied.";
   return "The server didn't accept this change.";
+}
+// Informational notes (kind "note"): shown apart from the refused changes, never alarming, fixed text.
+const NOTE_TEXT = Object.freeze({
+  STATUS_SAVED_AT_SERVER_TIME: "Synced. This change was saved at the time it reached the server.",
+});
+export const isSyncNote = (issue) => Boolean(issue && issue.kind === "note");
+export function syncNoteMessage(code) {
+  return NOTE_TEXT[code] || "Synced.";
 }
 export function syncIssueTitle(type) {
   return TYPE_TEXT[type] || "Change";
@@ -210,7 +219,10 @@ export function recordSyncIssues(issues, storage = AsyncStorage) {
 }
 
 export function dismissSyncIssue(id, storage = AsyncStorage) {
+  // Security #61 N-4: a dismissal racing a sign-out / wipe must not rewrite the list afterwards.
+  const epoch = getSessionEpoch();
   return withQueueLock(async () => {
+    if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return null;
     try {
       const raw = await storage.getItem(SYNC_ISSUES_KEY);
       const list = raw ? JSON.parse(raw) : [];
