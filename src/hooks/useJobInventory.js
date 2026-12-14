@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Alert } from "react-native";
 import { v1 } from "@/api/v1";
 import { errorCodeOf } from "@/api/errorCode";
@@ -46,13 +46,17 @@ export function useJobInventory(jobId, offline = {}) {
   // #106 Low-2: ids of lines the server refused with 404 SERVICE_UNAVAILABLE on a change or removal.
   const [serverLockedIds, setServerLockedIds] = useState(() => new Set());
   const role = useAuthStore((s) => s.user?.role);
+  // Same ids as serverLockedIds, readable synchronously: a request that started before the line was
+  // locked still sees the lock when its network-error fallback runs (Security #62 N-1 follow-up).
+  const serverLockedRef = useRef(new Set());
 
   const isLineLocked = useCallback(
-    (line) => isHiddenLineLocked(line, role, serverLockedIds),
+    (line) => isHiddenLineLocked(line, role, serverLockedRef.current),
     [role, serverLockedIds],
   );
 
   const lockLine = (lineItemId) => {
+    serverLockedRef.current.add(String(lineItemId));
     setServerLockedIds((prev) => {
       const next = new Set(prev);
       next.add(String(lineItemId));
@@ -331,6 +335,7 @@ export function useJobInventory(jobId, offline = {}) {
   };
 
   useEffect(() => {
+    serverLockedRef.current = new Set();
     setServerLockedIds(new Set());
     fetchLineItems();
   }, [jobId]);
