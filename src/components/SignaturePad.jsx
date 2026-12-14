@@ -35,6 +35,9 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
   const [currentPath, setCurrentPath] = useState("");
   const pathIdRef = useRef(0);
   const svgRef = useRef(null);
+  // Device Farm vc7 fix: the stroke being drawn, kept in a ref. The gesture end can arrive before React
+  // re-renders with the last points, and reading the state there dropped short strokes or their last part.
+  const currentPathRef = useRef("");
 
   const onGestureEvent = useCallback((event) => {
     const { x, y } = event.nativeEvent;
@@ -43,13 +46,10 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
     const clampedX = Math.max(0, Math.min(x, SIGNATURE_WIDTH));
     const clampedY = Math.max(0, Math.min(y, SIGNATURE_HEIGHT));
 
-    setCurrentPath((prevPath) => {
-      if (prevPath === "") {
-        return `M${clampedX},${clampedY}`;
-      } else {
-        return `${prevPath} L${clampedX},${clampedY}`;
-      }
-    });
+    const prevPath = currentPathRef.current;
+    currentPathRef.current =
+      prevPath === "" ? `M${clampedX},${clampedY}` : `${prevPath} L${clampedX},${clampedY}`;
+    setCurrentPath(currentPathRef.current);
   }, []);
 
   const onHandlerStateChange = useCallback(
@@ -57,22 +57,26 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
       const { state } = event.nativeEvent;
 
       if (state === State.BEGAN) {
+        currentPathRef.current = "";
         setCurrentPath("");
-      } else if (state === State.END || state === State.CANCELLED) {
-        if (currentPath && currentPath !== "") {
+      } else if (state === State.END || state === State.CANCELLED || state === State.FAILED) {
+        const finished = currentPathRef.current;
+        currentPathRef.current = "";
+        if (finished && finished !== "") {
           pathIdRef.current += 1;
           setPaths((prevPaths) => [
             ...prevPaths,
-            { id: pathIdRef.current, data: currentPath },
+            { id: pathIdRef.current, data: finished },
           ]);
-          setCurrentPath("");
         }
+        setCurrentPath("");
       }
     },
-    [currentPath],
+    [],
   );
 
   const clearSignature = useCallback(() => {
+    currentPathRef.current = "";
     setPaths([]);
     setCurrentPath("");
     pathIdRef.current = 0;
