@@ -67,15 +67,18 @@ afterEach(() => {
 });
 
 describe("helper: which roles hide flagged services", () => {
-  it("Technician (any spelling) and DSD Driver hide; office roles and unknown roles do not", () => {
+  // Re-pinned (Grokbot Dec 14): unknown, null and missing roles fail closed.
+  it("Technician (any spelling), DSD Driver and unknown/null/missing roles are restricted; known office roles are not", () => {
     for (const r of TECH) { expect(isTechnicianRole(r)).toBe(true); expect(roleHidesFlaggedServices(r)).toBe(true); }
     for (const r of DSD) { expect(isTechnicianRole(r)).toBe(false); expect(roleHidesFlaggedServices(r)).toBe(true); }
-    for (const r of [...OFFICE, "Office Dispatcher", "customer", "", null, undefined]) expect(roleHidesFlaggedServices(r)).toBe(false);
+    for (const r of OFFICE) expect(roleHidesFlaggedServices(r)).toBe(false);
+    for (const r of ["Office Dispatcher", "customer", "", null, undefined]) expect(roleHidesFlaggedServices(r)).toBe(true);
   });
-  it("Technician: servicesVisibleToRole drops only boolean true, keeps order, does not mutate", () => {
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+  it("Technician: servicesVisibleToRole keeps only false or absent, keeps order, does not mutate", () => {
     const a = [svc("A", { [F]: true }), svc("B"), ...ODD.map((v, i) => svc(`O${i}`, { [F]: v }))];
     const before = a.map((s) => s.id);
-    expect(servicesVisibleToRole(a, "Technician").map((s) => s.id)).toEqual(before.slice(1));
+    expect(servicesVisibleToRole(a, "Technician").map((s) => s.id)).toEqual(["B", "O0"]);
     expect(a.map((s) => s.id)).toEqual(before);
   });
   it("office roles get the exact same array back", () => {
@@ -96,9 +99,10 @@ describe("services picker (list and search)", () => {
     await open(r, LIST);
     expect(names()).toEqual(["Hid Svc", "Vis Svc", "Nof Svc"]);
   });
-  it.each(ODD.map((v) => [String(JSON.stringify(v) ?? v), v]))("Technician: non-boolean-true value %s is listed", async (_l, v) => {
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+  it.each(ODD.map((v) => [String(JSON.stringify(v) ?? v), v]))("Technician: present value %s is listed only when it is boolean false", async (_l, v) => {
     await open("Technician", [svc("X", { [F]: v })]);
-    expect(names()).toEqual(["X Svc"]);
+    expect(names()).toEqual(v === false ? ["X Svc"] : []);
   });
   it("Technician: search by name, description or category never finds a hidden service", async () => {
     await open("Technician", [svc("Hid", { [F]: true, name: "Zebra Svc", description: "quokka", category: "marsupial" }), svc("Vis")]);

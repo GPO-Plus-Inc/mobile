@@ -59,13 +59,19 @@ describe("G1 role matrix: only a signed-in DSD Driver is filtered", () => {
     await open(r, LIST);
     expect(names()).toEqual(["Vis Svc", "Nof Svc"]);
   });
-  it.each(["Admin", "admin", "Sales Manager", "Billing Manager", "Dispatch Manager", "dispatch", "customer", "Stock Clerk", "Office Lead", "", null, "Nobody"])("role %j sees every service, hidden or not", async (r) => {
+  it.each(["Admin", "admin", "Sales Manager", "Billing Manager", "Dispatch Manager"])("role %j sees every service, hidden or not", async (r) => {
     await open(r, LIST);
     expect(names()).toEqual(["Hid Svc", "Vis Svc", "Nof Svc"]);
   });
-  it("signed-out (no user): list unchanged (the screen is behind auth)", async () => {
+  // Re-pinned (Grokbot Dec 14): unknown, null and missing roles fail closed like Tech/DSD.
+  it.each(["dispatch", "customer", "Stock Clerk", "Office Lead", "", null, "Nobody"])("unrecognized role %j is restricted: hidden service not listed", async (r) => {
+    await open(r, LIST);
+    expect(names()).toEqual(["Vis Svc", "Nof Svc"]);
+  });
+  // Re-pinned (Grokbot Dec 14): a missing role fails closed.
+  it("signed-out (no user): restricted, hidden service not listed", async () => {
     await open(undefined, LIST);
-    expect(names()).toEqual(["Hid Svc", "Vis Svc", "Nof Svc"]);
+    expect(names()).toEqual(["Vis Svc", "Nof Svc"]);
   });
   it("object role shapes from the store ({name}) are still detected as DSD", async () => {
     await open({ name: "DSD Driver" }, LIST);
@@ -73,11 +79,12 @@ describe("G1 role matrix: only a signed-in DSD Driver is filtered", () => {
   });
 });
 
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
 describe("G2 strictness: only boolean true hides", () => {
   const VALUES = [["false", false], ["undefined", undefined], ["null", null], ["'true'", "true"], ["'TRUE'", "TRUE"], ["1", 1], ["'1'", "1"], ["0", 0], ["'yes'", "yes"], ["[]", []], ["[true]", [true]], ["{}", {}], ["NaN", NaN], ["new Boolean(true)", new Boolean(true)]];
-  it.each(VALUES)("DSD: %s is visible", async (_l, v) => {
+  it.each(VALUES)("DSD: present %s is visible only when it is boolean false", async (_l, v) => {
     await open("DSD Driver", [svc("X", { [F]: v })]);
-    expect(names()).toEqual(["X Svc"]);
+    expect(names()).toEqual(v === false ? ["X Svc"] : []);
   });
   it("DSD: boolean true is hidden", async () => {
     await open("DSD Driver", [svc("X", { [F]: true })]);
