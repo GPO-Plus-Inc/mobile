@@ -1,5 +1,5 @@
 import { View, Text, TouchableOpacity, Alert } from "react-native";
-import { syncIssueMessage, syncIssueTitle } from "@/api/offlineQueueStore";
+import { syncIssueMessage, syncIssueTitle, isSyncNote, syncNoteMessage } from "@/api/offlineQueueStore";
 import {
   Wifi,
   WifiOff,
@@ -58,6 +58,9 @@ export function OfflineSyncStatus({
     if (pendingCount > 0) return "#F59E0B"; // Yellow
     return "#10B981"; // Green
   };
+
+  const syncNotes = syncIssues.filter(isSyncNote);
+  const refusedIssues = syncIssues.filter((i) => !isSyncNote(i));
 
   const getStatusText = () => {
     if (syncError) return "Sync Error";
@@ -311,13 +314,30 @@ export function OfflineSyncStatus({
         </View>
       )}
 
+      {/* Offline-first: fixed informational notes (e.g. saved at the server's time), one per action. */}
+      {syncNotes.length > 0 && (
+        <View testID="sync-notes" style={{ marginTop: 16 }}>
+          {syncNotes.map((note) => (
+            <View key={note.id} testID="sync-note" style={{ padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: "600", color: "#1E3A8A" }}>{syncIssueTitle(note.type)}</Text>
+              <Text style={{ fontSize: 12, color: "#1E3A8A", marginTop: 2 }}>{syncNoteMessage(note.code)}</Text>
+              {onDismissIssue ? (
+                <TouchableOpacity accessibilityRole="button" onPress={() => onDismissIssue(note.id)} style={{ marginTop: 6 }}>
+                  <Text style={{ fontSize: 12, color: "#2563EB" }}>Dismiss</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      )}
+
       {/* Offline-first: changes the server refused (fixed text keyed on the error code). */}
-      {syncIssues.length > 0 && (
+      {refusedIssues.length > 0 && (
         <View testID="sync-issues" style={{ marginTop: 16 }}>
           <Text style={{ fontSize: 14, fontWeight: "600", color: "#991B1B", marginBottom: 6 }}>
-            {syncIssues.length === 1 ? "1 change wasn't applied" : syncIssues.length + " changes weren't applied"}
+            {refusedIssues.length === 1 ? "1 change wasn't applied" : refusedIssues.length + " changes weren't applied"}
           </Text>
-          {syncIssues.map((issue) => (
+          {refusedIssues.map((issue) => (
             <View key={issue.id} testID="sync-issue" style={{ padding: 10, backgroundColor: "#FEF2F2", borderRadius: 8, marginBottom: 6 }}>
               <Text style={{ fontSize: 13, fontWeight: "600", color: "#7F1D1D" }}>{syncIssueTitle(issue.type)}</Text>
               <Text style={{ fontSize: 12, color: "#7F1D1D", marginTop: 2 }}>{syncIssueMessage(issue.code, issue.status)}</Text>

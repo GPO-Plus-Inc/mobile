@@ -461,7 +461,7 @@ export function useOfflineSync() {
     if (!session) return;
     try {
       const r = await replayStatusQueue({ api: v1, session, deferJobIds });
-      if (r.issues.length > 0) setSyncIssues(await readSyncIssues(session));
+      if (r.issues.length + (r.notes ? r.notes.length : 0) > 0) setSyncIssues(await readSyncIssues(session));
       if (r.signedOut) {
         await apiClient.forceSignOut();
         return;
