@@ -407,11 +407,14 @@ describe("L-1 / L-2 / N-3 (M2, M7): storage and session guards", () => {
   });
   it("M7: no enqueue while a wipe is running, or after a session change before the lock", async () => {
     beginLocalWipe();
+    let reads = 0;
+    const st = spyStorage({ onRead: () => { reads += 1; } });
     try {
-      await expect(enq("j1", "in_progress")).rejects.toThrow("Session changed");
+      await expect(enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st })).rejects.toThrow("Session changed");
     } finally {
       endLocalWipe();
     }
+    expect(reads).toBe(0); // refused before touching storage at all
     const { withQueueLock } = require("@/api/offlineQueueStore");
     let release;
     const held = withQueueLock(() => new Promise((res) => { release = res; }));
