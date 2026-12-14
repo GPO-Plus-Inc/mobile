@@ -80,6 +80,15 @@
       "<rootDir>/jest.setup.js"
     ]
   },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-location"
+        ]
+      }
+    }
+  },
   "private": true,
   "overrides": {
     "form-data": ">=4.0.6",

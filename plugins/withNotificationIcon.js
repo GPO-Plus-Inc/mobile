@@ -9,6 +9,10 @@
 //      from the PRISM brand mark) to res/drawable-<density>/notification_icon.png in the generated Android project.
 //   2. patches/expo-location+19.0.6.patch (patch-package, already run on postinstall) makes LocationTaskService use
 //      the drawable "notification_icon" when the app ships one, and fall back to applicationInfo.icon otherwise.
+//   3. package.json "expo.autolinking.android.buildFromSource": ["expo-location"]. Expo SDK 54 links expo-location as
+//      a prebuilt AAR (node_modules/expo-location/local-maven-repo) by default, which ignores the patched Kotlin
+//      source; vc6 shipped the unpatched AAR and still showed the launcher icon (QA vc6 check 5, Security C-2). Building
+//      only expo-location from source makes the patch part of the APK.
 // Config + resources only: no new native module, no new dependency. It takes effect in a NEW native build (APK/AAB)
 // only; a JS update cannot change it.
 const fs = require("fs");
