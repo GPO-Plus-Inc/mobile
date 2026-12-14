@@ -122,7 +122,7 @@ describe("QA I-1: a foreground-only user is not shown the disclosure on every cl
     const h = mountClockedIn();
     await h.mount();
     expect(disclosureCalls()).toHaveLength(0);
-    expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalled();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled(); // already granted: never re-asked
     expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
     h.unmount();
   });
@@ -324,6 +324,9 @@ describe("Security L-1: the acknowledgement is per user", () => {
     const iAck = hook.indexOf("await recordLocationDisclosureAck(ackUserId)");
     expect(iBg).toBeGreaterThan(0);
     expect(iAck).toBeGreaterThan(iBg);
-    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(1);
+    // One call in the clock-in background step, one in the Settings flow; both after the background request.
+    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(2);
+    const iClockInAck = hook.indexOf("await recordLocationDisclosureAck(clockInAckUserRef.current.id)");
+    expect(iClockInAck).toBeGreaterThan(iBg);
   });
 });

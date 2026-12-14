@@ -13,6 +13,10 @@
 // gets ONE alert per app run that says so, with an Open Settings button when Android will no longer show its
 // prompt. Fixed strings only. Never throws.
 import { Alert, Linking, PermissionsAndroid, Platform } from "react-native";
+import {
+  hasAskedNotificationPermission,
+  markNotificationPermissionAsked,
+} from "@/utils/notificationPermissionAsked";
 
 export const NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS";
 export const NOTIFICATIONS_OFF_TITLE = "Notifications are off";
@@ -71,5 +75,23 @@ export function alertNotificationsOff(result) {
     return true;
   } catch {
     return false;
+  }
+}
+
+// Device Farm vc7 fix: ask once per install. Already granted: nothing. Asked before (and not granted): nothing,
+// so clock-ins never repeat the prompt. Otherwise mark as asked, then show the OS prompt once.
+// Returns "granted" | "denied" | "never_ask_again" | "not_needed" | "skipped" (asked before).
+export async function requestNotificationPermissionOnce() {
+  if (!needsNotificationPermission()) return "not_needed";
+  if (await isGranted()) return "granted";
+  if (await hasAskedNotificationPermission()) return "skipped";
+  await markNotificationPermissionAsked();
+  try {
+    const res = await PermissionsAndroid.request(NOTIFICATION_PERMISSION);
+    if (res === PermissionsAndroid.RESULTS.GRANTED) return "granted";
+    if (res === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return "never_ask_again";
+    return "denied";
+  } catch {
+    return "denied";
   }
 }
