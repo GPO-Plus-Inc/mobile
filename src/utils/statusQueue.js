@@ -7,7 +7,8 @@
 //     Encrypted storage (expo-secure-store, already a dependency: no new native module) holding only
 //     jobId, target status, key and occurredAt.
 //  3. Replay oldest first, first-in first-out per job, one request in flight. A non-retryable answer stops
-//     that job's queue: its later actions are never sent.
+//     that job's queue: its later actions are never sent. 403 (QA #61 L-3) is the same in both queues: that
+//     action is dropped with the fixed FORBIDDEN issue and the rest of that job is not sent; other jobs go on.
 //  4. The cached role is never consulted here; the server re-checks everything at replay.
 //  5. Stale-state 409 (JOB_CONFLICT, reassigned, cancelled...): never retried. That action and the rest of the
 //     job's queue are dropped, and the tech sees a fixed "job changed while you were offline" message.
@@ -43,7 +44,12 @@ import { secureRandomBytes } from "@/utils/secureRandom";
 
 // SecureStore values should stay under ~2 KB; one action is about 120 bytes.
 export const STATUS_QUEUE_MAX_ITEMS = 12;
-export const STATUS_QUEUE_STATUSES = Object.freeze(["in_progress", "assigned", "completed"]);
+// QA #61 M-1: the job screen's Pause sends "scheduled" (jobStatusActions), which the API maps to Assigned;
+// "assigned" stays accepted (same server result).
+export const STATUS_QUEUE_STATUSES = Object.freeze(["in_progress", "scheduled", "assigned", "completed"]);
+// QA #61 L-2: an action the server keeps failing with 5xx is given up after this many 5xx answers
+// (network errors, 408, 429 and IDEMPOTENCY_IN_PROGRESS don't count), like the general queue's MAX_ATTEMPTS.
+export const STATUS_QUEUE_MAX_SERVER_RETRIES = 12;
 export const STATUS_QUEUE_TYPE = "queued_job_status";
 export const JOB_CHANGED_OFFLINE = "JOB_CHANGED_OFFLINE";
 // Security #61 L-3: local maximum age by tap time.
@@ -122,7 +128,14 @@ const pack = (owner, items) =>
     u: owner.user_id,
     o: owner.org_id ?? null,
     r: owner.origin ?? null,
-    a: items.map((i) => ({ j: i.jobId, s: i.status, k: i.key, t: i.occurredAt, ...(i.noOccurredAt ? { x: 1 } : {}) })),
+    a: items.map((i) => ({
+      j: i.jobId,
+      s: i.status,
+      k: i.key,
+      t: i.occurredAt,
+      ...(i.noOccurredAt ? { x: 1 } : {}),
+      ...(i.serverRetries ? { n: i.serverRetries } : {}),
+    })),
   });
 
 // -> the current owner's actions [{ jobId, status, key, occurredAt }], oldest first. Never throws.
@@ -140,6 +153,7 @@ export async function readStatusQueue(owner, storage = secureStatusStorage) {
       key: a.k,
       occurredAt: a.t,
       ...(a.x ? { noOccurredAt: true } : {}),
+      ...(Number.isInteger(a.n) && a.n > 0 ? { serverRetries: a.n } : {}),
     }));
   } catch {
     return [];
@@ -341,8 +355,12 @@ export async function replayStatusQueue({ api, session, now = () => Date.now(), 
       out.signedOut = true;
       keep.push(a);
       halt = true;
+    } else if (r.status >= 500 && (a.serverRetries || 0) + 1 >= STATUS_QUEUE_MAX_SERVER_RETRIES) {
+      // L-2: given up after repeated server errors; the job's later actions are not sent.
+      out.issues.push(issueOf(a, session, "max_attempts", r.status, now()));
+      stoppedJobs.add(a.jobId);
     } else if (isRetryable(r)) {
-      keep.push(a);
+      keep.push(r.status >= 500 ? { ...a, serverRetries: (a.serverRetries || 0) + 1 } : a);
       halt = true; // one in flight, oldest first: nothing newer goes before it
       // N-1: Retry-After on 429 only (main #58); other retryable answers use the caller's backoff.
       if (r.status === 429 && r.retryAfter != null && r.retryAfter >= 0) out.retryAfterMs = Math.min(r.retryAfter * 1000, MAX_RETRY_AFTER_MS);

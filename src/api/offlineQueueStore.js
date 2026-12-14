@@ -141,6 +141,8 @@ const ISSUE_TEXT = Object.freeze({
   NOT_CLOCKED_IN: "You weren't clocked in, so this status change wasn't applied.",
   STATUS_QUEUE_EXPIRED: "A status change from more than 3 days ago couldn't sync. Please redo it.",
   ROUTE_NOT_AVAILABLE: "Activity notes can't be sent to the server yet. They are kept on this phone and will be sent later.",
+  ACTIVITY_NOTE_NOT_SENT: "An activity note couldn't be sent to the server after several tries, so it was removed from this phone.",
+  ACTIVITY_NOTE_NOT_SENT: "An activity note couldn't be sent to the server after several tries, so it was removed from this phone.",
 });
 const TYPE_TEXT = Object.freeze({
   checklist_update: "Checklist",

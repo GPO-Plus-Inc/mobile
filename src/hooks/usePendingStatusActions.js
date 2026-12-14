@@ -5,7 +5,7 @@ import { getApiBaseUrl } from "@/api/config";
 import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { readStatusQueue, onStatusQueueChange } from "@/utils/statusQueue";
 
-const LABEL = Object.freeze({ in_progress: "Start", assigned: "Pause", completed: "Complete" });
+const LABEL = Object.freeze({ in_progress: "Start", scheduled: "Pause", assigned: "Pause", completed: "Complete" });
 
 // "Start waiting to sync" style label for the latest queued status change of this job, else null.
 export function pendingStatusLabel(actions, jobId) {
@@ -14,7 +14,7 @@ export function pendingStatusLabel(actions, jobId) {
   return (LABEL[mine[mine.length - 1].status] || "Status change") + " waiting to sync";
 }
 
-function sessionOwner() {
+export export function sessionOwner() {
   const o = ownerFromProfile(useAuthStore.getState().user);
   if (!o) return null;
   const origin = apiOrigin(getApiBaseUrl);
