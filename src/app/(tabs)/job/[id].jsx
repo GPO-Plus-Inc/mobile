@@ -197,6 +197,7 @@ export default function JobDetailScreen() {
     addService,
     updateQuantity,
     removeItem,
+    isLineLocked,
   } = useJobInventory(id);
 
   // Service reports for a completed job (GET /v1/jobs/:id/service-reports, signed pdf_url). Nothing is
@@ -475,6 +476,7 @@ export default function JobDetailScreen() {
         <InventorySection
           lineItems={lineItems}
           readOnly={!caps.editLineItems}
+          isLineLocked={isLineLocked}
           onAddInventory={caps.editLineItems ? handleAddInventory : undefined}
           onAddService={caps.editLineItems ? handleAddService : undefined}
           onUpdateQuantity={caps.editLineItems ? updateQuantity : undefined}

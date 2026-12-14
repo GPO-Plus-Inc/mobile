@@ -59,13 +59,14 @@ describe("serviceVisibility helper", () => {
     expect(F).toBe("hiddenFromDrivers");
   });
 
-  it("true is hidden; false, missing and non-true values are visible", () => {
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+  it("true, null entry and present non-false values are hidden; false and missing are visible", () => {
     expect(isServiceHiddenFromDrivers(HIDDEN)).toBe(true);
     expect(isServiceHiddenFromDrivers(SHOWN)).toBe(false);
     expect(isServiceHiddenFromDrivers(NO_FIELD)).toBe(false);
-    for (const s of ODD) expect(isServiceHiddenFromDrivers(s)).toBe(false);
-    expect(isServiceHiddenFromDrivers(null)).toBe(false);
-    expect(isServiceHiddenFromDrivers(undefined)).toBe(false);
+    for (const s of ODD) expect(isServiceHiddenFromDrivers(s)).toBe(true);
+    expect(isServiceHiddenFromDrivers(null)).toBe(true);
+    expect(isServiceHiddenFromDrivers(undefined)).toBe(true);
   });
 
   it("detects DSD Driver with the app's role normalization", () => {
@@ -78,8 +79,9 @@ describe("serviceVisibility helper", () => {
   });
 
   it("filters for DSD Driver and Technician only (Bryan, Dec 12)", () => {
-    expect(servicesVisibleToRole(ALL, "DSD Driver").map((s) => s.id)).toEqual(["s2", "s3", "s4", "s5", "s6"]);
-    expect(servicesVisibleToRole(ALL, "technician").map((s) => s.id)).toEqual(["s2", "s3", "s4", "s5", "s6"]);
+    // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+    expect(servicesVisibleToRole(ALL, "DSD Driver").map((s) => s.id)).toEqual(["s2", "s3"]);
+    expect(servicesVisibleToRole(ALL, "technician").map((s) => s.id)).toEqual(["s2", "s3"]);
     for (const r of ["admin", "Dispatch Manager", "Billing Manager", "Sales Manager", null]) {
       expect(servicesVisibleToRole(ALL, r)).toEqual(ALL);
     }
@@ -123,15 +125,17 @@ describe("ServicePickerModal applies the filter for the signed-in role", () => {
     jest.clearAllMocks();
   });
 
-  it("DSD Driver: a hidden service is not listed; false, missing and non-true are listed", async () => {
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+  it("DSD Driver: only false and missing are listed; hidden and present non-false values are not", async () => {
     await open("DSD Driver");
     expect(v1.listServices).toHaveBeenCalledTimes(1);
-    expect(names()).toEqual(["Shown Svc", "No Field Svc", "String True Svc", "One Svc", "Null Svc"]);
+    expect(names()).toEqual(["Shown Svc", "No Field Svc"]);
   });
 
-  it("technician: a hidden service is not listed (Bryan, Dec 12); non-true values are listed", async () => {
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
+  it("technician: only false and missing are listed (Bryan, Dec 12)", async () => {
     await open("technician");
-    expect(names()).toEqual(["Shown Svc", "No Field Svc", "String True Svc", "One Svc", "Null Svc"]);
+    expect(names()).toEqual(["Shown Svc", "No Field Svc"]);
   });
 
   it.each(["admin", "Dispatch Manager"])("%s: the list is unchanged", async (role) => {

@@ -17,6 +17,7 @@ import {
   Share2,
 } from "lucide-react-native";
 import { useMemo, useState } from "react";
+import { HIDDEN_LINE_LOCKED_MESSAGE } from "@/utils/serviceVisibility";
 
 export function InventorySection({
   lineItems = [],
@@ -27,6 +28,7 @@ export function InventorySection({
   scanningInventory = false,
   showPricing = true,
   readOnly = false, // view-only roles (Sales Manager): rows and prices only, no quantity / remove / add controls
+  isLineLocked, // #106 Low-2: (line) => true when a field role may not change this hidden-service line
   serviceReports = [],
   onViewServiceReport,
   onShareServiceReport,
@@ -47,6 +49,8 @@ export function InventorySection({
 
   const renderLineItem = ({ item, index }) => {
     const isEditing = editingItem === item.id;
+    // #106 Low-2: hidden-service line for a Technician / DSD Driver: greyed out, edits disabled.
+    const locked = !readOnly && typeof isLineLocked === "function" && isLineLocked(item) === true;
 
     const handleQuantityChange = (newQuantity) => {
       if (newQuantity <= 0) {
@@ -69,8 +73,11 @@ export function InventorySection({
 
     return (
       <View
+        testID={`line-item-${item.id}`}
+        accessibilityState={locked ? { disabled: true } : undefined}
         style={{
-          backgroundColor: "white",
+          backgroundColor: locked ? "#F3F4F6" : "white",
+          opacity: locked ? 0.6 : 1,
           padding: 16,
           marginBottom: 8,
           borderRadius: 12,
@@ -116,7 +123,7 @@ export function InventorySection({
                 justifyContent: "space-between",
               }}
             >
-              {readOnly ? (
+              {readOnly || locked ? (
                 <Text
                   testID={`line-item-qty-${item.id}`}
                   style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}
@@ -172,7 +179,7 @@ export function InventorySection({
               </View>
               )}
 
-              {!readOnly && (
+              {!readOnly && !locked && (
               <TouchableOpacity
                 onPress={() => onRemoveItem(item.id)}
                 style={{
@@ -184,6 +191,15 @@ export function InventorySection({
               </TouchableOpacity>
               )}
             </View>
+
+            {locked && (
+              <Text
+                testID={`line-item-locked-${item.id}`}
+                style={{ fontSize: 13, color: "#6B7280", marginTop: 8 }}
+              >
+                {HIDDEN_LINE_LOCKED_MESSAGE}
+              </Text>
+            )}
 
             {showPricing && item.unit_price && (
               <View

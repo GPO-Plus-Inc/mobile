@@ -73,11 +73,12 @@ describe("G1 role matrix: only a signed-in DSD Driver is filtered", () => {
   });
 });
 
+  // Re-pinned by mobile/hidden-services-followups (QA L-1 allowlist): a present value other than boolean false is hidden for DSD/Technician.
 describe("G2 strictness: only boolean true hides", () => {
   const VALUES = [["false", false], ["undefined", undefined], ["null", null], ["'true'", "true"], ["'TRUE'", "TRUE"], ["1", 1], ["'1'", "1"], ["0", 0], ["'yes'", "yes"], ["[]", []], ["[true]", [true]], ["{}", {}], ["NaN", NaN], ["new Boolean(true)", new Boolean(true)]];
-  it.each(VALUES)("DSD: %s is visible", async (_l, v) => {
+  it.each(VALUES)("DSD: present %s is visible only when it is boolean false", async (_l, v) => {
     await open("DSD Driver", [svc("X", { [F]: v })]);
-    expect(names()).toEqual(["X Svc"]);
+    expect(names()).toEqual(v === false ? ["X Svc"] : []);
   });
   it("DSD: boolean true is hidden", async () => {
     await open("DSD Driver", [svc("X", { [F]: true })]);
