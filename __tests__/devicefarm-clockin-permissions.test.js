@@ -414,3 +414,159 @@ describe("QA #65 M-2: the disclosure rule runs on every clock-in in the same mou
     h.unmount();
   });
 });
+
+// Security #65 D-2: a user switch mid-flow or while tracking must not get the new user tracked without
+// the disclosure. Cases follow Security's probes (m2-9bd1e45a-probe.test.js).
+describe("Security #65 D-2: user switch mid-flow or while tracking", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+  const SecureStore = require("expo-secure-store");
+
+  test("R1: switch to tech-2 while tech-1's acknowledgement read is pending: tech-2 is not tracked without the disclosure", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const orig = SecureStore.getItemAsync.getMockImplementation();
+    SecureStore.getItemAsync.mockImplementation(async (k) => { await gate; return orig(k); });
+    const h = mount(true);
+    await h.mount(); // tech-1 flow is waiting on the ack read
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await act(async () => { release(); await flush(60); });
+    SecureStore.getItemAsync.mockImplementation(orig);
+    // tech-1's skipped disclosure must not carry over: tech-2 sees the disclosure, nothing tracked yet.
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(true);
+    h.unmount();
+  });
+
+  test("R2: switch to tech-2 while tech-1's disclosure is open, then Continue: tech-2 gets its own disclosure and is not tracked on tech-1's answer", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await answer("Continue"); // answers tech-1's dialog
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true); // saved for the user the dialog opened for (#53 N-2)
+    expect(disclosures()).toHaveLength(2); // tech-2's own disclosure
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(true);
+    h.unmount();
+  });
+
+  test("R3: switch to tech-2 while clocked in and tracking: tracking stops, tech-2 sees the disclosure, nothing tracked until Continue", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(h.ref.v.isTracking).toBe(true);
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    await act(async () => { signIn("tech-2"); await flush(60); });
+    expect(Location.stopLocationUpdatesAsync).toHaveBeenCalled(); // background updates stopped
+    expect(h.ref.v.isTracking).toBe(false);
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1); // no new watch for tech-2 yet
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1);
+    await answer("Not now");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(h.ref.v.isTracking).toBe(false);
+    h.unmount();
+  });
+
+  test("R3b: switch while tracking, tech-2 taps Continue: tracking starts for tech-2", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    await act(async () => { signIn("tech-2"); await flush(60); });
+    expect(disclosures()).toHaveLength(1);
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(2);
+    expect(h.ref.v.isTracking).toBe(true);
+    h.unmount();
+  });
+});
+
+// Security #65 D-1 (Grokbot ruling): Settings follows the same disclosure rule as clock-in.
+describe("Security #65 D-1: Settings disclosure rule", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+  // Does not await the result: the flow may wait for the disclosure answer.
+  const settings = async (h) => { await act(async () => { h.ref.v.requestPermissions(); await flush(); }); };
+
+  test("S1: acknowledged user, foreground granted, background denied but askable: the disclosure shows before the background prompt", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    const state = grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    Location.requestBackgroundPermissionsAsync.mockImplementation(async () => { order.push("reqBg"); return { ...state.bg }; });
+    const h = mount(false);
+    await h.mount();
+    await settings(h);
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    await answer("Continue");
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(order.indexOf("alert:" + LOCATION_DISCLOSURE_TITLE)).toBeLessThan(order.indexOf("reqBg"));
+    h.unmount();
+  });
+
+  test("S1 Not now: no OS prompt", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    const h = mount(false);
+    await h.mount();
+    await settings(h);
+    expect(disclosures()).toHaveLength(1);
+    await answer("Not now");
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifRequest).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("acknowledged user, both grants held: Settings shows no disclosure (no OS prompt follows)", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(false);
+    await h.mount();
+    await settings(h);
+    expect(disclosures()).toHaveLength(0);
+    h.unmount();
+  });
+
+  test("acknowledged user, background permanently denied: Settings shows no disclosure", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: false } });
+    const h = mount(false);
+    await h.mount();
+    await settings(h);
+    expect(disclosures()).toHaveLength(0);
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("second user, both grants held: Settings shows the disclosure", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-2");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(false);
+    await h.mount();
+    await settings(h);
+    expect(disclosures()).toHaveLength(1);
+    h.unmount();
+  });
+});
