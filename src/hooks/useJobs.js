@@ -113,7 +113,7 @@ export function useJobs(user) {
         const raw = await AsyncStorage.getItem(storageKey);
         if (raw && mounted) {
           const parsed = JSON.parse(raw);
-          setCached({ key: storageKey, jobs: parsed?.jobs || [], hasMore: !!parsed?.hasMore });
+          setCached({ key: storageKey, jobs: parsed?.jobs || [], hasMore: !!parsed?.hasMore, savedAt: parsed?.savedAt || null });
         } else if (mounted) {
           setCached({ key: storageKey, jobs: [], hasMore: false });
         }
@@ -181,7 +181,7 @@ export function useJobs(user) {
         }
         await AsyncStorage.setItem(
           jobsStorageKey({ user: { id: user?.id, organizationId: orgId }, origin, role, scope }),
-          JSON.stringify({ jobs: baseJobs, hasMore }),
+          JSON.stringify({ jobs: baseJobs, hasMore, savedAt: new Date().toISOString() }),
         );
       } catch {}
       // reset extra pages when base refreshes
@@ -273,8 +273,19 @@ export function useJobs(user) {
     return baseHasMore;
   }, [extraPages, baseHasMore]);
 
+  // Offline-first: when the list was last fetched from the server (else the saved copy's time).
+  const lastUpdated =
+    query.isFetched && !query.isError && query.dataUpdatedAt
+      ? new Date(query.dataUpdatedAt)
+      : cachedForKey && cached.savedAt
+        ? new Date(cached.savedAt)
+        : null;
+  const fromCache = query.isError && cachedJobs.length > 0;
+
   return {
     jobs,
+    lastUpdated,
+    fromCache,
     loading: query.isLoading && !cachedJobs.length,
     refreshing: query.isFetching,
     onRefresh,

@@ -14,6 +14,13 @@ import {
   peekBytes,
 } from "@/utils/uploadRules";
 
+// Offline-first (item 64). POST /v1/jobs/:id/activity-log is not served by the API (a0cb8755): a queued
+// activity note that gets 404 is PARKED (kept, shown once as not applied, retried every PARK_MS), never
+// dropped, so it can be sent once the route exists.
+export const PARK_MS = 6 * 60 * 60 * 1000;
+export const ROUTE_NOT_AVAILABLE = "ROUTE_NOT_AVAILABLE";
+
+
 export const MAX_ATTEMPTS = 12;
 const GRANT_REUSE_MS = 240_000; // presign URLs live 300 s
 
@@ -135,6 +142,17 @@ export function classify(result) {
   // "User not clocked in"),
   // 422 and any other 4xx can never succeed on replay.
   return "drop";
+}
+
+// Offline-first (item 64): the replay verdict refines classify() without changing it.
+//  - 409 IDEMPOTENCY_IN_PROGRESS: the first copy is still running on the server -> retry (same key).
+//  - 403: the session lost permission. Stop this run (later ops stay queued, untouched); the op is
+//    dropped and surfaced to the user as a sync issue, never re-sent.
+//  - other 4xx (conflicts, 404, 422): dropped and surfaced as a sync issue (never overwritten).
+export function replayVerdict(result) {
+  if (result && result.status === 409 && errorCodeOf(result) === "IDEMPOTENCY_IN_PROGRESS") return "retry";
+  if (result && !result.ok && result.status === 403) return "stop";
+  return classify(result);
 }
 
 // PM-7 items 8 and 9: these routes are not served (API 1.2.9+), so the app no longer calls them:
@@ -283,6 +301,21 @@ export async function executeOperation(op, api, deps) {
       if (!d.jobId) return bad("Missing jobId");
       return api.putChecklist(d.jobId, d.items, key);
     }
+    case "queued_job_status":
+      // Status changes never ride the general queue: they live in the encrypted status queue
+      // (src/utils/statusQueue.js, Security ruling Dec 12). A stray op here is dropped unsent.
+      return bad("Status changes are not replayed from the general queue");
+    case "line_item_update":
+      // PUT sets an absolute quantity: replaying it cannot double-apply. Key always sent.
+      if (!d.jobId || !d.lineItemId) return bad("Missing line item");
+      return api.updateLineItem(d.jobId, { lineItemId: d.lineItemId, quantity: d.quantity, description: d.description }, key);
+    case "line_item_remove": {
+      if (!d.jobId || !d.lineItemId) return bad("Missing line item");
+      const r = await api.deleteLineItem(d.jobId, d.lineItemId, key);
+      // Already gone (an earlier copy landed and its key expired, or the office removed it): nothing left to do.
+      if (!r.ok && r.status === 404) return { ok: true, status: 204, data: {}, alreadyGone: true };
+      return r;
+    }
     case "planogram_cell":
       // 404/409 (JOB_COMPLETED, IDEMPOTENCY_CONFLICT)/403/422 drop; 5xx and network retry.
       return api.updatePlanogramCell(
@@ -355,6 +388,7 @@ export async function processQueue({
   const remaining = [];
   const dropped = [];
   const done = [];
+  const parked = [];
   const blockedJobs = new Set();
   const all = ensureKeys(ops);
 
@@ -384,6 +418,7 @@ export async function processQueue({
     );
   }
 
+  let rateLimited = false; // a 429 stopped this run: nothing else (status queue included) is sent now
   for (let i = 0; i < list.length; i++) {
     const op = list[i];
     const jobKey = op.data?.jobId || null;
@@ -416,7 +451,14 @@ export async function processQueue({
       };
     }
 
-    const verdict = result.status === 0 ? "retry" : classify(result);
+    if (op.type === "activity_log" && result.status === 404) {
+      // Route not served: keep it (never dropped), report once, try again later. Does not hold the job.
+      if (!op.parked) parked.push(op);
+      remaining.push({ ...op, parked: true, nextAttemptAt: now() + PARK_MS });
+      continue;
+    }
+    const network = result.status === 0;
+    const verdict = network ? "retry" : replayVerdict(result);
     if (verdict === "ok") {
       done.push({ op, result });
     } else if (verdict === "signout") {
@@ -429,7 +471,7 @@ export async function processQueue({
         done,
         signedOut: true,
       };
-    } else if (verdict === "drop") {
+    } else if (verdict === "drop" || verdict === "stop") {
       dropped.push({
         op,
         reason: errorCodeOf(result) || `http_${result.status}`,
@@ -441,13 +483,21 @@ export async function processQueue({
       ) {
         await onChecklistWriteDropped(api, op, result);
       }
+      if (verdict === "stop") {
+        // 403: keep everything after it exactly as it was and stop this run.
+        for (const rest of list.slice(i + 1)) remaining.push(rest);
+        return { remaining, dropped, done, parked, signedOut: false, stopped: "forbidden" };
+      }
     } else {
       const retryCount = (op.retryCount || 0) + 1;
-      if (retryCount >= maxAttempts) {
+      // Only server-side failures count toward the cap. A network error means "still offline", and an
+      // offline device must never lose queued work by waiting.
+      const serverRetries = (op.serverRetries || 0) + (network ? 0 : 1);
+      if (!network && serverRetries >= maxAttempts) {
         dropped.push({ op, reason: "max_attempts", status: result.status });
       } else {
         const wait = retryHoldMs(retryCount, result.status, result.retryAfter, now());
-        remaining.push({ ...op, retryCount, nextAttemptAt: now() + wait });
+        remaining.push({ ...op, retryCount, serverRetries, nextAttemptAt: now() + wait });
         if (jobKey) blockedJobs.add(jobKey);
       }
       if (result.status === 429) {
@@ -464,9 +514,10 @@ export async function processQueue({
           const own = Number.isFinite(rest.nextAttemptAt) ? rest.nextAttemptAt : 0;
           remaining.push({ ...rest, nextAttemptAt: Math.max(Math.min(own, latest), notBefore) });
         }
+        rateLimited = true;
         break;
       }
     }
   }
-  return { remaining, dropped, done, signedOut: false };
+  return { remaining, dropped, done, parked, signedOut: false, rateLimited };
 }

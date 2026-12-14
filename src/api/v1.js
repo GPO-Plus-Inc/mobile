@@ -774,16 +774,26 @@ export function createV1Api(
         },
       };
     },
-    completeJob: (id) =>
-      call(`/v1/jobs/${jid(id)}/complete`, { method: "POST" }),
+    // opts.idempotencyKey: a queued replay reuses the op's key (fixed fields last).
+    completeJob: (id, opts = {}) =>
+      call(`/v1/jobs/${jid(id)}/complete`, { ...opts, method: "POST" }),
     // `completed` goes to /complete so server-side proof checks cannot be skipped.
     updateJobStatus(id, { status, actual_start, actual_end, notes }, opts = {}) {
-      if (status === "completed") return api.completeJob(id);
+      if (status === "completed") return api.completeJob(id, opts);
       const body = { status };
       if (actual_start !== undefined) body.actual_start = actual_start;
       if (actual_end !== undefined) body.actual_end = actual_end;
       if (notes !== undefined) body.notes = notes;
       return call(`/v1/jobs/${jid(id)}`, { method: "PUT", body, ...opts });
+    },
+
+    // Offline status queue replay (flag-gated, Security ruling Dec 12): the action's stored key, and the
+    // device time ONLY as occurredAt. Never actual_start / actual_end / completedAt from the device.
+    replayJobStatus(id, { status, occurredAt }, opts = {}) {
+      if (status === "completed") {
+        return call(`/v1/jobs/${jid(id)}/complete`, { ...opts, method: "POST", body: { occurredAt } });
+      }
+      return call(`/v1/jobs/${jid(id)}`, { ...opts, method: "PUT", body: { status, occurredAt } });
     },
 
     // --- proof of work
@@ -1074,15 +1084,16 @@ export function createV1Api(
           items: (items || []).map((i) => pickFields(i, BODY_FIELDS.lineItemCreate)),
         },
       }),
-    updateLineItem: (jobId, { lineItemId, quantity, description }) =>
+    updateLineItem: (jobId, { lineItemId, quantity, description }, opts = {}) =>
       call(`/v1/jobs/${jid(jobId)}/line-items`, {
+        ...opts,
         method: "PUT",
         body: { lineItemId, quantity, ...(description ? { description } : {}) },
       }),
-    deleteLineItem: (jobId, lineItemId) =>
+    deleteLineItem: (jobId, lineItemId, opts = {}) =>
       call(
         `/v1/jobs/${jid(jobId)}/line-items?lineItemId=${encodeURIComponent(lineItemId)}`,
-        { method: "DELETE" },
+        { ...opts, method: "DELETE" },
       ),
     async lookupBarcode(barcode) {
       const r = await call(
