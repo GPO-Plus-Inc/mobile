@@ -329,3 +329,88 @@ describe("Security #65 N-1: Settings notification request respects the once-per-
     h.unmount();
   });
 });
+
+// QA #65 M-2: the tabs layout stays mounted across clock-out and clock-in, and hasPermission never went
+// back to false, so later clock-ins in the same mount skipped the disclosure rule.
+describe("QA #65 M-2: the disclosure rule runs on every clock-in in the same mount", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+
+  test("second clock-in in the same mount: acknowledged user, background denied but askable, disclosure shows before the OS prompt", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    const state = grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    // The user does not grant background, so the prompt can follow again on the next clock-in.
+    Location.requestBackgroundPermissionsAsync.mockImplementation(async () => { order.push("reqBg"); return { ...state.bg }; });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1); // first clock-in
+    await answer("Continue");
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+
+    await h.set(false); // clock out, same mount
+    order = [];
+    await h.set(true); // second clock-in
+    expect(disclosures()).toHaveLength(2);
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1); // not before the disclosure
+    await answer("Continue");
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(2);
+    expect(order.indexOf("alert:" + LOCATION_DISCLOSURE_TITLE)).toBeLessThan(order.indexOf("reqBg"));
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("second clock-in in the same mount: Not now on the second disclosure asks the OS for nothing", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    const state = grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    Location.requestBackgroundPermissionsAsync.mockImplementation(async () => { order.push("reqBg"); return { ...state.bg }; });
+    const h = mount(true);
+    await h.mount();
+    await answer("Continue");
+    await h.set(false);
+    await h.set(true);
+    expect(disclosures()).toHaveLength(2);
+    await answer("Not now");
+    expect(Location.requestBackgroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(h.ref.v.isTracking).toBe(false);
+    h.unmount();
+  });
+
+  test("user switch without an unmount: tech-1 acknowledged, clocked in and out, then tech-2 sees the disclosure and nothing is tracked until Continue", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(0); // tech-1 acknowledged, nothing to prompt
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    await h.set(false);
+
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await h.set(true);
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1); // no new watch before Continue
+    expect(Location.startLocationUpdatesAsync).toHaveBeenCalledTimes(1); // none from tech-2 yet
+    expect(h.ref.v.isTracking).toBe(false);
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(2);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(true);
+    h.unmount();
+  });
+
+  test("sign-out and tech-2 sign-in without an unmount: tech-2 sees the disclosure, and Not now tracks nothing", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    await h.set(false);
+    await act(async () => { useAuthStore.getState().clearAuth(); await flush(); });
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await h.set(true);
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    await answer("Not now");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(h.ref.v.isTracking).toBe(false);
+    h.unmount();
+  });
+});

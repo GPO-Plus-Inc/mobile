@@ -19,6 +19,7 @@ import {
   captureLocationDisclosureUserId,
 } from "@/utils/locationDisclosure";
 import { hasLocationDisclosureAck } from "@/utils/locationDisclosureAck";
+import { useAuthStore } from "@/utils/auth/store";
 import { sendLocationPoints } from "@/utils/locationBatchBuffer";
 import {
   clearLocationTrackingActive,
@@ -152,6 +153,12 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
   const clockInAckUserRef = useRef(null);
   // Security #65 M-1: set when the clock-in disclosure step let this clock-in proceed.
   const clockInAckAfterContinueRef = useRef(false);
+  // QA #65 M-2: true once the disclosure rule and permission flow ran for the CURRENT clock-in. It is
+  // reset at clock-out, when the signed-in user changes and on sign-out, so every clock-in runs the
+  // full rule whatever hasPermission says. Restarts inside one clock-in (retry, resume, battery mode)
+  // do not ask again.
+  const clockInFlowDoneRef = useRef(false);
+  const flowUserRef = useRef(undefined);
 
   // Load settings from storage on mount
   useEffect(() => {
@@ -627,12 +634,15 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       return;
     }
 
-    if (!hasPermission) {
+    // QA #65 M-2: on the clock-in path the disclosure rule runs on every clock-in, not only while
+    // hasPermission is false (it never went back to false, and the tabs layout stays mounted).
+    if (autoRef.current ? !clockInFlowDoneRef.current : !hasPermission) {
       const granted = await requestPermissions();
       if (!granted) {
         setTrackingState("idle");
         return;
       }
+      if (autoRef.current) clockInFlowDoneRef.current = true;
     }
 
     startingRef.current = true;
@@ -707,6 +717,28 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
+  // QA #65 M-2: when the signed-in user id changes (including sign-out), forget the permission and
+  // disclosure state of the previous user, so the next start runs the full disclosure rule for the new one.
+  const signedInUserId = useAuthStore((s) => {
+    const id = s?.user?.id;
+    return id === null || id === undefined || id === "" ? null : String(id);
+  });
+  useEffect(() => {
+    if (flowUserRef.current === undefined) {
+      flowUserRef.current = signedInUserId;
+      return;
+    }
+    if (flowUserRef.current === signedInUserId) return;
+    flowUserRef.current = signedInUserId;
+    clockInFlowDoneRef.current = false;
+    disclosureDeclinedRef.current = false;
+    backgroundStepDoneRef.current = false;
+    clockInDisclosureContinuedRef.current = false;
+    clockInAckUserRef.current = null;
+    clockInAckAfterContinueRef.current = false;
+    setHasPermission(false);
+  }, [signedInUserId]);
+
   // User-initiated retry after the app gave up.
   const retryTracking = useCallback(async () => {
     serverStopRef.current = null;
@@ -745,6 +777,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       serverStopRef.current = null;
       disclosureDeclinedRef.current = false; // the next clock-in shows the disclosure again
       backgroundStepDoneRef.current = false; // the next clock-in may run the background step again
+      clockInFlowDoneRef.current = false; // QA #65 M-2: the next clock-in runs the disclosure rule again
       pausedForBackgroundRef.current = null; // clocked out while backgrounded: nothing to resume
       failuresRef.current = 0;
       setStartFailures(0);
