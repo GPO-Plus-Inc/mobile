@@ -15,6 +15,8 @@ import {
   describeDsdFailure,
   describeDsdReadFailure,
   DSD_MESSAGES,
+  fetchAllReturnedMovements,
+  isDsdJobId,
   parseDsdQuantity,
   removeLine,
   returnableLines,
@@ -151,6 +153,10 @@ export default function DsdFlow({ mode, api = defaultApi }) {
   const [search, setSearch] = useState("");
   const [results, setResults] = useState([]);
   const [returnables, setReturnables] = useState(null);
+  // Return: null while the job's lines load, true when every page of already-returned movements was read, false
+  // when that read failed (already-returned is unknown, never zero: Return stays blocked until a retry works).
+  const [returnedKnown, setReturnedKnown] = useState(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [notice, setNotice] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(null);
@@ -160,29 +166,42 @@ export default function DsdFlow({ mode, api = defaultApi }) {
     if (mode !== "return" || !job) return undefined;
     let live = true;
     setReturnables(null);
+    setReturnedKnown(null);
     (async () => {
       try {
         const [d, li, back] = await Promise.all([
           api.listDeliveryLines(job.id),
           api.listLineItems(job.id),
-          api.dsdMovements({ jobId: job.id, type: "return", limit: 100 }).catch(() => null),
+          // Every page, not only the first (QA I-2).
+          fetchAllReturnedMovements(({ limit, cursor }) =>
+            api.dsdMovements({ jobId: job.id, type: "return", limit, ...(cursor ? { cursor } : {}) }),
+          ),
         ]);
         if (!live) return;
         if (!d.ok || !li.ok) {
           setNotice(describeDsdReadFailure(!d.ok ? d : li));
+          setReturnedKnown(false);
           setReturnables([]);
           return;
         }
+        if (!back.ok) {
+          setNotice(DSD_MESSAGES.RETURNED_UNKNOWN);
+          setReturnedKnown(false);
+          setReturnables([]);
+          return;
+        }
+        setReturnedKnown(true);
         setReturnables(
           returnableLines({
             deliveryLines: d.data.lines || [],
             lineItems: li.data.line_items || li.data.lineItems || [],
-            returned: back && back.ok ? back.data.movements || [] : [],
+            returned: back.movements,
           }),
         );
       } catch {
         if (live) {
-          setNotice(describeDsdReadFailure(null, { threw: true }));
+          setNotice(DSD_MESSAGES.RETURNED_UNKNOWN);
+          setReturnedKnown(false);
           setReturnables([]);
         }
       }
@@ -190,7 +209,13 @@ export default function DsdFlow({ mode, api = defaultApi }) {
     return () => {
       live = false;
     };
-  }, [api, mode, job]);
+  }, [api, mode, job, reloadTick]);
+
+  const retryReturnables = () => {
+    setNotice(null);
+    setReloadTick((t) => t + 1);
+  };
+  const returnBlocked = mode === "return" && returnedKnown !== true;
 
   const addItem = useCallback((item) => {
     setLines((prev) => addOrIncrementLine(prev, item));
@@ -261,9 +286,18 @@ export default function DsdFlow({ mode, api = defaultApi }) {
     if (busy.current) return;
     if (offline) return setNotice(DSD_MESSAGES.OFFLINE);
     if (needsJob && !job) return setNotice(DSD_MESSAGES.NO_JOB);
+    // Security L-1: never submit a delivery or return for a job id that isn't 24 hex characters.
+    if (needsJob && !isDsdJobId(job.id)) return setNotice(DSD_MESSAGES.INVALID_JOB_ID);
+    // QA I-2: never submit a return while what's already been returned is unknown.
+    if (returnBlocked) return setNotice(DSD_MESSAGES.RETURNED_UNKNOWN);
     const err = validateDsdLines(lines, { maxFor: (l) => l.max });
     if (err) return setNotice(DSD_MESSAGES[err]);
-    const body = buildDsdBody(mode, { jobId: job?.id, lines });
+    let body;
+    try {
+      body = buildDsdBody(mode, { jobId: job?.id, lines });
+    } catch (e) {
+      return setNotice(e && e.code === "DSD_INVALID_JOB_ID" ? DSD_MESSAGES.INVALID_JOB_ID : DSD_MESSAGES.GENERIC);
+    }
     const idempotencyKey = keys.current.keyFor(body);
     busy.current = true;
     setSubmitting(true);
@@ -368,7 +402,7 @@ export default function DsdFlow({ mode, api = defaultApi }) {
             testID="dsd-submit"
             style={{ marginTop: 12 }}
             label={submitting ? "Sending..." : text.submit}
-            disabled={submitting || offline}
+            disabled={submitting || offline || returnBlocked}
             onPress={submit}
           />
           <Button testID="dsd-edit" kind="secondary" style={{ marginTop: 8 }} label="Back to list" disabled={submitting} onPress={() => setStep("lines")} />
@@ -405,7 +439,10 @@ export default function DsdFlow({ mode, api = defaultApi }) {
         <Card testID="dsd-returnables">
           <Text style={{ fontSize: 16, fontWeight: "600", color: C.text, marginBottom: 8 }}>Delivered to this job</Text>
           {returnables === null ? <Text style={{ color: C.muted }}>Loading...</Text> : null}
-          {returnables !== null && returnables.length === 0 ? <Text style={{ color: C.muted }}>{NO_RETURNABLE}</Text> : null}
+          {returnables !== null && returnables.length === 0 && !returnBlocked ? <Text style={{ color: C.muted }}>{NO_RETURNABLE}</Text> : null}
+          {returnables !== null && returnBlocked ? (
+            <Button testID="dsd-returnables-retry" kind="secondary" style={{ marginTop: 8 }} label="Try again" onPress={retryReturnables} />
+          ) : null}
           {(returnables || []).map((r) => (
             <TouchableOpacity key={r.id} testID={"dsd-returnable-" + r.id} onPress={() => addItem(r)} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.border }}>
               <Text style={{ color: C.text, fontWeight: "600" }}>{r.name || "Item"}</Text>
@@ -443,7 +480,7 @@ export default function DsdFlow({ mode, api = defaultApi }) {
         {lines.map((l) => (
           <LineRow key={l.key} line={l} onQty={onQty} onRemove={(k) => setLines((prev) => removeLine(prev, k))} />
         ))}
-        <Button testID="dsd-review-go" style={{ marginTop: 12 }} label="Review" disabled={lines.length === 0} onPress={toReview} />
+        <Button testID="dsd-review-go" style={{ marginTop: 12 }} label="Review" disabled={lines.length === 0 || returnBlocked} onPress={toReview} />
       </Card>
     </View>
   );
