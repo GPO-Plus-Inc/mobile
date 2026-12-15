@@ -23,6 +23,11 @@ import KeyboardAvoidingAnimatedView from "@/components/KeyboardAvoidingAnimatedV
 import useBranding from "@/utils/useBranding";
 import { Redirect } from "expo-router";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
+import { useDsdCapabilities } from "@/utils/useDsdCapabilities";
+import { dsdModesFor } from "@/utils/dsdAccess";
+import DsdModeBar from "@/components/Dsd/DsdModeBar";
+import DsdFlow, { DSD_FLOW_TEXT } from "@/components/Dsd/DsdFlow";
+import DsdStockView from "@/components/Dsd/DsdStockView";
 
 // v1.1: quantity_on_hand is an int for the caller's vehicle, or null with no vehicle.
 function formatStock(quantity) {
@@ -43,6 +48,8 @@ export default function ScannerScreen() {
   const inputRef = useRef(null);
   const { accent } = useBranding();
   const visible = useVisibleStaffTabs();
+  const dsd = useDsdCapabilities();
+  const [dsdMode, setDsdMode] = useState("lookup");
   if (!visible.scanner) {
     return <Redirect href="/(tabs)/home" />;
   }
@@ -142,6 +149,41 @@ export default function ScannerScreen() {
     </TouchableOpacity>
   );
 
+  // DSD (stage only): with feature_flags.dsd on and a stock.* key, the Scanner tab gets Load / Deliver / Return /
+  // Truck stock modes next to the existing barcode lookup. Without them nothing below changes.
+  const dsdModes = dsdModesFor(dsd);
+  const dsdView = dsd.any && dsdMode !== "lookup" && dsdModes.includes(dsdMode) ? dsdMode : null;
+  if (dsdView) {
+    return (
+      <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
+        <StatusBar style="dark" />
+        <View
+          style={{
+            backgroundColor: "#FFFFFF",
+            paddingTop: insets.top + 16,
+            paddingBottom: 12,
+            paddingHorizontal: 16,
+          }}
+        >
+          <Text style={{ fontSize: 20, fontWeight: "bold", color: "#111827" }}>
+            {dsdView === "stock" ? "Truck stock" : DSD_FLOW_TEXT[dsdView].title}
+          </Text>
+        </View>
+        <DsdModeBar modes={dsdModes} mode={dsdMode} onChange={setDsdMode} />
+        <KeyboardAvoidingAnimatedView style={{ flex: 1 }} behavior="padding">
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 20 }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {dsdView === "stock" ? <DsdStockView /> : <DsdFlow key={dsdView} mode={dsdView} />}
+          </ScrollView>
+        </KeyboardAvoidingAnimatedView>
+      </View>
+    );
+  }
+
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
       <StatusBar style="dark" />
@@ -218,6 +260,10 @@ export default function ScannerScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {dsd.any ? (
+        <DsdModeBar modes={dsdModes} mode={dsdMode} onChange={setDsdMode} />
+      ) : null}
 
       {/* Tab Navigation */}
       <View
