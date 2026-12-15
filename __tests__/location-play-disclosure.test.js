@@ -283,7 +283,7 @@ test("source: the disclosure runs before the first OS prompt, plain JS only", ()
   const clockIn = src.slice(src.indexOf("// Clock-in: disclosure first"));
   const iDisc = clockIn.indexOf("await ensureLocationDisclosure()");
   expect(iDisc).toBeGreaterThan(0);
-  expect(iDisc).toBeLessThan(clockIn.indexOf("await ensureForegroundPermission()"));
+  expect(iDisc).toBeLessThan(clockIn.indexOf("await ensureForegroundPermission(stale)"));
   expect(src.indexOf("Location.requestForegroundPermissionsAsync()", src.indexOf("const ensureForegroundPermission"))).toBeGreaterThan(0);
   const util = fs.readFileSync(path.join(__dirname, "../src/utils/locationDisclosure.js"), "utf8");
   expect(util).not.toMatch(/requireNativeModule|NativeModules/);
