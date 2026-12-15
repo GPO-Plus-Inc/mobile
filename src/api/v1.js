@@ -1135,11 +1135,12 @@ export function createV1Api(
     },
     // Read-only: the caller's own vehicle (or an office caller's default location) and the latest movements.
     dsdStock: () => call("/v1/dsd/stock"),
-    dsdMovements: ({ jobId, type, limit = DSD_MOVEMENTS_LIMIT } = {}) => {
+    dsdMovements: ({ jobId, type, limit = DSD_MOVEMENTS_LIMIT, cursor } = {}) => {
       const q = new URLSearchParams();
       if (jobId) q.set("jobId", String(jobId));
       if (type) q.set("type", String(type));
       q.set("limit", String(limit));
+      if (cursor) q.set("cursor", String(cursor));
       return call(`/v1/dsd/movements?${q}`);
     },
     // Delivered stock lines of a job (read-only; DSD return picks from these).

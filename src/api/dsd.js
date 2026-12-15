@@ -111,13 +111,32 @@ export function buildLoadBody(lines) {
   return { lines: (lines || []).map(stockLineOf) };
 }
 
+// Security L-1: a delivery or return body is built only for a job id of exactly 24 hex characters. Anything else
+// throws DsdJobIdError (code DSD_INVALID_JOB_ID) and no body is built.
+export const DSD_JOB_ID_RE = /^[0-9a-f]{24}$/i;
+export const DSD_INVALID_JOB_ID = "DSD_INVALID_JOB_ID";
+export const isDsdJobId = (v) => typeof v === "string" && DSD_JOB_ID_RE.test(v);
+
+export class DsdJobIdError extends Error {
+  constructor() {
+    super(DSD_INVALID_JOB_ID);
+    this.name = "DsdJobIdError";
+    this.code = DSD_INVALID_JOB_ID;
+  }
+}
+
+function requireDsdJobId(jobId) {
+  if (!isDsdJobId(jobId)) throw new DsdJobIdError();
+  return jobId;
+}
+
 export function buildDeliveryBody(jobId, lines) {
-  return { jobId: String(jobId), lines: (lines || []).map(stockLineOf) };
+  return { jobId: requireDsdJobId(jobId), lines: (lines || []).map(stockLineOf) };
 }
 
 export function buildReturnBody(jobId, lines) {
   return {
-    jobId: String(jobId),
+    jobId: requireDsdJobId(jobId),
     lines: (lines || []).map((l) => ({ lineItemId: String(l.lineItemId), quantity: l.quantity })),
   };
 }
@@ -168,6 +187,37 @@ export function returnableLines({ deliveryLines = [], lineItems = [], returned =
     });
   }
   return out;
+}
+
+// QA I-2: the already-returned quantities come from GET /v1/dsd/movements?jobId=&type=return, which pages with a
+// cursor (nextCursor = the last id of the page, null on the last page). Read every page. Any failure (a non-2xx
+// answer, a thrown request, a malformed page, a repeated cursor, or more pages than the cap) makes the totals
+// unknown: { ok: false }, never a partial list, so the caller must not treat them as zero.
+export const DSD_RETURNED_PAGE_LIMIT = 100;
+export const DSD_RETURNED_MAX_PAGES = 100;
+
+export async function fetchAllReturnedMovements(fetchPage, { maxPages = DSD_RETURNED_MAX_PAGES } = {}) {
+  const movements = [];
+  const seen = new Set();
+  let cursor;
+  for (let page = 0; page < maxPages; page += 1) {
+    let r;
+    try {
+      r = await fetchPage({ limit: DSD_RETURNED_PAGE_LIMIT, ...(cursor ? { cursor } : {}) });
+    } catch {
+      return { ok: false };
+    }
+    if (!r || !r.ok || !r.data || !Array.isArray(r.data.movements)) return { ok: false };
+    movements.push(...r.data.movements);
+    const next = r.data.nextCursor;
+    if (next === null || next === undefined || next === "") return { ok: true, movements };
+    if (typeof next !== "string" && typeof next !== "number") return { ok: false };
+    const c = String(next);
+    if (seen.has(c) || c === cursor) return { ok: false };
+    seen.add(c);
+    cursor = c;
+  }
+  return { ok: false };
 }
 
 // --- Idempotency: one key per submission. The same key is sent on every retry of the same body until it succeeds;
@@ -224,6 +274,8 @@ export const DSD_MESSAGES = Object.freeze({
   BAD_QUANTITY: "Quantities must be whole numbers from 1 to 10,000.",
   OVER_MAX: "One quantity is more than was delivered to this job.",
   NO_JOB: "Pick a job first.",
+  INVALID_JOB_ID: "This job can't be used for a delivery or return. Go back and pick the job again.",
+  RETURNED_UNKNOWN: "Couldn't check what's already been returned. Try again when you're online.",
   BARCODE_NOT_FOUND: "No item matches that barcode. Search by name or SKU instead.",
   LOOKUP_FAILED: "We couldn't look that up. Try again.",
   LOAD_FAILED: "We couldn't load this. Try again.",
