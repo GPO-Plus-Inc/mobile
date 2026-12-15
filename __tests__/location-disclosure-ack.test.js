@@ -334,7 +334,9 @@ describe("Security L-1: the acknowledgement is per user", () => {
     // already granted and this user answered Continue on the disclosure.
     // Security #65 D-2 adds a fourth call: a Continue on a clock-in disclosure while the signed-in user
     // changed still records the ack for the user the dialog was opened for, and tracks nothing.
-    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(4);
+    // Follow-up D-4 adds a fifth call: a Continue on a Settings disclosure while the signed-in user changed
+    // records the ack for the user the dialog was opened for, the same as clock-in.
+    expect(hook.split("recordLocationDisclosureAck(").length - 1).toBe(5);
     // The same call text appears earlier, in the background-already-granted branch; check the one in the
     // branch that requests background.
     const iClockInAck = hook.indexOf("await recordLocationDisclosureAck(clockInAckUserRef.current.id)", iBg);

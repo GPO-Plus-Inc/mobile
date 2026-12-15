@@ -318,8 +318,11 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
     }
   };
 
-  const ensureForegroundPermission = async () => {
+  // Security #65 D-3: isStale is the calling flow's user check; it runs right before the OS request, after
+  // the permission read. "stale" means no OS prompt was shown.
+  const ensureForegroundPermission = async (isStale = () => false) => {
     const fg = await readPermission(Location.getForegroundPermissionsAsync);
+    if (isStale()) return "stale";
     if (fg.status === "granted") return "granted";
     if (fg.status === "denied" && !fg.canAskAgain) return "blocked";
     const res = await Location.requestForegroundPermissionsAsync();
@@ -450,8 +453,8 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
             clockInAckUserRef.current = { id: ackUserId };
             clockInAckAfterContinueRef.current = true;
           }
-          const fg = await ensureForegroundPermission();
-          if (stale()) return false;
+          const fg = await ensureForegroundPermission(stale);
+          if (fg === "stale" || stale()) return false;
           if (fg !== "granted") {
             if (fg === "denied") alertForegroundRequired();
             return false;
@@ -491,15 +494,21 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
         // Security #53 N-2: the ack is saved for the user who was current when the dialog opened.
         const proceed =
           acked && fgNow.status === "granted" ? await showLocationDisclosure() : await ensureLocationDisclosure();
-        if (stale()) return false;
+        // Security #65 D-4: the user changed while the disclosure was open. A Continue records the
+        // acknowledgement for the user the dialog was opened for (Security #53 N-2), never the new user,
+        // and nothing goes on for the new user. Same as clock-in.
+        if (stale()) {
+          if (proceed) await recordLocationDisclosureAck(ackUserId);
+          return false;
+        }
         if (!proceed) {
           disclosureDeclinedRef.current = true;
           return false;
         }
         disclosureDeclinedRef.current = false;
       }
-      const fg = await ensureForegroundPermission();
-      if (stale()) return false;
+      const fg = await ensureForegroundPermission(stale);
+      if (fg === "stale" || stale()) return false;
       if (fg !== "granted") {
         alertForegroundRequired();
         return false;
@@ -511,6 +520,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       if (stale()) return false;
 
       const before = await readPermission(Location.getBackgroundPermissionsAsync);
+      if (stale()) return false; // Security #65 D-3: check right before the background OS request
       let backgroundStatus = before.status;
       if (backgroundStatus !== "granted" && !(backgroundStatus === "denied" && !before.canAskAgain)) {
         ({ status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync());

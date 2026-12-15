@@ -570,3 +570,189 @@ describe("Security #65 D-1: Settings disclosure rule", () => {
     h.unmount();
   });
 });
+
+// Follow-up to #65: QA D-3 (user check right before every OS permission request) and D-4 (Settings Continue
+// after a switch saves the acknowledgement for the user who opened the dialog).
+describe("Follow-up D-3: user switch during a permission read just before an OS request", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+
+  test("clock-in: switch to tech-2 while the foreground permission read is pending: no foreground OS prompt, nothing tracked", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "undetermined" }, bg: { status: "undetermined" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let reads = 0;
+    Location.getForegroundPermissionsAsync.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 1) await gate; // the read inside ensureForegroundPermission, after Continue
+      return { status: "undetermined", canAskAgain: true };
+    });
+    await act(async () => {
+      const btn = disclosures()[0][2].find((b) => b.text === "Continue");
+      btn.onPress();
+      await flush();
+    });
+    expect(reads).toBeGreaterThanOrEqual(1);
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await act(async () => { release(); await flush(60); });
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    h.unmount();
+  });
+
+  test("Settings: switch to tech-2 while the background permission read is pending: no background OS prompt", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "denied", canAskAgain: true } });
+    const h = mount(false);
+    await h.mount();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let reads = 0;
+    Location.getBackgroundPermissionsAsync.mockImplementation(async () => {
+      reads += 1;
+      if (reads === 2) await gate; // the read just before the Settings background request
+      return { status: "denied", canAskAgain: true };
+    });
+    await act(async () => { h.ref.v.requestPermissions(); await flush(); });
+    expect(disclosures()).toHaveLength(1);
+    await act(async () => {
+      const btn = disclosures()[0][2].find((b) => b.text === "Continue");
+      btn.onPress();
+      await flush();
+    });
+    expect(reads).toBeGreaterThanOrEqual(1);
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await act(async () => { release(); await flush(60); });
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    h.unmount();
+  });
+});
+
+describe("Follow-up D-4: Settings Continue after a user switch", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+
+  test("switch to tech-2 while the Settings disclosure is open, then Continue: ack saved for tech-1 only, nothing requested", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(false);
+    await h.mount();
+    await act(async () => { h.ref.v.requestPermissions(); await flush(); });
+    expect(disclosures()).toHaveLength(1);
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await answer("Continue");
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(true);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.requestBackgroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifRequest).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  test("switch while the Settings disclosure is open, then Not now: no ack saved for anyone", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(false);
+    await h.mount();
+    await act(async () => { h.ref.v.requestPermissions(); await flush(); });
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await answer("Not now");
+    expect(await hasLocationDisclosureAck("tech-1")).toBe(false);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(false);
+    h.unmount();
+  });
+});
+
+// Follow-up: dedicated tests for the six guards Security's mutants left unkilled on 2d7652c1.
+describe("Follow-up mutants: each D-2 guard is pinned by a test", () => {
+  const signIn = (id) => useAuthStore.getState().setAuth({ user: { id }, isAuthenticated: true });
+  const SecureStore = require("expo-secure-store");
+  const delayedAck = () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const orig = SecureStore.getItemAsync.getMockImplementation();
+    SecureStore.getItemAsync.mockImplementation(async (k) => { await gate; return orig(k); });
+    return { release: () => release(), restore: () => SecureStore.getItemAsync.mockImplementation(orig) };
+  };
+
+  test("post-ack-read check: tech-1 not acknowledged, switch to tech-2 during the ack read: the stale flow shows no disclosure of its own", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const d = delayedAck();
+    const h = mount(true);
+    await h.mount();
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await act(async () => { d.release(); await flush(60); });
+    d.restore();
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    await answer("Continue");
+    expect(disclosures()).toHaveLength(1);
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    expect(await hasLocationDisclosureAck("tech-2")).toBe(true);
+    h.unmount();
+  });
+
+  test("user-id check: switch to tech-2 and release the pending ack read before React runs the user-change effect", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const d = delayedAck();
+    const h = mount(true);
+    await h.mount();
+    signIn("tech-2"); // no act(): the effect that bumps the counter has not run yet
+    d.release();
+    await act(async () => { await flush(60); });
+    d.restore();
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
+    expect(h.ref.v.isTracking).toBe(false);
+    expect(disclosures()).toHaveLength(1);
+    h.unmount();
+  });
+
+  const observe = () => ({ disclosures: disclosures().length, watch: Location.watchPositionAsync.mock.calls.length, bg: Location.startLocationUpdatesAsync.mock.calls.length, notif: notifRequest.mock.calls.length, ackReads: SecureStore.getItemAsync.mock.calls.length });
+
+  test("counter check: tech-1 -> tech-2 -> tech-1 while the ack read is pending: the old flow is stale", async () => {
+    await saveLocationDisclosureAck("tech-1");
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const d = delayedAck();
+    const h = mount(true);
+    await h.mount();
+    await act(async () => { signIn("tech-2"); await flush(); });
+    await act(async () => { signIn("tech-1"); await flush(); });
+    await act(async () => { d.release(); await flush(60); });
+    d.restore();
+    // Tech-1 is current again and acknowledged, so the re-run tracks. The stale flow must not also
+    // carry on: exactly one watch and one background start.
+    // The stale flow stops before its own decision, so the acknowledgement is read twice: once by the
+    // stale flow and once by the re-run. A flow that wrongly carries on reads it once.
+    expect(observe()).toEqual({ disclosures: 0, watch: 1, bg: 1, notif: 1, ackReads: 2 });
+    h.unmount();
+  });
+
+  test("re-run after a switch: tech-1 not acknowledged, disclosure open, switch to tech-2: tech-2 gets a disclosure without any other event", async () => {
+    signIn("tech-1");
+    grants({ fg: { status: "granted" }, bg: { status: "granted" } });
+    const h = mount(true);
+    await h.mount();
+    expect(disclosures()).toHaveLength(1);
+    await act(async () => { signIn("tech-2"); await flush(60); });
+    await answer("Not now");
+    await act(async () => { await flush(60); });
+    expect(disclosures()).toHaveLength(2);
+    expect(Location.watchPositionAsync).not.toHaveBeenCalled();
+    await answer("Continue");
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
+});
+
+
