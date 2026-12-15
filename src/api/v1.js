@@ -8,6 +8,7 @@ import { getApiBaseUrl } from "./config";
 import { assertUrlAllowedForEnvironment, isAbsoluteHttpUrl, isSameApiOrigin } from "./environments";
 import { putUpload } from "./uploadPut";
 import { errorCodeOf } from "./errorCode";
+import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
 
 export { errorCodeOf };
 import {
@@ -67,6 +68,8 @@ function dayRange(from, to) {
 }
 
 const jid = (id) => encodeURIComponent(String(id));
+// DSD writes run a ledger transaction; allow more than the 8 s default before giving up (a retry reuses the key).
+const DSD_WRITE_TIMEOUT_MS = 20000;
 
 // details[].code: the mock says unknown_field, the real API still sends zod's
 // unrecognized_keys until Security maps it. Accept both as "unknown_field".
@@ -1100,6 +1103,47 @@ export function createV1Api(
         `/v1/jobs/${jid(jobId)}/line-items?lineItemId=${encodeURIComponent(lineItemId)}`,
         { ...opts, method: "DELETE" },
       ),
+    // --- DSD stock moves (stage only, behind bootstrap feature_flags.dsd; helpers and rules in api/dsd.js).
+    // Online only: these are never queued. The caller passes the submission's Idempotency-Key so every retry of
+    // the same body sends the same key (createSubmissionKeys). Bodies are rebuilt here with the validator's keys only.
+    dsdLoad: (body, { idempotencyKey } = {}) =>
+      call("/v1/dsd/loads", {
+        method: "POST",
+        body: buildLoadBody(body?.lines),
+        idempotencyKey,
+        timeout: DSD_WRITE_TIMEOUT_MS,
+      }),
+    dsdDeliver: (body, { idempotencyKey } = {}) =>
+      call("/v1/dsd/deliveries", {
+        method: "POST",
+        body: buildDeliveryBody(body?.jobId, body?.lines),
+        idempotencyKey,
+        timeout: DSD_WRITE_TIMEOUT_MS,
+      }),
+    dsdReturn: (body, { idempotencyKey } = {}) =>
+      call("/v1/dsd/returns", {
+        method: "POST",
+        body: buildReturnBody(body?.jobId, body?.lines),
+        idempotencyKey,
+        timeout: DSD_WRITE_TIMEOUT_MS,
+      }),
+    dsdSubmit(mode, body, opts = {}) {
+      if (mode === "load") return api.dsdLoad(body, opts);
+      if (mode === "deliver") return api.dsdDeliver(body, opts);
+      if (mode === "return") return api.dsdReturn(body, opts);
+      throw new Error("Unknown DSD mode");
+    },
+    // Read-only: the caller's own vehicle (or an office caller's default location) and the latest movements.
+    dsdStock: () => call("/v1/dsd/stock"),
+    dsdMovements: ({ jobId, type, limit = DSD_MOVEMENTS_LIMIT } = {}) => {
+      const q = new URLSearchParams();
+      if (jobId) q.set("jobId", String(jobId));
+      if (type) q.set("type", String(type));
+      q.set("limit", String(limit));
+      return call(`/v1/dsd/movements?${q}`);
+    },
+    // Delivered stock lines of a job (read-only; DSD return picks from these).
+    listDeliveryLines: (jobId) => call(`/v1/jobs/${jid(jobId)}/delivery-lines`),
     async lookupBarcode(barcode) {
       const r = await call(
         `/v1/inventory/barcode-lookup?barcode=${encodeURIComponent(barcode)}`,
