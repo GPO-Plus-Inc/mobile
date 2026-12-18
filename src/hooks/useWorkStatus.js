@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { v1 } from "@/api/v1";
 import { queryClockStatus, CLOCK_IN, sessionWithAttendance } from "@/utils/workSession";
 import { runClockAction, runWorkAction } from "@/utils/clockAttempt";
+import { formatDuration } from "@/utils/jobHelpers";
 
 // enabled=false for roles without attendance.clock: no clock/break calls are offered or made.
 export function useWorkStatus({ enabled = true } = {}) {
@@ -52,29 +53,14 @@ export function useWorkStatus({ enabled = true } = {}) {
     },
   });
 
-  const totalSecs = Math.max(
-    0,
-    Number(workStatusQuery.data?.totalSecondsToday) || 0,
-  );
-  const hours = Math.floor(totalSecs / 3600);
-  const minutes = Math.floor((totalSecs % 3600) / 60);
-  const timeToday = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
-
-  const lunchSecs = Math.max(
-    0,
-    Number(workStatusQuery.data?.lunchSecondsToday) || 0,
-  );
-  const lH = Math.floor(lunchSecs / 3600);
-  const lM = Math.floor((lunchSecs % 3600) / 60);
-  const lunchToday = lH > 0 ? `${lH}h ${lM}m` : `${lM}m`;
-
-  const restSecs = Math.max(
-    0,
-    Number(workStatusQuery.data?.restSecondsToday) || 0,
-  );
-  const rH = Math.floor(restSecs / 3600);
-  const rM = Math.floor((restSecs % 3600) / 60);
-  const restToday = rH > 0 ? `${rH}h ${rM}m` : `${rM}m`;
+  // Server totals are seconds. Flooring those to whole minutes made a short lunch or
+  // break read "0m" on the dashboard as well as in the history card.
+  const totalSecs = Math.max(0, Number(workStatusQuery.data?.totalSecondsToday) || 0);
+  const lunchSecs = Math.max(0, Number(workStatusQuery.data?.lunchSecondsToday) || 0);
+  const restSecs = Math.max(0, Number(workStatusQuery.data?.restSecondsToday) || 0);
+  const timeToday = formatDuration(totalSecs);
+  const lunchToday = formatDuration(lunchSecs);
+  const restToday = formatDuration(restSecs);
 
   const clockStatus = queryClockStatus(workStatusQuery);
   const isClockedIn = clockStatus === CLOCK_IN;

@@ -1,12 +1,13 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { History } from "lucide-react-native";
-import { formatDuration, formatTime } from "@/utils/jobHelpers";
+import { presentBreaksToday } from "@/utils/workBreaks";
 
 export function BreakHistoryCard({
   showBreakHistory,
   toggleBreakHistory,
   breaksToday,
 }) {
+  const rows = Array.isArray(breaksToday) ? breaksToday : [];
   return (
     <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
       <View
@@ -54,13 +55,13 @@ export function BreakHistoryCard({
         </View>
 
         {showBreakHistory ? (
-          breaksToday.length === 0 ? (
+          rows.length === 0 ? (
             <Text style={{ color: "#6B7280", marginTop: 8 }}>
               No breaks taken today.
             </Text>
           ) : (
             <View style={{ marginTop: 12, gap: 8 }}>
-              {breaksToday.map((b) => (
+              {presentBreaksToday(rows).map((b) => (
                 <View
                   key={b.id}
                   style={{
@@ -79,25 +80,21 @@ export function BreakHistoryCard({
                     }}
                   >
                     <Text style={{ fontWeight: "700", color: "#111827" }}>
-                      {b.break_type === "lunch" ? "Lunch" : "Break"}
+                      {b.label}
                     </Text>
                     <Text
                       style={{
-                        color: b.status === "active" ? "#F59E0B" : "#6B7280",
+                        color: b.active ? "#F59E0B" : "#6B7280",
                         fontWeight: "600",
                       }}
                     >
-                      {b.status === "active" ? "Active" : "Completed"}
+                      {b.statusLabel}
                     </Text>
                   </View>
                   <View style={{ flexDirection: "row", marginTop: 6 }}>
-                    <Text style={{ color: "#6B7280" }}>
-                      {formatTime(b.break_start)}
-                    </Text>
+                    <Text style={{ color: "#6B7280" }}>{b.startText}</Text>
                     <Text style={{ color: "#6B7280" }}> – </Text>
-                    <Text style={{ color: "#6B7280" }}>
-                      {b.break_end ? formatTime(b.break_end) : "—"}
-                    </Text>
+                    <Text style={{ color: "#6B7280" }}>{b.endText}</Text>
                   </View>
                   <Text
                     style={{
@@ -106,9 +103,7 @@ export function BreakHistoryCard({
                       fontWeight: "600",
                     }}
                   >
-                    {b.status === "active"
-                      ? "Running…"
-                      : formatDuration(b.total_duration)}
+                    {b.durationText}
                   </Text>
                 </View>
               ))}
