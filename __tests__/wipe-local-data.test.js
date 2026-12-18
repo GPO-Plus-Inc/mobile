@@ -90,7 +90,8 @@ describe("wipeLocalData: everything is cleared", () => {
   it("deletes only the app's own temp files referenced by the queue (not gallery or content URIs)", async () => {
     await wipeLocalData();
     const deleted = FileSystem.deleteAsync.mock.calls.map((c) => c[0]).sort();
-    expect(deleted).toEqual([`${CACHE}ImageManipulator/a.jpg`, `${CACHE}ImageManipulator/b.jpg`]);
+    // Security L-1 (signature sync r2): the signatures cache folder is also removed.
+    expect(deleted).toEqual([`${CACHE}ImageManipulator/a.jpg`, `${CACHE}ImageManipulator/b.jpg`, `${CACHE}signatures/`].sort());
     for (const c of FileSystem.deleteAsync.mock.calls) expect(c[1]).toEqual({ idempotent: true });
   });
   it("collectQueuedFileUris de-duplicates and ignores junk", () => {
@@ -130,7 +131,8 @@ describe("wipeLocalData: best-effort on partial failure", () => {
   it("a file that cannot be deleted does not stop the other files or the wipe", async () => {
     FileSystem.deleteAsync.mockRejectedValueOnce(new Error("EBUSY"));
     const r = await wipeLocalData();
-    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(2);
+    // +1: the signatures cache folder (Security L-1, signature sync r2).
+    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(3);
     expect(r.failed).toEqual(["queuedFiles"]);
     expect(await AsyncStorage.getAllKeys()).toEqual([]);
   });

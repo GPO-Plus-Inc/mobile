@@ -15,22 +15,10 @@ import {
 } from "@/utils/signatureFile";
 import { notifyServerRefresh } from "@/utils/syncRefresh";
 
-// Fixed user text only: never a server message or an exception message.
-export const SIGNATURE_SAVED_TITLE = "Success";
-export const SIGNATURE_SAVED_MESSAGE = "Customer signature saved successfully!";
-export const SIGNATURE_FAILED_TITLE = "Signature not saved";
-export const SIGNATURE_FAILED_MESSAGE =
-  "The signature couldn't be saved. Please try again.";
-export const SIGNATURE_INVALID_MESSAGE =
-  "The signature couldn't be read. Please clear it and sign again.";
-export const SIGNATURE_REJECTED_MESSAGE =
-  "The server didn't accept this signature. Please try again.";
-export const SIGNATURE_STORAGE_MESSAGE =
-  "The signature couldn't be saved on this phone. Please try again.";
-
 // An upload/confirm result that failed without an HTTP answer (status 0) is a connectivity failure.
 function resultIsNetwork(result) {
-  return Boolean(result) && (result.status === 0 || result.status == null) && result.network === true;
+  // uploadJobFile marks a presign network failure / timeout with network: true and status 0.
+  return Boolean(result) && (result.network === true || result.status === 0);
 }
 
 class SignatureStepError extends Error {
@@ -187,3 +175,20 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
     closeSignatureModal,
   };
 }
+
+// Fixed user text only: never a server message or an exception message.
+export const SIGNATURE_SAVED_TITLE = "Success";
+export const SIGNATURE_SAVED_MESSAGE = "Customer signature saved successfully!";
+export const SIGNATURE_FAILED_TITLE = "Signature not saved";
+export const SIGNATURE_FAILED_MESSAGE =
+  "The signature couldn't be saved. Please try again.";
+export const SIGNATURE_INVALID_MESSAGE =
+  "The signature couldn't be read. Please clear it and sign again.";
+export const SIGNATURE_REJECTED_MESSAGE =
+  "The server didn't accept this signature. Please try again.";
+export const SIGNATURE_STORAGE_MESSAGE =
+  "The signature couldn't be saved on this phone. Please try again.";
+
+// QA M-1: the module-load smoke test reads `default ?? first export`; export the hook as default
+// so it is found regardless of the alphabetical order of the named exports.
+export default useSignatureCapture;

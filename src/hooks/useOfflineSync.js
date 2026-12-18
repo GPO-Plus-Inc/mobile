@@ -54,7 +54,6 @@ import {
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
 
-export const SYNC_REFRESH_FAILED_MESSAGE = "Changes were sent, but the latest data couldn't be loaded. Try Sync Now again.";
 
 
 // F2: identity of the signed-in user, from the session profile (/v1/me).
@@ -358,7 +357,9 @@ export function useOfflineSync() {
     prepareSignature: async (data) => {
       if (data.uri && !/^(data|blob):/i.test(data.uri) && (await signatureFileExists(data.uri))) return data.uri;
       const raw = data.dataUrl || data.base64 || (typeof data.uri === "string" && /^data:/i.test(data.uri) ? data.uri : null);
-      if (!raw) throw new LocalFileError("Queued signature file is missing");
+      // QA L-1: no data URL / base64 and the cache file is gone: unrecoverable, drop it
+      // (422 -> dropped with a sync issue) instead of retrying forever.
+      if (!raw) throw new LocalFileError("Queued signature file is missing", { invalid: true });
       const file = await writeSignatureFile(raw);
       data.uri = file.uri;
       data.signatureFileOwned = true;
@@ -708,3 +709,7 @@ export function useOfflineSync() {
   };
 }
 
+export const SYNC_REFRESH_FAILED_MESSAGE = "Changes were sent, but the latest data couldn't be loaded. Try Sync Now again.";
+
+// QA M-1: the module-load smoke test reads `default ?? first export`; export the hook as default.
+export default useOfflineSync;

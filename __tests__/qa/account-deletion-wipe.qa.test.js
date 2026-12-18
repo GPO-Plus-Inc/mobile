@@ -148,7 +148,8 @@ describe("QA 0024 (4) only the app's own files are deleted, and nothing outside 
   test("deleteAsync is called only for file:// URIs under cacheDirectory/documentDirectory, with idempotent:true", async () => {
     await wipeLocalData();
     const deleted = FileSystem.deleteAsync.mock.calls.map((c) => c[0]).sort();
-    expect(deleted).toEqual([`${CACHE}ImageManipulator/a.jpg`, `${DOCS}photos/b.jpg`].sort());
+    // + signatures cache folder (Security L-1, signature sync r2).
+    expect(deleted).toEqual([`${CACHE}ImageManipulator/a.jpg`, `${DOCS}photos/b.jpg`, `${CACHE}signatures/`].sort());
     for (const c of FileSystem.deleteAsync.mock.calls) expect(c[1]).toEqual({ idempotent: true });
     for (const bad of ["content://", "/storage/emulated/0", "other.app", "cache-evil", "https:", "data:"]) expect(deleted.join("|")).not.toContain(bad);
   });
@@ -211,7 +212,8 @@ describe("QA 0024 (4) best effort: one step failing never stops the rest", () =>
   test("one unreadable file does not stop the others; a corrupt queue does not block the storage wipe", async () => {
     FileSystem.deleteAsync.mockRejectedValueOnce(new Error("EBUSY"));
     let r = await wipeLocalData();
-    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(2);
+    // +1: the signatures cache folder (Security L-1, signature sync r2).
+    expect(FileSystem.deleteAsync).toHaveBeenCalledTimes(3);
     expect(r.failed).toEqual(["queuedFiles"]);
     await seed(); await AsyncStorage.setItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS, "{not json");
     r = await wipeLocalData();

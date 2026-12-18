@@ -886,13 +886,29 @@ export function createV1Api(
           : validatePhoto({ size: blob.size, contentType });
       if (bad) return { ok: false, error: bad };
       if (purpose !== "signature") contentType = normalizePhotoType(contentType);
-      const grant = await api.presignUpload(jobId, {
-        contentType,
-        byteSize: blob.size,
-        purpose,
-      });
+      let grant;
+      try {
+        grant = await api.presignUpload(jobId, {
+          contentType,
+          byteSize: blob.size,
+          purpose,
+        });
+      } catch (error) {
+        // Network failure or timeout: no HTTP answer. Mark it so callers can queue offline.
+        return {
+          ok: false,
+          status: 0,
+          network: true,
+          error: "Upload was refused",
+        };
+      }
       if (!grant.ok)
-        return { ok: false, error: grant.data.error || "Upload was refused" };
+        return {
+          ok: false,
+          status: grant.status,
+          ...(grant.status === 0 ? { network: true } : {}),
+          error: grant.data?.error || "Upload was refused",
+        };
       const {
         upload_url,
         method = "PUT",

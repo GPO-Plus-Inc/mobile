@@ -362,3 +362,65 @@ describe("job detail / service report refresh", () => {
     void d;
   });
 });
+
+// ---- r2: QA M-3, QA L-1, Security L-1 ----
+describe("r2 M-3: presign network failure", () => {
+  test("uploadJobFile marks a thrown presign network failure as network (status 0)", async () => {
+    const { createV1Api } = jest.requireActual("../src/api/v1");
+    const api = createV1Api(async () => { throw new TypeError("Network request failed"); });
+    const r = await api.uploadJobFile("j1", { blob: { size: 70 }, contentType: "image/png", purpose: "signature" }, jest.fn());
+    expect(r).toMatchObject({ ok: false, status: 0, network: true });
+  });
+  test("uploadJobFile passes a 4xx presign refusal through with its status, not network", async () => {
+    const { createV1Api } = jest.requireActual("../src/api/v1");
+    const api = createV1Api(async () => ({ ok: false, status: 415, text: async () => JSON.stringify({ error: "no" }), headers: { get: () => null } }));
+    const r = await api.uploadJobFile("j1", { blob: { size: 70 }, contentType: "image/png", purpose: "signature" }, jest.fn());
+    expect(r.ok).toBe(false);
+    expect(r.network).toBeUndefined();
+  });
+  test("presign network failure while saving a signature queues it offline, no server-rejection message", async () => {
+    v1.uploadJobFile.mockImplementationOnce(async () => ({ ok: false, status: 0, network: true, error: "Upload was refused" }));
+    const { h, queue } = sigHook();
+    await act(async () => { await h.current.handleSignature(DATA_URL); });
+    expect(queue).toHaveBeenCalledWith(expect.objectContaining({ jobId: "j1", dataUrl: DATA_URL }));
+    const t = alertTexts().join("\n");
+    expect(t).toContain(SAVED_OFFLINE_MESSAGE);
+    expect(t).not.toContain("The server didn't accept this signature");
+  });
+  test("a presign 4xx refusal is still reported as rejected and not queued", async () => {
+    v1.uploadJobFile.mockImplementationOnce(async () => ({ ok: false, status: 415, error: "x" }));
+    const { h, queue } = sigHook();
+    await act(async () => { await h.current.handleSignature(DATA_URL); });
+    expect(queue).not.toHaveBeenCalled();
+    expect(alertTexts().join("\n")).toContain("The server didn't accept this signature");
+  });
+});
+
+describe("r2 QA L-1: unrecoverable queued signature is dropped", () => {
+  test("queued signature with only a missing cache file and no data URL is dropped, pending 0", async () => {
+    const owner = { user_id: "uA", org_id: "org1" };
+    const op = { ...createOperation({ type: "signature_upload", data: { jobId: "j1", uri: `${signatureDir()}signature-gone.png`, signatureFileOwned: true } }, Date.now(), owner) };
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([op]));
+    const h = await mountAsync(() => useOfflineSync());
+    await act(async () => { await h.current.forceSync(); });
+    expect(await stored()).toHaveLength(0);
+    expect(h.current.pendingCount).toBe(0);
+    expect(v1.presignUpload).not.toHaveBeenCalled();
+    expect(h.current.syncIssues.length).toBeGreaterThan(0);
+  });
+});
+
+describe("r2 Security L-1: signature cache cleanup", () => {
+  test("a failed write removes the partial file", async () => {
+    const { writeSignatureFile } = require("../src/utils/signatureFile");
+    FileSystem.writeAsStringAsync.mockImplementationOnce(async (uri) => { mockFiles.set(uri, "partial"); throw new Error("ENOSPC"); });
+    await expect(writeSignatureFile(DATA_URL)).rejects.toMatchObject({ local: true });
+    expect(mockFiles.size).toBe(0);
+    expect(FileSystem.deleteAsync).toHaveBeenCalled();
+  });
+  test("deleteQueuedFiles removes the whole signatures cache folder even with an empty queue", async () => {
+    const { deleteQueuedFiles } = require("../src/utils/wipeLocalData");
+    await deleteQueuedFiles();
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(signatureDir(), { idempotent: true });
+  });
+});

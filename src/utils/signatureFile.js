@@ -59,6 +59,10 @@ export async function writeSignatureFile(raw, fs = FileSystem) {
     }
     await fs.writeAsStringAsync(uri, base64, { encoding: fs.EncodingType?.Base64 || "base64" });
   } catch {
+    // Security L-1: remove a partial file left by a failed write.
+    try {
+      await fs.deleteAsync(uri, { idempotent: true });
+    } catch {}
     throw new LocalFileError("The signature could not be saved on this phone");
   }
   return { uri, size: parsed.bytes.length, base64 };
@@ -94,5 +98,18 @@ export async function blobFromFileUri(uri, fetchImpl = (...a) => fetch(...a)) {
     return await res.blob();
   } catch {
     throw new LocalFileError("The file could not be read on this phone");
+  }
+}
+
+// Security L-1: remove the whole signatures cache folder (sign-out / account deletion),
+// including files no queued item references any more. Never throws.
+export async function deleteSignatureCacheDir(fs = FileSystem) {
+  const dir = signatureDir(fs);
+  if (!dir) return false;
+  try {
+    await fs.deleteAsync(dir, { idempotent: true });
+    return true;
+  } catch {
+    return false;
   }
 }

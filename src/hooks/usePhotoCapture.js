@@ -64,6 +64,10 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
             purpose,
           });
           if (!uploadResult.ok) {
+            // Presign network failure / timeout (no HTTP answer): keep the old thrown-network
+            // behavior so the photo is queued offline instead of shown as refused.
+            if (uploadResult.network === true || uploadResult.status === 0)
+              throw new TypeError("Network request failed");
             throw new Error(uploadResult.error);
           }
           const response = await v1.createAttachment(job.id, {
