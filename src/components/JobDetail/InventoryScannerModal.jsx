@@ -28,6 +28,7 @@ import {
   Check,
 } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export function InventoryScannerModal({
   visible,
@@ -37,6 +38,12 @@ export function InventoryScannerModal({
   onMultipleItemsAdded, // New callback for adding multiple items
   scanning = false,
 }) {
+  // MQA-18: Android draws this modal edge to edge, so a fixed 20dp bottom padding left the
+  // "Add N Items to Job" button under the system navigation bar. Use the real bottom inset.
+  const insets = useSafeAreaInsets();
+  const footerPaddingBottom =
+    Platform.OS === "ios" ? 34 : Math.max(insets.bottom, 16) + 12;
+
   const [barcodeInput, setBarcodeInput] = useState("");
   const [connectionStatus, setConnectionStatus] = useState("ready");
   const [manualEntry, setManualEntry] = useState(false);
@@ -670,7 +677,7 @@ export function InventoryScannerModal({
                   backgroundColor: "white",
                   paddingHorizontal: 20,
                   paddingTop: 16,
-                  paddingBottom: Platform.OS === "ios" ? 34 : 20,
+                  paddingBottom: footerPaddingBottom,
                   borderTopWidth: 1,
                   borderTopColor: "#E5E7EB",
                 }}
@@ -1235,7 +1242,7 @@ export function InventoryScannerModal({
                 backgroundColor: "white",
                 paddingHorizontal: 20,
                 paddingTop: 16,
-                paddingBottom: Platform.OS === "ios" ? 34 : 20,
+                paddingBottom: footerPaddingBottom,
                 borderTopWidth: 1,
                 borderTopColor: "#E5E7EB",
               }}

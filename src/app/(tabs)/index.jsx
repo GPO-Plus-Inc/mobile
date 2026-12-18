@@ -7,6 +7,9 @@ import { useJobs } from "@/hooks/useJobs";
 import { Header } from "@/components/JobsScreen/Header";
 import { JobsList } from "@/components/JobsScreen/JobsList";
 import useBranding from "@/utils/useBranding";
+import { OfflineBanner } from "@/components/OfflineBanner";
+import { useIsOffline } from "@/hooks/useNetworkState";
+import { usePendingSyncCount } from "@/hooks/usePendingSyncCount";
 
 export default function JobsScreen() {
   const insets = useSafeAreaInsets();
@@ -15,9 +18,23 @@ export default function JobsScreen() {
 
   const { workStatusQuery } = useWorkStatus();
 
-  const { jobs, loading, refreshing, onRefresh } = useJobs(user);
+  const {
+    jobs,
+    loading,
+    refreshing,
+    onRefresh,
+    loadMore,
+    hasMore,
+    loadingMore,
+    lastUpdated,
+    fromCache,
+  } = useJobs(user);
+  const offline = useIsOffline();
+  const pendingCount = usePendingSyncCount();
 
-  if (userLoading || loading || workStatusQuery.isLoading) {
+  const isBootLoading = userLoading || loading; // don't block on workStatusQuery
+
+  if (isBootLoading) {
     return (
       <View
         style={{ flex: 1, backgroundColor: "#F9FAFB", paddingTop: insets.top }}
@@ -37,12 +54,17 @@ export default function JobsScreen() {
       <StatusBar style="dark" />
 
       <Header userName={user?.name} insets={insets} />
+      <OfflineBanner offline={offline} fromCache={fromCache} lastUpdated={lastUpdated} pendingCount={pendingCount} />
 
       <JobsList
         jobs={jobs}
-        refreshing={refreshing}
+        refreshing={refreshing || workStatusQuery.isFetching}
         onRefresh={onRefresh}
         insets={insets}
+        accent={accent}
+        hasMore={hasMore}
+        onLoadMore={loadMore}
+        loadingMore={loadingMore}
       />
     </View>
   );

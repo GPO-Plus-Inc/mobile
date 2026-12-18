@@ -1,4 +1,5 @@
 import { View, Text, TouchableOpacity, Linking } from "react-native";
+import { router } from "expo-router";
 import {
   Calendar,
   MapPin,
@@ -15,9 +16,22 @@ export function NextJobCard({ nextJob }) {
     Linking.openURL(url).catch((e) => console.error("Failed to open maps", e));
   };
 
+  // MQA-10: the whole card opens the job, the same way a job list card does.
+  const canOpen = !!nextJob && nextJob.id != null && String(nextJob.id) !== "";
+  const openJob = () => {
+    if (!canOpen) return;
+    router.push(`/(tabs)/job/${nextJob.id}`);
+  };
+
   return (
     <View style={{ paddingHorizontal: 16, marginTop: 12 }}>
-      <View
+      <TouchableOpacity
+        testID="next-job-card"
+        accessibilityRole={canOpen ? "button" : undefined}
+        accessibilityLabel={canOpen ? `Open next job: ${nextJob.title || ""}`.trim() : undefined}
+        activeOpacity={canOpen ? 0.7 : 1}
+        disabled={!canOpen}
+        onPress={openJob}
         style={{
           backgroundColor: "#FFFFFF",
           borderRadius: 16,
@@ -110,7 +124,7 @@ export function NextJobCard({ nextJob }) {
             )}
           </View>
         )}
-      </View>
+      </TouchableOpacity>
     </View>
   );
 }
