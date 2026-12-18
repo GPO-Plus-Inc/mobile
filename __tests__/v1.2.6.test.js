@@ -64,7 +64,8 @@ describe("v1.2.3 413/415 by purpose", () => {
   ])("presign %i shows the server text: %s", async (status, message) => {
     const { api } = fakeApi(() => ({ status, json: { error: { code: "X", message } } }));
     const up = await api.uploadJobFile("j1", { blob: { size: 10 }, contentType: "image/png", purpose: "signature" }, jest.fn());
-    expect(up).toEqual({ ok: false, error: message });
+    // r3: a refused presign now carries its HTTP status (signature sync M-3).
+    expect(up).toEqual({ ok: false, status, error: message });
     expect(classify({ ok: false, status })).toBe("drop");
   });
   it("Attachment.exif_stripped passes through getJob", async () => {

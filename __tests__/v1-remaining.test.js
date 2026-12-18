@@ -187,7 +187,9 @@ describe("offline capture", () => {
     }
   });
   it("isNetworkError", () => {
-    expect(isNetworkError(new TypeError("x"))).toBe(true);
+    // Updated for the signature fix: a TypeError that is not a network failure is a local error.
+    expect(isNetworkError(new TypeError("x"))).toBe(false);
+    expect(isNetworkError(new TypeError("Network request failed"))).toBe(true);
     expect(isNetworkError(new Error("Network request failed"))).toBe(true);
     expect(isNetworkError(new Error("Signatures must be PNG."))).toBe(false);
   });

@@ -88,9 +88,17 @@ async function clearImageCaches() {
 // Per-file failures are collected and reported as one failed step after all
 // files were tried.
 export async function deleteQueuedFiles() {
-  const raw = await AsyncStorage.getItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS);
-  if (!raw) return;
-  await deleteFilesForOps(JSON.parse(raw));
+  try {
+    const raw = await AsyncStorage.getItem(OFFLINE_STORAGE_KEYS.PENDING_OPERATIONS);
+    if (raw) await deleteFilesForOps(JSON.parse(raw));
+  } finally {
+    // Security L-1: the signatures cache folder goes on every sign-out / account deletion,
+    // even when the queue is empty. Best-effort; never fails the step by itself.
+    try {
+      const { deleteSignatureCacheDir } = require("@/utils/signatureFile");
+      await deleteSignatureCacheDir();
+    } catch {}
+  }
 }
 
 // Deletes the app-owned local files (queued photos) that the given queued ops

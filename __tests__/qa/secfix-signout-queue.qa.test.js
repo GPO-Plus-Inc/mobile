@@ -120,7 +120,8 @@ describe("QA 0031 (A) sign-out: queue dropped unless a deletion is pending", () 
     await putQueue(files.map((uri, i) => LEGACY("photo_upload", { jobId: "j1", uri }, { id: `p${i}`, owner: { user_id: "uA", org_id: "org1" } })));
     await act(async () => { await clearUserDataOnSignOut(); });
     const deleted = FileSystem.deleteAsync.mock.calls.map((c) => c[0]).sort();
-    expect(deleted).toEqual([`${CACHE}ImageManipulator/ok.jpg`, `${DOCS}photos/ok2.jpg`].sort());
+    // + signatures cache folder (Security L-1, signature sync r2).
+    expect(deleted).toEqual([`${CACHE}ImageManipulator/ok.jpg`, `${DOCS}photos/ok2.jpg`, `${CACHE}signatures/`].sort());
     expect(await AsyncStorage.getItem(QUEUE_KEY)).toBeNull();
   });
 

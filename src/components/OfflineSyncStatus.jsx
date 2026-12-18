@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { View, Text, TouchableOpacity, Alert } from "react-native";
+import { SYNC_REFRESH_FAILED_MESSAGE as SYNC_REFRESH_FAILED } from "@/hooks/useOfflineSync";
 import { syncIssueMessage, syncIssueTitle, isSyncNote, syncNoteMessage } from "@/api/offlineQueueStore";
 import {
   Wifi,
@@ -34,6 +36,24 @@ export function OfflineSyncStatus({
     if (diffMinutes < 60) return `${diffMinutes}m ago`;
     if (diffMinutes < 1440) return `${Math.floor(diffMinutes / 60)}h ago`;
     return time.toLocaleDateString();
+  };
+
+  const [syncResult, setSyncResult] = useState(null);
+  // Sync Now = full bidirectional sync. Show fixed-copy result text.
+  const handleSyncNow = async () => {
+    setSyncResult(null);
+    if (typeof onForceSync !== "function") return;
+    let r;
+    try {
+      r = await onForceSync();
+    } catch {
+      r = null;
+    }
+    if (!r || r.offline) return; // offline: forceSync already showed its own message
+    if (!r.ok) setSyncResult(SYNC_REFRESH_FAILED);
+    else if (r.pending > 0)
+      setSyncResult(`${r.pending} ${r.pending === 1 ? "item is" : "items are"} still waiting to sync. It will try again automatically.`);
+    else setSyncResult("Sync complete. Your data is up to date.");
   };
 
   const handleClearData = () => {
@@ -237,7 +257,7 @@ export function OfflineSyncStatus({
       {/* Action Buttons */}
       <View style={{ flexDirection: "row", gap: 12 }}>
         <TouchableOpacity
-          onPress={onForceSync}
+          onPress={handleSyncNow}
           disabled={isSyncing || !isOnline}
           style={{
             flex: 1,
@@ -290,6 +310,11 @@ export function OfflineSyncStatus({
           </Text>
         </TouchableOpacity>
       </View>
+      {syncResult && !isSyncing ? (
+        <Text testID="sync-result" style={{ fontSize: 13, color: "#374151", marginTop: 10 }}>
+          {syncResult}
+        </Text>
+      ) : null}
 
       {/* Pending Operations Detail */}
       {pendingCount > 0 && (

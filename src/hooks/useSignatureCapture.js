@@ -7,12 +7,39 @@ import {
   queueSignatureOffline,
   SAVED_OFFLINE_MESSAGE,
 } from "@/utils/offlineCapture";
+import {
+  writeSignatureFile,
+  deleteSignatureFile,
+  blobFromFileUri,
+  isLocalFileError,
+} from "@/utils/signatureFile";
+import { notifyServerRefresh } from "@/utils/syncRefresh";
+
+// An upload/confirm result that failed without an HTTP answer (status 0) is a connectivity failure.
+function resultIsNetwork(result) {
+  // uploadJobFile marks a presign network failure / timeout with network: true and status 0.
+  return Boolean(result) && (result.network === true || result.status === 0);
+}
+
+class SignatureStepError extends Error {
+  constructor(message, { status, network = false } = {}) {
+    super(message);
+    this.name = "SignatureStepError";
+    this.status = status;
+    this.network = network;
+  }
+}
 
 // offline: { isOnline, queueSignatureUpload } from useOfflineSync.
 export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [savingSignature, setSavingSignature] = useState(false);
+
+  const closeAndReset = () => {
+    setShowSignatureModal(false);
+    setCustomerName("");
+  };
 
   const handleSignature = async (signatureDataUrl) => {
     if (!customerName.trim()) {
@@ -21,65 +48,110 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
     }
 
     setSavingSignature(true);
+    const signerName = customerName.trim();
+    let fileUri = null;
+    let queued = false;
 
     try {
       // Real PNG, 1 MB or less; rejected here before any upload.
-      const { bytes } = pngDataUrlFromBase64(signatureDataUrl);
-      const saveForLater = async () => {
-        const queued = await queueSignatureOffline(offline.queueSignatureUpload, {
+      let bytes;
+      try {
+        ({ bytes } = pngDataUrlFromBase64(signatureDataUrl));
+      } catch {
+        Alert.alert(SIGNATURE_FAILED_TITLE, SIGNATURE_INVALID_MESSAGE);
+        return;
+      }
+      const queueForLater = async () => {
+        // The queued item keeps the data URL (small, <= 1 MB, survives cache eviction);
+        // the sync drain writes it to a cache file before uploading.
+        const q = await queueSignatureOffline(offline.queueSignatureUpload, {
           jobId: job.id,
           dataUrl: signatureDataUrl,
-          signerName: customerName.trim(),
+          signerName,
         });
-        if (!queued.ok) throw new Error(queued.error);
-        setShowSignatureModal(false);
-        setCustomerName("");
+        if (!q.ok) throw new SignatureStepError("queue refused", { status: 422 });
+        queued = true;
+        closeAndReset();
         Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
       };
       if (offline.isOnline === false && offline.queueSignatureUpload) {
-        await saveForLater();
+        await queueForLater();
         return;
       }
-      const blob = await (await fetch(signatureDataUrl)).blob();
-      const sizeError = validateSignature({ size: blob.size, bytes });
-      if (sizeError) throw new Error(sizeError);
-      const uploadResult = await v1.uploadJobFile(job.id, {
-        blob,
-        contentType: "image/png",
-        purpose: "signature",
-      });
+
+      // Android-safe: write the PNG to a cache file and read it back from file://.
+      // Never fetch(dataUrl): Android reports that local read as "Network request failed".
+      const file = await writeSignatureFile(signatureDataUrl);
+      fileUri = file.uri;
+      const blob = await blobFromFileUri(fileUri);
+      const sizeError = validateSignature({ size: blob.size || bytes.length, bytes });
+      if (sizeError) throw new SignatureStepError("invalid", { status: 422 });
+
+      let uploadResult;
+      try {
+        uploadResult = await v1.uploadJobFile(job.id, {
+          blob,
+          contentType: "image/png",
+          purpose: "signature",
+        });
+      } catch (e) {
+        if (isNetworkError(e)) throw e;
+        throw new SignatureStepError("upload failed", { status: e?.status });
+      }
       if (!uploadResult.ok) {
-        throw new Error(uploadResult.error);
+        if (resultIsNetwork(uploadResult)) throw new TypeError("Network request failed");
+        throw new SignatureStepError("upload refused", { status: uploadResult.status || 400 });
       }
-      const response = await v1.createSignature(job.id, {
-        storage_key: uploadResult.storageKey,
-        ...(uploadResult.storageKey ? {} : { signature_url: uploadResult.url }),
-        signer_name: customerName.trim(),
-      });
+      let response;
+      try {
+        response = await v1.createSignature(job.id, {
+          storage_key: uploadResult.storageKey,
+          ...(uploadResult.storageKey ? {} : { signature_url: uploadResult.url }),
+          signer_name: signerName,
+        });
+      } catch (e) {
+        if (isNetworkError(e)) throw e;
+        throw new SignatureStepError("save failed", { status: e?.status });
+      }
       if (!response.ok) {
-        throw new Error(response.data?.error || "Failed to save signature");
+        if (response.status === 0) throw new TypeError("Network request failed");
+        throw new SignatureStepError("save refused", { status: response.status });
       }
-      setShowSignatureModal(false);
-      setCustomerName("");
+      closeAndReset();
+      // Refresh this job (signature list) and any other mounted job views.
       await fetchJobDetail();
-      Alert.alert("Success", "Customer signature saved successfully!");
+      notifyServerRefresh({ jobId: job.id, reason: "signature" });
+      Alert.alert(SIGNATURE_SAVED_TITLE, SIGNATURE_SAVED_MESSAGE);
     } catch (error) {
-      if (isNetworkError(error) && offline.queueSignatureUpload) {
+      if (!queued && isNetworkError(error) && offline.queueSignatureUpload) {
         try {
-          await queueSignatureOffline(offline.queueSignatureUpload, {
+          const q = await queueSignatureOffline(offline.queueSignatureUpload, {
             jobId: job.id,
             dataUrl: signatureDataUrl,
-            signerName: customerName.trim(),
+            signerName,
           });
-          setShowSignatureModal(false);
-          setCustomerName("");
-          Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
-          return;
+          if (q.ok) {
+            closeAndReset();
+            Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
+            return;
+          }
         } catch {}
       }
-      console.error("Failed to save signature:", error);
-      Alert.alert("Error", `Failed to save signature: ${error.message}`);
+      console.error("Failed to save signature");
+      if (isLocalFileError(error)) {
+        Alert.alert(
+          SIGNATURE_FAILED_TITLE,
+          error.invalid ? SIGNATURE_INVALID_MESSAGE : SIGNATURE_STORAGE_MESSAGE,
+        );
+      } else if (error instanceof SignatureStepError && error.status >= 400 && error.status < 500) {
+        Alert.alert(SIGNATURE_FAILED_TITLE, SIGNATURE_REJECTED_MESSAGE);
+      } else {
+        Alert.alert(SIGNATURE_FAILED_TITLE, SIGNATURE_FAILED_MESSAGE);
+      }
     } finally {
+      // The online path's cache file is temporary: remove it once the attempt is over.
+      // Queued items never reference it (they keep the data URL).
+      if (fileUri) await deleteSignatureFile(fileUri);
       setSavingSignature(false);
     }
   };
@@ -90,8 +162,7 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
   };
 
   const closeSignatureModal = () => {
-    setShowSignatureModal(false);
-    setCustomerName("");
+    closeAndReset();
   };
 
   return {
@@ -104,3 +175,20 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
     closeSignatureModal,
   };
 }
+
+// Fixed user text only: never a server message or an exception message.
+export const SIGNATURE_SAVED_TITLE = "Success";
+export const SIGNATURE_SAVED_MESSAGE = "Customer signature saved successfully!";
+export const SIGNATURE_FAILED_TITLE = "Signature not saved";
+export const SIGNATURE_FAILED_MESSAGE =
+  "The signature couldn't be saved. Please try again.";
+export const SIGNATURE_INVALID_MESSAGE =
+  "The signature couldn't be read. Please clear it and sign again.";
+export const SIGNATURE_REJECTED_MESSAGE =
+  "The server didn't accept this signature. Please try again.";
+export const SIGNATURE_STORAGE_MESSAGE =
+  "The signature couldn't be saved on this phone. Please try again.";
+
+// QA M-1: the module-load smoke test reads `default ?? first export`; export the hook as default
+// so it is found regardless of the alphabetical order of the named exports.
+export default useSignatureCapture;

@@ -4,15 +4,27 @@ import { validatePhoto, validateSignature, pngDataUrlFromBase64 } from "./upload
 
 export const SAVED_OFFLINE_MESSAGE = "Saved. It will upload when you're back online.";
 
+// Only a real connectivity failure (the request never got an answer from the API or the
+// storage host) counts as offline. Local problems are never "offline":
+//  - LocalFileError (signature/photo file could not be written or read on the phone)
+//  - errors tagged local/invalid, or carrying an HTTP status (the server answered)
+//  - validation messages and bad data:/blob: reads.
+const NETWORK_MESSAGE =
+  /network request failed|failed to fetch|network error|timeout|timed out|unable to resolve host|connection (refused|reset|abort)|internet connection appears to be offline|could not connect/i;
+
 export function isNetworkError(error) {
   if (!error) return false;
+  if (error.local === true || error.invalid === true) return false;
+  if (typeof error.status === "number" && error.status > 0) return false;
   if (error.name === "AbortError") return true;
-  return (
-    error instanceof TypeError ||
-    /network request failed|failed to fetch|network error|timeout|timed out/i.test(
-      String(error.message || ""),
-    )
-  );
+  const msg = String(error.message || "");
+  if (/^(data|blob):/i.test(String(error.url || ""))) return false;
+  if (error instanceof TypeError) {
+    // fetch() rejects with a TypeError for network failures; a TypeError without a
+    // network-looking message is a programming error, not connectivity.
+    return msg === "" || NETWORK_MESSAGE.test(msg) || /network/i.test(msg);
+  }
+  return NETWORK_MESSAGE.test(msg);
 }
 
 // Returns an error string or null after queueing the photo (already a JPEG).
