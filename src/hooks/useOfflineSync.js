@@ -45,6 +45,16 @@ import {
 import { setNetworkReachable, onNetworkChange } from "@/utils/networkState";
 import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { enqueueStatusAction, replayStatusQueue } from "@/utils/statusQueue";
+import {
+  writeSignatureFile,
+  deleteSignatureFile,
+  signatureFileExists,
+  blobFromFileUri,
+  LocalFileError,
+} from "@/utils/signatureFile";
+import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
+
+export const SYNC_REFRESH_FAILED_MESSAGE = "Changes were sent, but the latest data couldn't be loaded. Try Sync Now again.";
 
 
 // F2: identity of the signed-in user, from the session profile (/v1/me).
@@ -328,10 +338,31 @@ export function useOfflineSync() {
 
   const syncDeps = {
     now: () => Date.now(),
-    // Queued photos and signatures keep a local uri (or data URL), read at replay time.
+    // Queued photos keep a local file uri, read at replay time.
+    // Queued signatures: prepareSignature (below) makes data.uri a cache file first, including
+    // for items queued by older builds that hold a data: URL or raw base64. A data: URL is never
+    // passed to fetch(): Android reports that local read as "Network request failed".
     readBlob: async (data) => {
       const source = data.uri || data.dataUrl || data.base64;
-      return (await fetch(source)).blob();
+      if (typeof source !== "string" || /^(data|blob):/i.test(source) || (!data.uri && (data.dataUrl || data.base64))) {
+        // Signature without a usable file (prepareSignature missing or failed): make one now.
+        const raw = data.dataUrl || data.base64 || source;
+        const file = await writeSignatureFile(raw);
+        data.uri = file.uri;
+        data.signatureFileOwned = true;
+      }
+      return blobFromFileUri(data.uri || source);
+    },
+    // Ensures a queued signature has a readable cache file. Keeps the data URL until the upload
+    // is confirmed, so a cache eviction between runs can be repaired on the next run.
+    prepareSignature: async (data) => {
+      if (data.uri && !/^(data|blob):/i.test(data.uri) && (await signatureFileExists(data.uri))) return data.uri;
+      const raw = data.dataUrl || data.base64 || (typeof data.uri === "string" && /^data:/i.test(data.uri) ? data.uri : null);
+      if (!raw) throw new LocalFileError("Queued signature file is missing");
+      const file = await writeSignatureFile(raw);
+      data.uri = file.uri;
+      data.signatureFileOwned = true;
+      return file.uri;
     },
     // Bearer goes only to our own API host, never to presigned S3 URLs.
     put: (url, init) => putUpload(url, init),
@@ -341,7 +372,7 @@ export function useOfflineSync() {
   // Replay due items. 401 forces sign-out and discards the queue; 404/409/422
   // and other 4xx are dropped; 429, 5xx and network errors back off and retry
   // with the same Idempotency-Key.
-  const syncWhenOnline = async () => {
+  const syncWhenOnline = async ({ manual = false } = {}) => {
     if (isLocalWipeInProgress()) return;
     if (!onlineRef.current || syncingRef.current) return;
     if (opsRef.current.length === 0) {
@@ -365,7 +396,18 @@ export function useOfflineSync() {
         api: v1,
         deps: syncDeps,
         session,
+        ignoreBackoff: manual === true,
       });
+      // Signature cache files: delete after the upload is confirmed (done) or the item is dropped
+      // for good; keep them while the item is still queued.
+      for (const { op } of [...done, ...dropped]) {
+        if (op?.type === "signature_upload" && op.data?.signatureFileOwned && op.data?.uri) {
+          await deleteSignatureFile(op.data.uri);
+        }
+      }
+      if (done.some(({ op }) => op?.type === "signature_upload" || op?.type === "photo_upload")) {
+        notifyServerRefresh({ reason: "replay" });
+      }
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       // signedOut discards the queue (as before); otherwise merge: ops queued during the replay stay.
       await mutateOps((cur) => (signedOut ? [] : mergeAfterReplay(cur, snapshot, remaining)));
@@ -478,7 +520,11 @@ export function useOfflineSync() {
     }
   };
 
-  // Manual sync trigger
+  // Manual sync trigger (Sync Now in Settings, Upload now on account deletion).
+  // Full bidirectional sync:
+  //  (a) push: drain every pending queued operation (manual: ordinary backoff skipped, 429 held),
+  //  (b) pull: re-read fresh server state (React Query caches + mounted job detail screens),
+  //  (c) pending count follows the stored queue; status text is fixed copy only.
   const forceSync = async () => {
     // Check connectivity first
     const connected = await checkConnectivity();
@@ -489,10 +535,26 @@ export function useOfflineSync() {
         "Cannot sync while offline. Please check your internet connection.",
         [{ text: "OK" }],
       );
-      return;
+      return { ok: false, offline: true, pending: opsRef.current.length };
     }
 
-    await syncWhenOnline();
+    // Another replay (automatic) may be running; wait briefly for it instead of skipping.
+    for (let i = 0; i < 50 && syncingRef.current; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const before = opsRef.current.length;
+    const push = await syncWhenOnline({ manual: true });
+    const pulled = await refreshServerState();
+    notifyServerRefresh({ reason: "manual" });
+    // opsRef can lag one tick behind the store; read the stored queue for the true count.
+    let pending = opsRef.current.length;
+    try {
+      const stored = await AsyncStorage.getItem(STORAGE_KEYS.PENDING_OPERATIONS);
+      const list = stored ? JSON.parse(stored) : [];
+      if (Array.isArray(list)) pending = dropRetiredOps(list).kept.length;
+    } catch {}
+    if (!pulled && !syncError) setSyncError(SYNC_REFRESH_FAILED_MESSAGE);
+    return { ok: pulled, before, pending, pushed: push ? push.done : 0 };
   };
 
   // Clear all offline data (for testing or reset)

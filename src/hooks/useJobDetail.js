@@ -7,6 +7,7 @@ import { getApiBaseUrl } from "@/api/config";
 import { getSessionEpoch } from "@/utils/sessionReset";
 import { readCachedJobDetail, writeCachedJobDetail } from "@/utils/jobDetailCache";
 import { reportRequestOutcome } from "@/utils/networkState";
+import { onServerRefresh } from "@/utils/syncRefresh";
 
 // Offline-first: the session identity the detail cache is bound to (user, org, API origin).
 export function detailCacheOwner(user = useAuthStore.getState().user) {
@@ -79,6 +80,9 @@ export function useJobDetail(id) {
   useEffect(() => {
     fetchJobDetail();
   }, [fetchJobDetail]);
+
+  // After a sync (Sync Now / Settings) or a saved signature, reload this job from the server.
+  useEffect(() => onServerRefresh(() => fetchJobDetail()), [fetchJobDetail]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);

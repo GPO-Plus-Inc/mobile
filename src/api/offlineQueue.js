@@ -182,6 +182,16 @@ async function runPhotoLike(
   { purpose, contentType, confirm, validate },
 ) {
   const { jobId } = op.data;
+  // Queued signatures: turn a legacy data URL / raw base64 into a cache file first
+  // (Android cannot fetch() a data: URL). Invalid input is a 422 (dropped, sync issue).
+  if (typeof deps.prepareSignature === "function" && purpose === "signature") {
+    try {
+      await deps.prepareSignature(op.data);
+    } catch (e) {
+      if (e && e.invalid) return bad("Queued signature is not a valid PNG");
+      throw e;
+    }
+  }
   const key = op.idempotencyKey;
   const progress = (op.progress = op.progress || {});
 
@@ -386,6 +396,9 @@ export async function processQueue({
   deps,
   session = null, // { user_id, org_id } of the signed-in user; required to replay
   maxAttempts = MAX_ATTEMPTS,
+  // Manual sync (Sync Now / Settings): the user asked, so ordinary backoff waits are
+  // skipped. A 429 Retry-After hold is still honored (Security #132 N-2, #58 L-1).
+  ignoreBackoff = false,
 }) {
   const now = () => deps.now();
   const remaining = [];
@@ -436,8 +449,9 @@ export async function processQueue({
     // Security #58 L-1: a stored time beyond the cap (e.g. from an uncapped older build) is stale; send now.
     const heldUntil = op.nextAttemptAt || 0;
     const t = now();
+    const manualSkip = ignoreBackoff && !(op.rateLimitedUntil > t);
     if (
-      (heldUntil > t && heldUntil <= t + MAX_RETRY_AFTER_MS) ||
+      (!manualSkip && heldUntil > t && heldUntil <= t + MAX_RETRY_AFTER_MS) ||
       (jobKey && blockedJobs.has(jobKey))
     ) {
       remaining.push(op);
@@ -448,9 +462,12 @@ export async function processQueue({
     try {
       result = await executeOperation(op, api, deps);
     } catch (error) {
+      // A local file problem (e.g. the phone could not read a queued file) is not a
+      // network failure, but it is retried the same way (status 0) so work is never lost.
       result = {
         ok: false,
         status: 0,
+        local: Boolean(error && error.local),
         data: { error: String(error?.message || error) },
       };
     }
@@ -508,7 +525,10 @@ export async function processQueue({
         dropped.push({ op, reason: "max_attempts", status: result.status });
       } else {
         const wait = retryHoldMs(retryCount, result.status, result.retryAfter, now());
-        remaining.push({ ...op, retryCount, serverRetries, nextAttemptAt: now() + wait });
+        const held = { ...op, retryCount, serverRetries, nextAttemptAt: now() + wait };
+        if (result.status === 429) held.rateLimitedUntil = now() + wait;
+        else delete held.rateLimitedUntil;
+        remaining.push(held);
         if (jobKey) blockedJobs.add(jobKey);
       }
       if (result.status === 429) {
@@ -523,7 +543,11 @@ export async function processQueue({
             continue;
           }
           const own = Number.isFinite(rest.nextAttemptAt) ? rest.nextAttemptAt : 0;
-          remaining.push({ ...rest, nextAttemptAt: Math.max(Math.min(own, latest), notBefore) });
+          remaining.push({
+            ...rest,
+            nextAttemptAt: Math.max(Math.min(own, latest), notBefore),
+            rateLimitedUntil: Math.max(Math.min(own, latest), notBefore),
+          });
         }
         rateLimited = true;
         break;
