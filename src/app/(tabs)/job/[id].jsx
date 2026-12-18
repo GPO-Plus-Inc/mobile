@@ -3,7 +3,7 @@ import { v1, isJobClosedStatus } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
-import { useMemo, useState, useEffect, useCallback } from "react";
+import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
@@ -16,7 +16,7 @@ import { useActivityLog } from "@/hooks/useActivityLog";
 // Removed per-job location tracking; now handled globally on clock-in in tabs layout
 // import { useLocationTracking } from "@/hooks/useLocationTracking";
 import { useOfflineSync } from "@/hooks/useOfflineSync"; // Add offline sync import
-import { getStatusActions, categorizePhotos } from "@/utils/jobStatusActions";
+import { getStatusActions, categorizePhotos, normalizeJobStatus } from "@/utils/jobStatusActions";
 import { JobHeader } from "@/components/JobDetail/JobHeader";
 import { JobInfo } from "@/components/JobDetail/JobInfo";
 import { PhotoSection } from "@/components/JobDetail/PhotoSection";
@@ -27,6 +27,8 @@ import { SignatureSection } from "@/components/JobDetail/SignatureSection";
 import { ChecklistSection } from "@/components/JobDetail/ChecklistSection";
 import { ActivityTimeline } from "@/components/JobDetail/ActivityTimeline";
 import { ActionButtons } from "@/components/JobDetail/ActionButtons";
+import { NoInventoryRequiredCheckbox } from "@/components/JobDetail/NoInventoryRequiredCheckbox";
+import { persistedNoInventoryRequired } from "@/utils/noInventoryRequired";
 import { SignatureModal } from "@/components/JobDetail/SignatureModal";
 import { LoadingState } from "@/components/JobDetail/LoadingState";
 import { EmptyState } from "@/components/JobDetail/EmptyState";
@@ -162,11 +164,35 @@ export default function JobDetailScreen() {
   const officeStart =
     isUnassignedJob(job) && canStartJob({ role: me?.role, job, userId: me?.id });
 
+  // "No inventory required" (PM-41): local checkbox state, sent only with Complete (Save and Complete
+  // stay separate; nothing is written when the box is toggled). It follows the job's saved value
+  // (job.no_inventory_required) when the job loads, refreshes, or the saved value changes; a local
+  // toggle in between is kept.
+  const persistedNoInventory = persistedNoInventoryRequired(job);
+  const jobKey = job ? String(job.id ?? job._id ?? id) : null;
+  const [noInventoryRequired, setNoInventoryRequired] = useState(persistedNoInventory);
+  const noInventorySync = useRef({ key: jobKey, persisted: persistedNoInventory });
+  useEffect(() => {
+    const prev = noInventorySync.current;
+    if (prev.key !== jobKey || prev.persisted !== persistedNoInventory) {
+      noInventorySync.current = { key: jobKey, persisted: persistedNoInventory };
+      setNoInventoryRequired(persistedNoInventory);
+    }
+  }, [jobKey, persistedNoInventory]);
+  const noInventoryRef = useRef(noInventoryRequired);
+  noInventoryRef.current = noInventoryRequired;
+  const getNoInventoryRequired = useCallback(() => noInventoryRef.current === true, []);
+  // Editable while the job is in progress and this role may complete it; otherwise the saved value is
+  // shown read-only (e.g. on a completed job), and hidden when it was never set.
+  const noInventoryEditable =
+    !!job && normalizeJobStatus(job.status) === "in_progress" && caps.completeJob === true;
+  const showNoInventory = noInventoryEditable || persistedNoInventory;
+
   const { updating, updateJobStatus, toggleChecklistItem } = useJobActions(
     job,
     fetchJobDetail,
     officeStart
-      ? { officeStart: true, isOnline, queueChecklistUpdate, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
+      ? { officeStart: true, isOnline, queueChecklistUpdate, getNoInventoryRequired, onChecklistReadOnly: () => setChecklistLocked(true) } // office start: no clock-in gate, no timer
       : {
           startTimer,
           stopTimer,
@@ -178,6 +204,7 @@ export default function JobDetailScreen() {
           isOnline,
           queueChecklistUpdate,
           queueJobStatus,
+          getNoInventoryRequired,
           onChecklistReadOnly: () => setChecklistLocked(true),
         },
   );
@@ -510,6 +537,14 @@ export default function JobDetailScreen() {
           onViewServiceReport={handleViewServiceReport}
           onShareServiceReport={mockOnlyRoutesEnabled() && caps.sendDocumentCustomAddress ? handleShareServiceReport : undefined}
         />
+        )}
+
+        {showNoInventory && (
+          <NoInventoryRequiredCheckbox
+            checked={noInventoryRequired}
+            onChange={setNoInventoryRequired}
+            disabled={!noInventoryEditable || updating}
+          />
         )}
 
         <SignatureSection

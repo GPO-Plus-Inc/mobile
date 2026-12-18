@@ -14,6 +14,7 @@ import { CLOCK_OUT, CLOCK_UNKNOWN, CLOCK_IN } from "@/utils/workSession";
 import { isNotClockedInResult, showClockInPrompt } from "@/utils/clockInPrompt";
 import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
+import { completionFailureMessage } from "@/utils/noInventoryRequired";
 
 // Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
 // QA #61 M-1: Pause is "scheduled" on the job screen (jobStatusActions); "assigned" kept for other callers.
@@ -53,6 +54,9 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     onChecklistReadOnly, // called when the server says this checklist can no longer be written (JOB_CLOSED / 403)
     queueJobStatus, // useOfflineSync.queueJobStatus; used only when the offline status queue flag is on
     statusQueueEnabled = offlineStatusQueueEnabled(),
+    // "No inventory required" (PM-41): a getter the job screen passes, read at tap time so the latest
+    // checkbox value is sent. Only a strict true adds no_inventory_required: true to the completion.
+    getNoInventoryRequired,
   } = controls;
   // Flag off (default): never queue a status change; behavior is exactly the online-only flow.
   const canQueueStatus = (s) => statusQueueEnabled === true && typeof queueJobStatus === "function" && QUEUEABLE.has(s);
@@ -116,6 +120,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             );
           }
         }
+        const noInventoryRequired =
+          newStatus === "completed" &&
+          typeof getNoInventoryRequired === "function" &&
+          getNoInventoryRequired() === true;
         const response = await v1.updateJobStatus(job.id, {
           status: newStatus,
           actual_start:
@@ -124,6 +132,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
               : job.actual_start,
           actual_end:
             newStatus === "completed" ? new Date().toISOString() : null,
+          ...(noInventoryRequired ? { no_inventory_required: true } : {}),
         });
 
         // #44 contract: a Start the server refuses (403 for a role that may not start it, or
@@ -167,6 +176,18 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
               // the alert below still explains the rejection
             }
             if (refetchWorkStatus) refetchWorkStatus();
+          }
+          // PM-41: a refused completion shows fixed copy keyed on the error code and the named gaps
+          // (never the server's own message text). Other status changes keep their existing alert.
+          if (newStatus === "completed") {
+            const code = errorCodeOf(response);
+            Alert.alert(
+              code === "PROOF_MISSING" || code === "COMPLETION_REQUIREMENTS_UNMET"
+                ? "Finish required steps"
+                : "Can't complete this job",
+              completionFailureMessage(response),
+            );
+            return;
           }
           const gaps = (response.data?.errorDetails || [])
             .map((d) => `• ${d.message}`)

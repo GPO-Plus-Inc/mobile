@@ -97,6 +97,17 @@ export function normalizeError(data) {
         ? data.error.details.map(normalizeDetail)
         : [],
     };
+    // PM-41: completion refusals send error.details as an object, { missing: ["lines", ...] }.
+    // Keep that list readable as data.missing (only string keys) after error is flattened.
+    if (
+      out.missing == null &&
+      data.error.details &&
+      typeof data.error.details === "object" &&
+      !Array.isArray(data.error.details) &&
+      Array.isArray(data.error.details.missing)
+    ) {
+      out.missing = data.error.details.missing.filter((k) => typeof k === "string");
+    }
     // OPEN_JOBS_ASSIGNED (and similar) attach lists on the error object.
     // Hoist them so callers can still read them after `error` is flattened to a string.
     if (out.job_ids == null && data.error.job_ids != null) out.job_ids = data.error.job_ids;
@@ -784,8 +795,15 @@ export function createV1Api(
     completeJob: (id, opts = {}) =>
       call(`/v1/jobs/${jid(id)}/complete`, { ...opts, method: "POST" }),
     // `completed` goes to /complete so server-side proof checks cannot be skipped.
-    updateJobStatus(id, { status, actual_start, actual_end, notes }, opts = {}) {
-      if (status === "completed") return api.completeJob(id, opts);
+    // "No inventory required" (PM-41): only a strict boolean true is sent, as
+    // { no_inventory_required: true } on POST /v1/jobs/:id/complete. Unchecked: no body, exactly as before.
+    updateJobStatus(id, { status, actual_start, actual_end, notes, no_inventory_required }, opts = {}) {
+      if (status === "completed") {
+        if (no_inventory_required === true) {
+          return call(`/v1/jobs/${jid(id)}/complete`, { ...opts, method: "POST", body: { no_inventory_required: true } });
+        }
+        return api.completeJob(id, opts);
+      }
       const body = { status };
       if (actual_start !== undefined) body.actual_start = actual_start;
       if (actual_end !== undefined) body.actual_end = actual_end;
