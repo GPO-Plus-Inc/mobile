@@ -1,6 +1,5 @@
-// Open a document PDF from the list's pdf_url: signed, valid 5 minutes at most, no
-// Bearer header, downloads as an attachment. The URL is never stored: the list is
-// read fresh right before opening.
+// Open, download, or print a document PDF from the list's pdf_url: signed, valid 5 minutes at
+// most, no Bearer header. The URL is never stored: the list is read fresh right before opening.
 //
 // Security Info (#36 review): there is NO pre-open request. The old HEAD probe went through the app's
 // fetch wrapper, which attaches the login token to first-party /v1 URLs (so it sent the Bearer to the
@@ -13,6 +12,10 @@ import { isSameApiOrigin } from "../api/environments";
 
 export const PDF_NOT_READY = "The PDF isn't ready yet.";
 export const PDF_BAD_LINK = "This document link can't be opened safely. Please try again later or contact support.";
+export const PDF_LOAD_FAILED = "Could not load the service report PDF.";
+export const PDF_DOWNLOAD_FAILED = "Could not download the service report PDF.";
+export const PDF_PRINT_FAILED = "Could not open the service report for printing.";
+export const PDF_DOWNLOAD_READY = "PDF downloaded.";
 
 export const PDF_PATH_PREFIX = "/v1/documents/pdf/";
 
@@ -75,4 +78,126 @@ export function linkingOpen(url) {
   if (!isSafePdfUrl(url)) return Promise.reject(new Error(PDF_BAD_LINK));
   const { Linking } = require("react-native");
   return Linking.openURL(url);
+}
+
+// Sanitized local filename for a downloaded service report PDF.
+export function safeReportFileName(report) {
+  const raw = String(report?.report_number || report?.id || "latest");
+  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "latest";
+  return `service-report-${clean}.pdf`;
+}
+
+// Read the service report list fresh and validate the latest signed pdf_url.
+// Never returns raw server error messages; always uses fixed copy.
+export async function fetchLatestServiceReportPdf({ list, baseUrl }) {
+  let r;
+  try {
+    r = await list();
+  } catch {
+    return { ok: false, error: PDF_LOAD_FAILED };
+  }
+  if (!r || !r.ok) return { ok: false, error: PDF_LOAD_FAILED };
+  const reports = Array.isArray(r.data?.reports) ? r.data.reports : [];
+  const doc = reports.find((d) => d && d.pdf_url) || reports[0];
+  if (!doc || !doc.pdf_url) return { ok: false, error: PDF_NOT_READY };
+  const safe = baseUrl !== undefined ? isSafePdfUrl(doc.pdf_url, baseUrl) : isSafePdfUrl(doc.pdf_url);
+  if (!safe) return { ok: false, error: PDF_BAD_LINK };
+  return { ok: true, url: doc.pdf_url, report: doc };
+}
+
+async function defaultDownloadPdf(url, fileName) {
+  if (!isSafePdfUrl(url)) throw new Error(PDF_BAD_LINK);
+  const FileSystem = require("expo-file-system/legacy");
+  const dir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+  if (!dir) throw new Error(PDF_DOWNLOAD_FAILED);
+  const destUri = `${dir}${fileName}`;
+  // No Authorization header: signed pdf_url is self-authenticated.
+  const res = await FileSystem.downloadAsync(url, destUri);
+  if (!res || typeof res.status !== "number" || res.status < 200 || res.status >= 300) {
+    try {
+      await FileSystem.deleteAsync(destUri, { idempotent: true });
+    } catch {}
+    throw new Error(PDF_DOWNLOAD_FAILED);
+  }
+  return res.uri || destUri;
+}
+
+async function defaultOpenDownloadedPdf(localUri, fallbackUrl) {
+  const { Linking, Platform, Share } = require("react-native");
+  if (Platform.OS === "android") {
+    try {
+      const FileSystem = require("expo-file-system/legacy");
+      const contentUri = await FileSystem.getContentUriAsync(localUri);
+      await Linking.openURL(contentUri);
+      return;
+    } catch {
+      // Fallback to browser/viewer if no Android PDF intent handler accepted the content URI.
+      const WebBrowser = require("expo-web-browser");
+      await WebBrowser.openBrowserAsync(fallbackUrl);
+      return;
+    }
+  }
+  await Share.share({ url: localUri, title: "Service Report PDF" });
+}
+
+// MQA-15: Download the signed service report PDF locally (no Bearer) and open/share it.
+export async function downloadServiceReportPdf({
+  list,
+  baseUrl,
+  downloadFile = defaultDownloadPdf,
+  openDownloaded = defaultOpenDownloadedPdf,
+}) {
+  const fetched = await fetchLatestServiceReportPdf({ list, baseUrl });
+  if (!fetched.ok) return fetched;
+  const fileName = safeReportFileName(fetched.report);
+  let localUri;
+  try {
+    localUri = await downloadFile(fetched.url, fileName);
+  } catch (e) {
+    return {
+      ok: false,
+      error: e && e.message === PDF_BAD_LINK ? PDF_BAD_LINK : PDF_DOWNLOAD_FAILED,
+    };
+  }
+  try {
+    await openDownloaded(localUri, fetched.url);
+  } catch {
+    return { ok: false, error: PDF_DOWNLOAD_FAILED };
+  }
+  return { ok: true, uri: localUri };
+}
+
+async function defaultOpenForPrint(url) {
+  if (!isSafePdfUrl(url)) throw new Error(PDF_BAD_LINK);
+  try {
+    const WebBrowser = require("expo-web-browser");
+    if (typeof WebBrowser.openBrowserAsync === "function") {
+      await WebBrowser.openBrowserAsync(url);
+      return;
+    }
+  } catch {
+    // Fall back to Linking.openURL if Chrome Custom Tabs / WebBrowser fails.
+  }
+  const { Linking } = require("react-native");
+  await Linking.openURL(url);
+}
+
+// MQA-15: Open the signed service report PDF in the system browser/PDF viewer so Android's
+// native Print dialog can print directly to a paired Bluetooth printer (no new native module).
+export async function printServiceReportPdf({
+  list,
+  baseUrl,
+  openForPrint = defaultOpenForPrint,
+}) {
+  const fetched = await fetchLatestServiceReportPdf({ list, baseUrl });
+  if (!fetched.ok) return fetched;
+  try {
+    await openForPrint(fetched.url);
+  } catch (e) {
+    return {
+      ok: false,
+      error: e && e.message === PDF_BAD_LINK ? PDF_BAD_LINK : PDF_PRINT_FAILED,
+    };
+  }
+  return { ok: true };
 }

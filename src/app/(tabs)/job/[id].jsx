@@ -47,7 +47,7 @@ import {
   notifyOnWayEnabled,
   SEND_DOCUMENT_ENABLED,
 } from "@/utils/featureLocks";
-import { openDocumentPdf, linkingOpen } from "@/utils/openPdf";
+import { openDocumentPdf, linkingOpen, downloadServiceReportPdf, printServiceReportPdf, PDF_DOWNLOAD_READY } from "@/utils/openPdf";
 import { useViewMode } from "@/utils/viewMode";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { canStartJob, isUnassignedJob } from "@/utils/roleCapabilities";
@@ -68,6 +68,8 @@ export default function JobDetailScreen() {
   const [shareDocumentType, setShareDocumentType] = useState(null);
   const [showOnTheWayModal, setShowOnTheWayModal] = useState(false);
   const [showSendDocumentModal, setShowSendDocumentModal] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(null);
+  const [pdfStatus, setPdfStatus] = useState(null);
 
   // Add current time state for header display
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -209,7 +211,16 @@ export default function JobDetailScreen() {
         },
   );
 
-  const { uploadingPhoto, takePicture } = usePhotoCapture(job, fetchJobDetail, {
+  const {
+    uploadingPhoto,
+    takePicture,
+    pendingPhotos,
+    uploadStatus: photoUploadStatus,
+    stageCameraPhoto,
+    pickLibraryPhotos,
+    removePendingPhoto,
+    uploadPendingPhotos,
+  } = usePhotoCapture(job, fetchJobDetail, {
     isOnline,
     queuePhotoUpload,
   });
@@ -392,6 +403,38 @@ export default function JobDetailScreen() {
   };
 
   // Sharing needs POST /v1/send-document, which only the contract mock serves today.
+  const handleDownloadServiceReportPdf = async () => {
+    setPdfBusy("download");
+    setPdfStatus(null);
+    try {
+      const r = await downloadServiceReportPdf({
+        list: () => v1.listServiceReports(id),
+      });
+      if (!r.ok) {
+        setPdfStatus({ kind: "error", message: r.error });
+      } else {
+        setPdfStatus({ kind: "success", message: PDF_DOWNLOAD_READY });
+      }
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+
+  const handlePrintServiceReportPdf = async () => {
+    setPdfBusy("print");
+    setPdfStatus(null);
+    try {
+      const r = await printServiceReportPdf({
+        list: () => v1.listServiceReports(id),
+      });
+      if (!r.ok) {
+        setPdfStatus({ kind: "error", message: r.error });
+      }
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+
   const handleShareServiceReport = (report) => {
     setShareDocument(report);
     setShareDocumentType("service-report");
@@ -515,11 +558,19 @@ export default function JobDetailScreen() {
         **/}
 
         <PhotoSection
+          mode="before"
           beforePhotos={beforePhotos}
           afterPhotos={afterPhotos}
           takePicture={takePicture}
+          stageCameraPhoto={stageCameraPhoto}
+          pickLibraryPhotos={pickLibraryPhotos}
+          pendingPhotos={pendingPhotos}
+          removePendingPhoto={removePendingPhoto}
+          uploadPendingPhotos={uploadPendingPhotos}
+          uploadStatus={photoUploadStatus}
           uploadingPhoto={uploadingPhoto}
           canCapture={caps.uploadPhotos}
+          jobStatus={job.status}
         />
 
         {(caps.editLineItems || caps.viewLineItems) && (
@@ -547,20 +598,6 @@ export default function JobDetailScreen() {
           />
         )}
 
-        <SignatureSection
-          signatures={signatures}
-          onGetSignature={() => openSignatureModal(job.client_name)}
-          canCapture={caps.captureSignature}
-        />
-
-        {SEND_DOCUMENT_ENABLED && (
-          <SendDocumentSection
-            caps={caps}
-            job={job}
-            onPress={() => setShowSendDocumentModal(true)}
-          />
-        )}
-
         <ChecklistSection
           checklist={checklist}
           readOnly={!caps.editChecklist}
@@ -569,6 +606,40 @@ export default function JobDetailScreen() {
             toggleChecklistItem(itemId, checklist, setChecklist)
           }
         />
+
+        <SignatureSection
+          signatures={signatures}
+          onGetSignature={() => openSignatureModal(job.client_name)}
+          canCapture={caps.captureSignature}
+        />
+
+        <PhotoSection
+          mode="after"
+          beforePhotos={beforePhotos}
+          afterPhotos={afterPhotos}
+          takePicture={takePicture}
+          stageCameraPhoto={stageCameraPhoto}
+          pickLibraryPhotos={pickLibraryPhotos}
+          pendingPhotos={pendingPhotos}
+          removePendingPhoto={removePendingPhoto}
+          uploadPendingPhotos={uploadPendingPhotos}
+          uploadStatus={photoUploadStatus}
+          uploadingPhoto={uploadingPhoto}
+          canCapture={caps.uploadPhotos}
+          jobStatus={job.status}
+        />
+
+        {SEND_DOCUMENT_ENABLED && (
+          <SendDocumentSection
+            caps={caps}
+            job={job}
+            onPress={() => setShowSendDocumentModal(true)}
+            onDownloadPdf={handleDownloadServiceReportPdf}
+            onPrintPdf={handlePrintServiceReportPdf}
+            pdfBusy={pdfBusy}
+            pdfStatus={pdfStatus}
+          />
+        )}
 
         {/* Add Activity Timeline */}
         <ActivityTimeline
