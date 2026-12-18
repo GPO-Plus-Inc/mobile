@@ -9,6 +9,7 @@ import { jobCacheKey } from "@/api/offlineStorage";
 import { apiOrigin } from "@/api/offlineQueue";
 import { getApiBaseUrl } from "@/api/config";
 import { getRoleCapabilities } from "@/utils/roleCapabilities";
+import { isClosedJobStatus } from "@/utils/todaysQueue";
 
 // Roles that list EVERY company job (Dispatch Manager) use the company scope (Prism API #44 planned
 // contract: GET /v1/jobs?scope=company&date=all, same limit/offset/hasMore paging as today's list).
@@ -256,7 +257,7 @@ export function useJobs(user) {
   const nextJob = useMemo(() => {
     const now = new Date();
     const upcoming = (jobs || [])
-      .filter((j) => j.scheduled_start)
+      .filter((j) => j.scheduled_start && !isClosedJobStatus(j.status))
       .sort((a, b) => new Date(a.scheduled_start) - new Date(b.scheduled_start))
       .find((j) => new Date(j.scheduled_start) >= now);
     return upcoming || null;

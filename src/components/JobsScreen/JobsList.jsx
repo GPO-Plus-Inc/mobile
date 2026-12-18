@@ -18,6 +18,7 @@ import {
   getStatusLabel,
   getPriorityColor,
 } from "@/utils/jobHelpers";
+import { activeQueueJobs } from "@/utils/todaysQueue";
 
 // A badge only for a non-empty string that is not "normal" (case-insensitive). Missing / null / non-string -> none.
 export function hasPriorityBadge(priority) {
@@ -38,6 +39,8 @@ export function JobsList({
   onLoadMore,
   loadingMore,
 }) {
+  // MQA-17: completed and canceled jobs drop out of Today's Jobs (the active queue).
+  const queueJobs = activeQueueJobs(jobs);
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -60,7 +63,7 @@ export function JobsList({
       >
         Today's Jobs
       </Text>
-      {jobs.length === 0 ? (
+      {queueJobs.length === 0 ? (
         <View
           style={{
             backgroundColor: "#fff",
@@ -94,7 +97,7 @@ export function JobsList({
           </Text>
         </View>
       ) : (
-        jobs.map((job) => (
+        queueJobs.map((job) => (
           <TouchableOpacity
             key={job.id}
             onPress={() => router.push(`/(tabs)/job/${job.id}`)}

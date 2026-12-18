@@ -2,6 +2,7 @@ import { Tabs, router } from "expo-router";
 import { v1 } from "@/api/v1";
 import { useEffect } from "react";
 import { View, Text } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   Briefcase,
   Calendar,
@@ -21,6 +22,9 @@ import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
 
+// MQA-9: content height of the bottom tab bar (icon + full label), excluding the bottom inset.
+export const TAB_BAR_CONTENT_HEIGHT = 64;
+
 export default function TabLayout() {
   const { accent } = useBranding();
   const isReady = useAuthStore((s) => s.isReady);
@@ -28,6 +32,7 @@ export default function TabLayout() {
   const user = useAuthStore((s) => s.user);
   const visible = useVisibleStaffTabs();
   const caps = useRoleCapabilities();
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     if (!isReady) return;
@@ -98,12 +103,20 @@ export default function TabLayout() {
           borderTopWidth: 1,
           borderColor: "#E5E7EB",
           paddingTop: 4,
+          // MQA-9: the default bar is 49dp tall. With 5dp item padding, a 28dp icon and a 12sp label
+          // (plus Android font padding) the bottom of every label was clipped. Give the bar room for
+          // icon + label, on top of the system navigation inset.
+          height: TAB_BAR_CONTENT_HEIGHT + insets.bottom,
+        },
+        tabBarAllowFontScaling: false,
+        tabBarLabelStyle: {
+          fontSize: 12,
+          lineHeight: 16,
+          includeFontPadding: false,
+          marginBottom: 2,
         },
         tabBarActiveTintColor: accent,
         tabBarInactiveTintColor: "#6B6B6B",
-        tabBarLabelStyle: {
-          fontSize: 12,
-        },
       }}
     >
       <Tabs.Screen
@@ -168,6 +181,14 @@ export default function TabLayout() {
       />
       <Tabs.Screen
         name="job/[id]"
+        options={{
+          href: null,
+        }}
+      />
+      {/* MQA-9: (tabs)/jobs.jsx is a second copy of the jobs list that is not the Jobs tab (that is
+          "index"). Left undeclared, Expo Router adds it as an extra tab labelled "Jobs" after Settings. */}
+      <Tabs.Screen
+        name="jobs"
         options={{
           href: null,
         }}

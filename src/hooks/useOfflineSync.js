@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { putUpload } from "@/api/uploadPut";
 import { convertToJpeg } from "@/utils/photoPrep";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
 import { v1, isChecklistReadOnlyRefusal } from "@/api/v1";
 import {
   createOperation,
@@ -102,7 +102,8 @@ export function useOfflineSync() {
   useEffect(() => {
     initializeOfflineSync();
     startConnectivityMonitoring();
-    loadPendingOperations();
+    // MQA-21: once the stored queue is loaded, push anything left in it without waiting for Sync Now.
+    loadPendingOperations().then(() => autoSyncPending());
     loadLastSyncTime();
     readSyncIssues(currentOwner()).then(setSyncIssues).catch(() => {});
     // Every instance sees every change to the stored queue (queued here or in another instance).
@@ -115,6 +116,10 @@ export function useOfflineSync() {
       onlineRef.current = net.online !== false;
       setIsOnline(net.online !== false);
       if (cameOnline) syncWhenOnline();
+    });
+    // MQA-21: returning to the app re-checks the connection and pushes anything pending.
+    const appStateSub = AppState.addEventListener?.("change", (next) => {
+      if (next === "active") autoSyncPending();
     });
     // M1: show a pending one-time notice (older-version queue cleared) on this instance too.
     readLegacyQueueNotice().then((text) => {
@@ -152,6 +157,7 @@ export function useOfflineSync() {
     return () => {
       stopQueueWatch();
       stopNetWatch();
+      appStateSub?.remove?.();
       stopWrites();
       stopOnSignOut();
       if (syncTimeoutRef.current) {
@@ -172,26 +178,56 @@ export function useOfflineSync() {
     }
   };
 
+  const applyReachable = (reachable) => {
+    const wasOffline = !onlineRef.current;
+    onlineRef.current = reachable;
+    setIsOnline(reachable);
+    setNetworkReachable(reachable);
+    if (wasOffline && reachable) {
+      syncWhenOnline();
+    } else if (reachable && opsRef.current.length > 0) {
+      // MQA-21: online with work waiting (for example queued earlier, or backed off): push it
+      // without waiting for Sync Now. Items still in backoff are left for their retry timer.
+      syncWhenOnline();
+    }
+    return reachable;
+  };
+
   // Connectivity probe: HEAD /v1/me. Any answer below 500 (including 401) means
   // the server is reachable; a network error or 5xx means offline.
+  // MQA-21: one failed or slow probe (timeout, a dropped request while switching networks)
+  // no longer flips the app to "Offline" while it is online. A single no-answer keeps the
+  // previous state; only two probes in a row with no answer mark the device offline.
+  // A 5xx still marks offline straight away, as before.
+  const probeFailuresRef = useRef(0);
   const checkConnectivity = async () => {
+    let response;
     try {
-      const response = await v1.headMe(5000);
-      const reachable = response.status > 0 && response.status < 500;
-      const wasOffline = !onlineRef.current;
-      onlineRef.current = reachable;
-      setIsOnline(reachable);
-      setNetworkReachable(reachable);
-      if (wasOffline && reachable) {
-        syncWhenOnline();
-      }
-      return reachable;
+      response = await v1.headMe(5000);
     } catch (error) {
-      onlineRef.current = false;
-      setIsOnline(false);
-      setNetworkReachable(false);
-      return false;
+      response = { status: 0 };
     }
+    const status = response && typeof response.status === "number" ? response.status : 0;
+    if (status > 0 && status < 500) {
+      probeFailuresRef.current = 0;
+      return applyReachable(true);
+    }
+    if (status >= 500) {
+      probeFailuresRef.current = 0;
+      return applyReachable(false);
+    }
+    probeFailuresRef.current += 1;
+    if (probeFailuresRef.current >= OFFLINE_PROBE_FAILURES) {
+      return applyReachable(false);
+    }
+    return onlineRef.current;
+  };
+
+  // MQA-21: automatic sync trigger (app start, foreground resume, periodic check).
+  // Probes the connection; when the API answers, drains pending items automatically.
+  const autoSyncPending = async () => {
+    if (isLocalWipeInProgress()) return;
+    await checkConnectivity();
   };
 
   const startConnectivityMonitoring = () => {
@@ -713,3 +749,6 @@ export const SYNC_REFRESH_FAILED_MESSAGE = "Changes were sent, but the latest da
 
 // QA M-1: the module-load smoke test reads `default ?? first export`; export the hook as default.
 export default useOfflineSync;
+
+// MQA-21: consecutive no-answer probes needed before the app reports offline.
+export const OFFLINE_PROBE_FAILURES = 2;
