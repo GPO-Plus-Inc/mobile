@@ -150,7 +150,8 @@ describe("v1 hooks wire format", () => {
     const { request } = fakeRequest(() => ({ status: 413, json: { error: { code: "PAYLOAD_TOO_LARGE", message: "Photos must be 10 MB or smaller." } } }));
     const put = jest.fn();
     const up = await createV1Api(request).uploadJobFile("j1", { blob: { size: 5_000_000 }, contentType: "image/jpeg", purpose: "after" }, put);
-    expect(up).toEqual({ ok: false, error: "Photos must be 10 MB or smaller." });
+    // r3: a refused presign now carries its HTTP status (signature sync M-3).
+    expect(up).toEqual({ ok: false, status: 413, error: "Photos must be 10 MB or smaller." });
     expect(put).not.toHaveBeenCalled();
   });
 
