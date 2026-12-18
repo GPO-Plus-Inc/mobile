@@ -211,6 +211,64 @@ describe("completion with the box checked", () => {
   });
 });
 
+describe("QA M-1: the real mobile /complete refusal shape (details list with DELIVERY_LINES_REQUIRED)", () => {
+  const realShape = (codes) => ({
+    status: 422,
+    body: {
+      success: false,
+      error: {
+        code: "PROOF_MISSING",
+        message: "RAW SERVER TEXT proof",
+        details: codes.map((code) => ({ code, message: "RAW SERVER TEXT " + code })),
+      },
+    },
+  });
+  test("unchecked, only delivery lines missing: fixed copy names the lines and hints at No inventory required", async () => {
+    mockState.completeResponse = realShape(["DELIVERY_LINES_REQUIRED"]);
+    const tree = await renderJob();
+    await press(button(tree, "Complete Job"));
+    expect(completes()).toHaveLength(1);
+    expect(completes()[0].body).toBeUndefined();
+    const call = Alert.alert.mock.calls.find((c) => c[0] === "Finish required steps");
+    expect(call).toBeTruthy();
+    expect(call[1]).toBe('This job can\'t be completed yet.\n• Add inventory or delivery items, or check "No inventory required".');
+    expect(call[1]).not.toContain("RAW SERVER TEXT");
+    expect(Alert.alert.mock.calls.some((c) => c[0] === "Job Completed")).toBe(false);
+  });
+  test("delivery lines plus signature, photo and checklist: every gap is listed, lines included, no server text", async () => {
+    mockState.completeResponse = realShape(["DELIVERY_LINES_REQUIRED", "SIGNATURE_REQUIRED", "PHOTO_REQUIRED", "CHECKLIST_REQUIRED"]);
+    const tree = await renderJob();
+    await press(button(tree, "Complete Job"));
+    const call = Alert.alert.mock.calls.find((c) => c[0] === "Finish required steps");
+    expect(call[1].split("\n")).toEqual([
+      "This job can't be completed yet.",
+      '• Add inventory or delivery items, or check "No inventory required".',
+      "• Add the customer signature.",
+      "• Add the required photo.",
+      "• Finish the required checklist items.",
+    ]);
+    expect(call[1]).not.toContain("RAW SERVER TEXT");
+  });
+  test("checked but the server still refuses for signature: delivery lines are not named, signature is", async () => {
+    mockState.completeResponse = realShape(["SIGNATURE_REQUIRED"]);
+    const tree = await renderJob();
+    await press(box(tree));
+    await press(button(tree, "Complete Job"));
+    expect(completes()[0].body).toEqual({ no_inventory_required: true });
+    const call = Alert.alert.mock.calls.find((c) => c[0] === "Finish required steps");
+    expect(call[1]).toContain("Add the customer signature.");
+    expect(call[1]).not.toContain("No inventory required");
+  });
+  test("helper: delivery_lines maps to the lines text, and lines + delivery_lines show it once", () => {
+    const { completionFailureMessage, completionMissingKeys } = require("../src/utils/noInventoryRequired");
+    const r = { status: 422, data: { errorCode: "PROOF_MISSING", errorDetails: [{ code: "DELIVERY_LINES_REQUIRED" }] } };
+    expect(completionMissingKeys(r)).toEqual(["delivery_lines"]);
+    expect(completionFailureMessage(r)).toContain('"No inventory required"');
+    const both = { status: 422, data: { errorCode: "PROOF_MISSING", missing: ["lines", "delivery_lines"] } };
+    expect(completionFailureMessage(both).split("\n")).toHaveLength(2);
+  });
+});
+
 describe("API client body", () => {
   const mk = () => {
     const { createV1Api } = jest.requireActual("../src/api/v1");

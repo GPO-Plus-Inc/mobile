@@ -36,6 +36,10 @@ export function completionMissingKeys(response) {
 
 const GAP_TEXT = {
   lines: 'Add inventory or delivery items, or check "No inventory required".',
+  // QA M-1 on #73: the mobile POST /v1/jobs/:id/complete refusal lists { code: "DELIVERY_LINES_REQUIRED" },
+  // which becomes "delivery_lines" here.
+  delivery_lines: 'Add inventory or delivery items, or check "No inventory required".',
+  delivery_line: 'Add inventory or delivery items, or check "No inventory required".',
   checklist: "Finish the required checklist items.",
   photo: "Add the required photo.",
   photos: "Add the required photo.",
