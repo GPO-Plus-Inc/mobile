@@ -115,7 +115,7 @@ export function useOfflineSync() {
     const stopNetWatch = onNetworkChange((net, { cameOnline }) => {
       onlineRef.current = net.online !== false;
       setIsOnline(net.online !== false);
-      if (cameOnline) syncWhenOnline();
+      if (cameOnline) passiveSyncWhenOnline();
     });
     // MQA-21: returning to the app re-checks the connection and pushes anything pending.
     const appStateSub = AppState.addEventListener?.("change", (next) => {
@@ -184,11 +184,11 @@ export function useOfflineSync() {
     setIsOnline(reachable);
     setNetworkReachable(reachable);
     if (wasOffline && reachable) {
-      syncWhenOnline();
+      passiveSyncWhenOnline();
     } else if (reachable && opsRef.current.length > 0) {
       // MQA-21: online with work waiting (for example queued earlier, or backed off): push it
       // without waiting for Sync Now. Items still in backoff are left for their retry timer.
-      syncWhenOnline();
+      passiveSyncWhenOnline();
     }
     return reachable;
   };
@@ -221,6 +221,15 @@ export function useOfflineSync() {
       return applyReachable(false);
     }
     return onlineRef.current;
+  };
+
+  // QA #74 H-1: a passive (automatic) sync must not be the thing that drops legacy pre-owner-binding
+  // items. When every queued item is owner-less, automatic triggers leave the queue alone; an explicit
+  // sync (Sync Now, a syncWhenOnline call, or queueing new work) still drops them, unsent, as before.
+  const passiveSyncWhenOnline = () => {
+    const ops = opsRef.current || [];
+    if (ops.length > 0 && ops.every((op) => !ownerFromProfile(op?.owner))) return undefined;
+    return syncWhenOnline();
   };
 
   // MQA-21: automatic sync trigger (app start, foreground resume, periodic check).

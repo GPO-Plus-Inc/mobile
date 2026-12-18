@@ -19,6 +19,8 @@ import {
   getPriorityColor,
 } from "@/utils/jobHelpers";
 import { activeQueueJobs } from "@/utils/todaysQueue";
+import { useAuthStore } from "@/utils/auth/store";
+import { normalizeRole } from "@/utils/staffAccess";
 
 // A badge only for a non-empty string that is not "normal" (case-insensitive). Missing / null / non-string -> none.
 export function hasPriorityBadge(priority) {
@@ -28,6 +30,9 @@ export function hasPriorityBadge(priority) {
     priority.trim().toLowerCase() !== "normal"
   );
 }
+
+// QA #74 M-2: roles whose Today's Jobs is an active work queue.
+const FIELD_QUEUE_ROLES = new Set(["technician", "dsd driver"]);
 
 export function JobsList({
   jobs,
@@ -39,8 +44,12 @@ export function JobsList({
   onLoadMore,
   loadingMore,
 }) {
-  // MQA-17: completed and canceled jobs drop out of Today's Jobs (the active queue).
-  const queueJobs = activeQueueJobs(jobs);
+  // MQA-17: for field roles (Technician, DSD Driver) completed and canceled jobs drop out of
+  // Today's Jobs (the active queue). QA #74 M-2: office roles (Dispatch Manager, Admin, ...) keep
+  // seeing every job, including completed and canceled ones, in their company / office view.
+  const userRole = useAuthStore((s) => s.user?.role);
+  const fieldRole = FIELD_QUEUE_ROLES.has(normalizeRole(userRole));
+  const queueJobs = fieldRole ? activeQueueJobs(jobs) : Array.isArray(jobs) ? jobs : [];
   return (
     <ScrollView
       style={{ flex: 1 }}

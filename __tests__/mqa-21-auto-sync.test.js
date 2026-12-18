@@ -163,3 +163,30 @@ describe("MQA-21: true offline queues, then drains automatically when back onlin
     expect(offlineStatusQueueEnabled()).toBe(false);
   });
 });
+
+describe("QA #74 H-1: passive startup sync leaves legacy pre-owner-binding items for an explicit sync", () => {
+  const LEGACY = (id, extra = {}) => ({ id, type: "photo_upload", timestamp: "t", retryCount: 0, nextAttemptAt: 0, progress: {}, idempotencyKey: `key-${id}-0001`, data: { jobId: "j1", uri: `file:///data/user/0/app/cache/${id}.jpg` }, ...extra });
+
+  test("legacy-only queue: launch keeps the items pending; explicit syncWhenOnline then drops them unsent", async () => {
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([LEGACY("old1"), LEGACY("old2"), LEGACY("old3")]));
+    const h = await mountHook();
+    expect(h.current.pendingCount).toBe(3);
+    expect((await stored()).map((o) => o.id)).toEqual(["old1", "old2", "old3"]);
+    // foreground resume is passive too
+    await act(async () => { appStateHandlers.forEach((fn) => fn("active")); });
+    await settle();
+    expect(h.current.pendingCount).toBe(3);
+    let out;
+    await act(async () => { out = await h.current.syncWhenOnline(); });
+    expect(out).toMatchObject({ done: 0, dropped: 3, remaining: 0 });
+    expect(await stored()).toEqual([]);
+  });
+
+  test("mixed queue: launch still pushes the owner-bound item automatically", async () => {
+    const owned = createOperation({ type: "activity_log", data: { jobId: "j1", activityType: "note" } }, Date.now(), { user_id: "uA", org_id: "org1" });
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([LEGACY("old1"), owned]));
+    await mountHook();
+    expect(v1.createActivity).toHaveBeenCalledTimes(1);
+    expect(await stored()).toHaveLength(0);
+  });
+});

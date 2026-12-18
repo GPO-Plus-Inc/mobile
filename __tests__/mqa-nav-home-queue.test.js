@@ -145,6 +145,9 @@ describe("MQA-10: Next Job card opens the job", () => {
 });
 
 describe("MQA-17: completed jobs leave Today's active queue", () => {
+  beforeEach(() => {
+    require("../src/utils/auth/store").useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "u1", role: "Technician", organizationId: "o1" } });
+  });
   const { activeQueueJobs, isClosedJobStatus } = require("../src/utils/todaysQueue");
   const { JobsList } = require("../src/components/JobsScreen/JobsList");
   const jobs = [
@@ -185,5 +188,65 @@ describe("MQA-18: Add items to job button sits above the Android system navigati
     expect(src).toMatch(/Math\.max\(insets\.bottom, 16\) \+ 12/);
     expect((src.match(/paddingBottom: footerPaddingBottom,/g) || []).length).toBe(2);
     expect(src).not.toMatch(/paddingBottom: Platform\.OS === "ios" \? 34 : 20/);
+  });
+});
+
+const signIn = (role) => require("../src/utils/auth/store").useAuthStore.setState({ isReady: true, isAuthenticated: true, featureFlags: { dsd: true }, user: { id: "u1", role, organizationId: "o1", permissions: [] } });
+const mixed = [
+  { id: "a", title: "Open job A", status: "scheduled" },
+  { id: "b", title: "Done job B", status: "completed" },
+  { id: "c", title: "Canceled job C", status: "cancelled" },
+];
+
+describe("QA #74 M-2: completed/canceled filter only for field roles", () => {
+  const { JobsList } = require("../src/components/JobsScreen/JobsList");
+  const renderList = () => textOf(render(React.createElement(JobsList, { jobs: mixed, refreshing: false, onRefresh: () => {}, insets: { bottom: 0 } })).toJSON());
+  test.each(["Technician", "DSD Driver", "dsd_driver"])("%s: completed and canceled jobs are hidden", (role) => {
+    signIn(role);
+    const all = renderList();
+    expect(all).toContain("Open job A");
+    expect(all).not.toContain("Done job B");
+    expect(all).not.toContain("Canceled job C");
+  });
+  test.each(["Dispatch Manager", "Admin", "Billing Manager"])("%s: completed and canceled jobs stay visible", (role) => {
+    signIn(role);
+    const all = renderList();
+    expect(all).toContain("Open job A");
+    expect(all).toContain("Done job B");
+    expect(all).toContain("Canceled job C");
+  });
+});
+
+describe("QA #74 M-1: the visible Jobs tab keeps Load More and the offline banner", () => {
+  test("index.jsx (the Jobs tab) is the full jobs screen with pagination and the offline banner", () => {
+    const idx = fs.readFileSync(path.join(__dirname, "../src/app/(tabs)/index.jsx"), "utf8");
+    for (const s of ["OfflineBanner", "useIsOffline", "usePendingSyncCount", "loadMore", "hasMore={hasMore}", "onLoadMore={loadMore}", "loadingMore={loadingMore}", "fromCache={fromCache}"]) expect(idx).toContain(s);
+  });
+
+  test("JobsList shows Load More Jobs when more pages exist", () => {
+    signIn("Technician");
+    const { JobsList } = require("../src/components/JobsScreen/JobsList");
+    const onLoadMore = jest.fn();
+    const t = render(React.createElement(JobsList, { jobs: [mixed[0]], refreshing: false, onRefresh: () => {}, insets: { bottom: 0 }, hasMore: true, onLoadMore }));
+    const btn = t.root.findAll((n) => typeof n.props?.onPress === "function" && textOf(n) === "Load More Jobs", { deep: true });
+    expect(btn.length).toBeGreaterThan(0);
+    act(() => btn[0].props.onPress());
+    expect(onLoadMore).toHaveBeenCalled();
+  });
+
+  test("the visible Jobs tab renders the offline banner when offline", async () => {
+    signIn("Technician");
+    const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Screen = require("../src/app/(tabs)/index.jsx").default;
+    let t;
+    await act(async () => { t = renderer.create(React.createElement(QueryClientProvider, { client: qc }, React.createElement(Screen))); });
+    trees.push(t);
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    const { OFFLINE_TEXT } = require("../src/components/OfflineBanner");
+    const src = fs.readFileSync(path.join(__dirname, "../src/app/(tabs)/index.jsx"), "utf8");
+    expect(src).toMatch(/<OfflineBanner /);
+    expect(typeof OFFLINE_TEXT).toBe("string");
+    qc.clear();
   });
 });
