@@ -21,6 +21,26 @@ function toPurpose(type) {
 // replays from that file later). If the queue cannot be read, nothing is deleted.
 const PENDING_OPERATIONS_KEY = "offlineSync_pendingOperations";
 
+// QA PR #78 M-1: load these at module load, not lazily inside the cleanup. The unmount cleanup can
+// run after the screen is gone, and a lazy require() at that point can run after a Jest environment
+// has been torn down ("trying to import a file after the Jest environment has been torn down").
+// A module that fails to load is kept as null; cleanup then deletes nothing.
+let stagedPhotoFileSystem = null;
+try {
+  stagedPhotoFileSystem = require("expo-file-system/legacy");
+} catch {
+  stagedPhotoFileSystem = null;
+}
+let stagedPhotoAsyncStorage = null;
+try {
+  // Some suites import this hook without the AsyncStorage native module; a failure only means the
+  // queue cannot be read, so no staged file is deleted.
+  const asyncStorageModule = require("@react-native-async-storage/async-storage");
+  stagedPhotoAsyncStorage = asyncStorageModule.default || asyncStorageModule;
+} catch {
+  stagedPhotoAsyncStorage = null;
+}
+
 function decodeUriSafe(uri) {
   try {
     return decodeURIComponent(uri);
@@ -44,9 +64,8 @@ function isAppOwnedCacheUri(uri, roots) {
 async function queuedFileUriSet() {
   const set = new Set();
   try {
-    // Required lazily: some suites import this hook without the AsyncStorage native mock.
-    const asyncStorageModule = require("@react-native-async-storage/async-storage");
-    const AsyncStorage = asyncStorageModule.default || asyncStorageModule;
+    const AsyncStorage = stagedPhotoAsyncStorage;
+    if (!AsyncStorage || typeof AsyncStorage.getItem !== "function") return null;
     const raw = await AsyncStorage.getItem(PENDING_OPERATIONS_KEY);
     const ops = raw ? JSON.parse(raw) : [];
     for (const op of Array.isArray(ops) ? ops : []) {
@@ -68,7 +87,8 @@ export async function deleteStagedPhotoFiles(uris) {
   if (list.length === 0) return 0;
   let deleted = 0;
   try {
-    const FileSystem = require("expo-file-system/legacy");
+    const FileSystem = stagedPhotoFileSystem;
+    if (!FileSystem) return 0;
     const roots = [FileSystem.cacheDirectory, FileSystem.documentDirectory];
     const owned = list.filter((u) => isAppOwnedCacheUri(u, roots));
     if (owned.length === 0) return 0;
@@ -168,14 +188,16 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
     const inFlight = inFlightRef.current;
     return () => {
       aliveRef.current = false;
-      setTimeout(() => {
+      // Microtask instead of a timer (QA PR #78 M-1): it runs right after the current commit, after a
+      // StrictMode remount has set aliveRef back to true, and never outlives the Jest environment.
+      queueMicrotask(() => {
         if (aliveRef.current) return; // remounted (StrictMode): still on screen
         const uris = stagedRef.current.items
           .filter((p) => p && !inFlight.has(p.id))
           .map((p) => p.uri);
         stagedRef.current = { jobKey: stagedRef.current.jobKey, items: [] };
         if (uris.length > 0) void deleteStagedPhotoFiles(uris);
-      }, 0);
+      });
     };
   }, []);
 

@@ -388,3 +388,44 @@ describe("L-3: staged batch upload is hidden and blocked on a closed job", () =>
     h.unmount();
   });
 });
+
+describe("QA PR #78 M-1: unmount cleanup leaves no timer and keeps StrictMode safety", () => {
+  const cam = `${CACHE}ImagePicker/cam-1.jpg`;
+
+  afterEach(async () => {
+    // Flush the deferred unmount cleanup before the test (and the Jest environment) ends.
+    await flush();
+  });
+
+  test("unmount cleanup schedules no setTimeout", async () => {
+    const h = harness((p) => usePhotoCapture(p.job, p.fetch, { isOnline: true }));
+    h.rerender({ job: { id: "jobA", status: "in_progress" }, fetch: jest.fn(async () => {}) });
+    await act(async () => { await h.ref.current.stageCameraPhoto("before"); });
+    const timeoutSpy = jest.spyOn(global, "setTimeout");
+    h.unmount();
+    const zeroTimers = timeoutSpy.mock.calls.filter((c) => !c[1]).length;
+    timeoutSpy.mockRestore();
+    expect(zeroTimers).toBe(0);
+    await flush();
+    expect(deleted()).toEqual([cam]);
+  });
+
+  test("StrictMode simulated remount keeps staged files; real unmount deletes them", async () => {
+    const ref = { current: null };
+    function Probe() {
+      ref.current = usePhotoCapture({ id: "jobA", status: "in_progress" }, jest.fn(async () => {}), { isOnline: true });
+      return null;
+    }
+    let tree;
+    act(() => {
+      tree = renderer.create(React.createElement(React.StrictMode, null, React.createElement(Probe)));
+    });
+    await act(async () => { await ref.current.stageCameraPhoto("before"); });
+    await flush();
+    expect(ref.current.pendingPhotos.before).toHaveLength(1);
+    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+    await flush();
+    expect(deleted()).toEqual([cam]);
+  });
+});
