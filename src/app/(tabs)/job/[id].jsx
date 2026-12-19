@@ -275,6 +275,9 @@ export default function JobDetailScreen() {
     timeline: jobTimeline,
     loading,
     onRefresh: fetchJobDetail,
+    // PM-39: changes on every job detail read (pull-to-refresh, reload after sync), so the activity log
+    // (posted technician notes) is re-read too.
+    detailUpdatedAt: detailLastUpdated,
   });
 
   // Removed per-job location tracking; handled globally on Clock In
