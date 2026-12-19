@@ -1,6 +1,7 @@
 // Offline capture: photos and signatures go through the existing offline queue
 // (JPEG / PNG rules checked first, stable Idempotency-Key assigned by the queue).
 import { validatePhoto, validateSignature, pngDataUrlFromBase64 } from "./uploadRules";
+import { customerReviewFields } from "./customerReview";
 
 export const SAVED_OFFLINE_MESSAGE = "Saved. It will upload when you're back online.";
 
@@ -36,10 +37,12 @@ export async function queuePhotoOffline(queue, { jobId, uri, size, caption, purp
 }
 
 // `dataUrl` must be a real PNG of 1 MB or less.
-export async function queueSignatureOffline(queue, { jobId, dataUrl, signerName }) {
+// Optional review ({ customerRating, customerFeedback }) is kept on the queued item so the
+// sync drain can send it with the signature later.
+export async function queueSignatureOffline(queue, { jobId, dataUrl, signerName, review }) {
   const { bytes } = pngDataUrlFromBase64(dataUrl); // throws if not PNG / over 1 MB
   const bad = validateSignature({ bytes });
   if (bad) return { ok: false, error: bad };
-  const id = await queue({ jobId, dataUrl, signer_name: signerName });
+  const id = await queue({ jobId, dataUrl, signer_name: signerName, ...customerReviewFields(review) });
   return { ok: true, id };
 }

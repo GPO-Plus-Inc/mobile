@@ -5,6 +5,7 @@
 // queued and stored with the item. Every replay reuses it, so a replay after a
 // timeout, a 5xx or an app restart cannot double-apply.
 import { newIdempotencyKey } from "./client";
+import { customerReviewFields } from "../utils/customerReview";
 import { errorCodeOf } from "./errorCode";
 import {
   validatePhoto,
@@ -305,6 +306,8 @@ export async function executeOperation(op, api, deps) {
               storage_key: ref.storage_key,
               ...(ref.storage_key ? {} : { signature_url: ref.file_url }),
               signer_name: d.signer_name || d.signerName,
+              // Optional Customer Review captured with the signature offline (SPEC.md).
+              ...customerReviewFields(d),
             },
             opts,
           ),

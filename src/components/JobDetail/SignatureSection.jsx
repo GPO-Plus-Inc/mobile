@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { PenTool } from "lucide-react-native";
 import { hasImageUrl } from "@/components/MissingImage";
+import { readCustomerReview, CUSTOMER_RATING_MAX } from "@/utils/customerReview";
 
 export function SignatureSection({ signatures, onGetSignature, canCapture = true }) {
   return (
@@ -89,6 +90,36 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
                   minute: "2-digit",
                 })}
               </Text>
+              {/* Optional Customer Review saved with this signature (shown when the API returns it). */}
+              {(() => {
+                const review = readCustomerReview(signature);
+                if (review.rating === null && review.feedback === null) return null;
+                return (
+                  <View testID="signature-customer-review" style={{ marginTop: 6 }}>
+                    {review.rating !== null && (
+                      <Text
+                        testID="signature-customer-rating"
+                        accessibilityLabel={`Customer rating ${review.rating} of ${CUSTOMER_RATING_MAX} stars`}
+                        style={{ fontSize: 13, color: "#F59E0B" }}
+                      >
+                        {"\u2605".repeat(review.rating)}
+                        <Text style={{ color: "#D1D5DB" }}>
+                          {"\u2606".repeat(CUSTOMER_RATING_MAX - review.rating)}
+                        </Text>
+                        <Text style={{ color: "#6B7280" }}>{`  ${review.rating}/${CUSTOMER_RATING_MAX}`}</Text>
+                      </Text>
+                    )}
+                    {review.feedback !== null && (
+                      <Text
+                        testID="signature-customer-feedback"
+                        style={{ fontSize: 12, color: "#4B5563", marginTop: 2, fontStyle: "italic" }}
+                      >
+                        {`“${review.feedback}”`}
+                      </Text>
+                    )}
+                  </View>
+                );
+              })()}
               {!hasImageUrl(signature.signature_url) && (
                 <Text
                   testID="signature-missing"

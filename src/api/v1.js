@@ -7,6 +7,7 @@ import { newIdempotencyKey } from "./client";
 import { getApiBaseUrl } from "./config";
 import { assertUrlAllowedForEnvironment, isAbsoluteHttpUrl, isSameApiOrigin } from "./environments";
 import { putUpload } from "./uploadPut";
+import { customerReviewFields } from "@/utils/customerReview";
 import { errorCodeOf } from "./errorCode";
 import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
 
@@ -870,7 +871,7 @@ export function createV1Api(
     // job_completion (default) or proof_of_delivery.
     createSignature: (
       jobId,
-      { storage_key, signature_url, signer_name, kind },
+      { storage_key, signature_url, signer_name, kind, customerRating, customerFeedback },
       opts = {},
     ) =>
       call(`/v1/jobs/${jid(jobId)}/signatures`, {
@@ -879,6 +880,9 @@ export function createV1Api(
           ...(storage_key ? { storage_key } : { signature_url }),
           ...(signer_name ? { signer_name } : {}),
           ...(kind ? { kind } : {}),
+          // Optional Customer Review (SPEC.md): only a valid 1..5 rating and non-blank
+          // trimmed feedback (<= 2000 chars) are sent; skipped fields are left out.
+          ...customerReviewFields({ customerRating, customerFeedback }),
         },
         ...opts,
       }),
