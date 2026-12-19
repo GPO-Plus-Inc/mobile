@@ -1,5 +1,5 @@
-// Device Farm vc7 fix (item 1): the activity timeline is read from GET /v1/jobs/:id (activity / timeline),
-// never from GET /v1/jobs/:id/activity-log (404 on stage). No error pop-up; no data shows a quiet empty state.
+// Device Farm vc7 fix (item 1): the activity timeline is read from GET /v1/jobs/:id (activity / timeline).
+// PM-39: the hook now also reads GET /v1/jobs/:id/activity-log (served since API #211) for posted notes. No error pop-up; no data shows a quiet empty state.
 jest.mock("lucide-react-native", () => {
   const React = require("react");
   return new Proxy({}, { get: () => () => React.createElement("Icon") });
@@ -73,8 +73,8 @@ describe("GET /v1/jobs/:id keeps the activity list", () => {
   });
 });
 
-describe("useActivityLog no longer calls the activity-log route", () => {
-  it("returns the passed timeline, never calls listActivity and never alerts", async () => {
+describe("useActivityLog reads the activity-log route (PM-39, QA #211 L-1; was: vc7 stopped calling it while it 404ed)", () => {
+  it("reads GET activity-log with limit=100, falls back to the passed timeline when it fails, and never alerts", async () => {
     const { v1 } = require("../src/api/v1");
     const list = jest.spyOn(v1, "listActivity").mockResolvedValue({ ok: false, status: 404, data: {} });
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
@@ -87,20 +87,20 @@ describe("useActivityLog no longer calls the activity-log route", () => {
     expect(ref.v.activities.map((a) => a.id)).toEqual(["act_2", "photo_1", "job_1_created"]);
     expect(ref.v.totalCount).toBe(3);
     expect(ref.v.loading).toBe(false);
-    expect(list).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledWith("j1", { limit: 100, offset: 0 });
     expect(alert).not.toHaveBeenCalled();
     await renderer.act(async () => { tree.update(React.createElement(H, { t: [] })); await flush(); });
     expect(ref.v.activities).toEqual([]);
-    expect(list).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
     renderer.act(() => tree.unmount());
     list.mockRestore();
     alert.mockRestore();
   });
 
-  it("source: no activity-log GET, no Alert in the hook; the job screen feeds it the detail timeline", () => {
+  it("source: activity-log GET, no Alert in the hook; the job screen still feeds it the detail timeline as fallback", () => {
     const hook = read("src/hooks/useActivityLog.js");
-    expect(hook).not.toMatch(/listActivity|Alert/);
+    expect(hook).toMatch(/listActivity/);
+    expect(hook).not.toMatch(/Alert/);
     expect(hook).not.toMatch(/Failed to load activity timeline/);
     const screen = read("src/app/(tabs)/job/[id].jsx");
     expect(screen).toMatch(/timeline: jobTimeline/);
@@ -111,13 +111,15 @@ describe("useActivityLog no longer calls the activity-log route", () => {
 });
 
 describe("ActivityTimeline empty state", () => {
-  it("shows the quiet 'No activities yet' state when there is no timeline data", () => {
+  it("shows the quiet 'No activities yet' state when there is no timeline data", async () => {
     const { ActivityTimeline } = require("../src/components/JobDetail/ActivityTimeline");
+    const { v1 } = require("../src/api/v1");
+    const list = jest.spyOn(v1, "listActivity").mockResolvedValue({ ok: true, status: 200, data: { activities: [], totalCount: 0 } });
     const { useActivityLog } = require("../src/hooks/useActivityLog");
     const ref = {};
     function H() { ref.v = useActivityLog("j1", { timeline: [] }); return null; }
     let h;
-    renderer.act(() => { h = renderer.create(React.createElement(H)); });
+    await renderer.act(async () => { h = renderer.create(React.createElement(H)); await flush(); });
     let tree;
     renderer.act(() => {
       tree = renderer.create(
@@ -136,5 +138,6 @@ describe("ActivityTimeline empty state", () => {
     expect(text).toContain("No activities yet");
     expect(text).not.toMatch(/Failed|Error/);
     renderer.act(() => { tree.unmount(); h.unmount(); });
+    list.mockRestore();
   });
 });
