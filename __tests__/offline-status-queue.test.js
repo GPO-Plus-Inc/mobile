@@ -208,7 +208,8 @@ const windowReject = (code) => ({
 });
 
 describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt", () => {
-  it.each(["too_old", "in_future"])("%s: re-sent once, same key, occurredAt absent; then done", async (code) => {
+  // Security #64 L-A: too_old no longer gets the re-send (see the L-A tests below); only in_future does.
+  it.each(["in_future"])("%s: re-sent once, same key, occurredAt absent; then done", async (code) => {
     const s = await enq("j1", "in_progress");
     // under the local 72 h cap: the server's clock disagrees with the phone's (skew)
     const x = api((j, body, n) => (n === 1 ? windowReject(code) : ok));
@@ -245,7 +246,7 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
   it("never loops: a second window rejection is not re-sent again; the job stops with an issue", async () => {
     await enq("j1", "in_progress");
     await enq("j1", "completed");
-    const x = api(() => windowReject("too_old"));
+    const x = api(() => windowReject("in_future"));
     const r = await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(2);
     expect(r.issues.map((i) => i.code)).toEqual(["VALIDATION_ERROR", "STATUS_QUEUE_STOPPED"]);
@@ -275,7 +276,7 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
   it("a 409 on the re-send is still never retried (condition 5)", async () => {
     await enq("j1", "in_progress");
     await enq("j1", "assigned");
-    const x = api((j, b, n) => (n === 1 ? windowReject("too_old") : { ok: false, status: 409, data: { errorCode: "JOB_CHANGED" } }));
+    const x = api((j, b, n) => (n === 1 ? windowReject("in_future") : { ok: false, status: 409, data: { errorCode: "JOB_CHANGED" } }));
     const r = await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(2);
     expect(r.issues.map((i) => i.code)).toEqual([JOB_CHANGED_OFFLINE, JOB_CHANGED_OFFLINE]);
@@ -293,7 +294,7 @@ describe("6. API #120 L-1: too_old / in_future -> one re-send without occurredAt
   });
   it("a session change before the re-send: nothing is re-sent", async () => {
     await enq("j1", "in_progress");
-    const x = api(() => { bumpSessionEpoch(); return windowReject("too_old"); });
+    const x = api(() => { bumpSessionEpoch(); return windowReject("in_future"); });
     await replayStatusQueue({ api: x, session: A, now });
     expect(x.calls).toHaveLength(1);
   });
@@ -373,7 +374,8 @@ describe("L-1 / L-2 / N-3 (M2, M7): storage and session guards", () => {
   it("L-1: the index entry is written before the queue value", async () => {
     const st = spyStorage();
     await enqueueStatusAction({ owner: A, jobId: "j1", status: "in_progress", now: clock, storage: st });
-    expect(st.log).toEqual(["prism_status_queue_index", statusQueueKey(A)]);
+    // N-B: the backup index is written between the primary index and the queue value.
+    expect(st.log).toEqual(["prism_status_queue_index", "prism_status_queue_index_bak", statusQueueKey(A)]);
     expect(JSON.parse(SecureStore.__mem.get("prism_status_queue_index"))).toEqual([statusQueueKey(A)]);
   });
   it("L-1: if the index write fails, the queue value is never written (so the wipe can't miss it)", async () => {
@@ -530,7 +532,7 @@ describe("7. device time only as occurredAt", () => {
       seen.push({ path, body: JSON.parse(init.body), key: init.headers["Idempotency-Key"] });
       const n = seen.length;
       const text = n % 2 === 1
-        ? JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "SERVER TEXT", details: [{ code: "too_old", path: "occurredAt" }] } })
+        ? JSON.stringify({ success: false, error: { code: "VALIDATION_ERROR", message: "SERVER TEXT", details: [{ code: "in_future", path: "occurredAt" }] } })
         : "{}";
       return { ok: n % 2 === 0, status: n % 2 === 0 ? 200 : 400, text: async () => text, headers: { get: () => null } };
     });

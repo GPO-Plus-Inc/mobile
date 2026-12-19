@@ -18,7 +18,8 @@
 //     fixed "redo it" issue (STATUS_QUEUE_EXPIRED).
 //  6b. Under 72 h (e.g. a phone clock that is off): every action is sent with its occurredAt; the SERVER judges the
 //     window on its own clock (400 VALIDATION_ERROR, details[{code: too_old | in_future, path: occurredAt}]:
-//     more than 72 h old or more than 2 min ahead; no clamping). On exactly those two codes the action is
+//     more than 72 h old or more than 2 min ahead; no clamping). On in_future ONLY (Security #64 L-A: too_old is
+//     the server's own 72 h verdict and is final, dropped with STATUS_QUEUE_EXPIRED) the action is
 //     re-sent ONCE without occurredAt (the server records it at its own time). The "occurredAt dropped" mark
 //     is saved with the action BEFORE the re-send, so no pass, restart or retry can send occurredAt again
 //     or fall back twice: at most one fallback per action, ever.
@@ -55,12 +56,23 @@ export const JOB_CHANGED_OFFLINE = "JOB_CHANGED_OFFLINE";
 // Security #61 L-3: local maximum age by tap time.
 export const STATUS_QUEUE_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 export const STATUS_QUEUE_EXPIRED = "STATUS_QUEUE_EXPIRED";
+// Security #64 L-A: a device clock set BACK after the tap makes "now - tap" smaller (or negative), so the
+// 72 h wall-clock cap alone can be dodged. Two more checks, both fail closed:
+//  - rollback: a tap time more than this margin AFTER the device's current time means the clock went back
+//    (the server itself refuses occurredAt more than 2 min ahead), so the action is treated as expired;
+//  - high-water mark: the latest device time this queue has seen (tap, enqueue or replay) is stored with the
+//    queue and never moves back, so age is also measured from it. An action is expired when EITHER the
+//    current time or the high-water mark is more than 72 h after its tap.
+export const STATUS_QUEUE_CLOCK_ROLLBACK_MARGIN_MS = 2 * 60 * 1000;
 // One fixed note after an accepted #120 re-send without occurredAt.
 export const STATUS_SAVED_AT_SERVER_TIME = "STATUS_SAVED_AT_SERVER_TIME";
 // API #120 L-1: the occurredAt window codes that trigger the one re-send without occurredAt.
 export const OCCURRED_AT_WINDOW_CODES = Object.freeze(["too_old", "in_future"]);
 const KEY_PREFIX = "prism_status_queue_";
 const INDEX_KEY = "prism_status_queue_index";
+// Security #64 N-B: a second copy of the index, written right after the primary (and before the queue
+// value). Only the wipe reads it, so a corrupted primary index no longer leaves queue values behind.
+const INDEX_BACKUP_KEY = "prism_status_queue_index_bak";
 
 export class StatusQueueFullError extends Error {
   constructor() {
@@ -123,11 +135,12 @@ function notify(owner, items) {
   }
 }
 
-const pack = (owner, items) =>
+const pack = (owner, items, highWater) =>
   JSON.stringify({
     u: owner.user_id,
     o: owner.org_id ?? null,
     r: owner.origin ?? null,
+    ...(Number.isFinite(highWater) ? { h: highWater } : {}),
     a: items.map((i) => ({
       j: i.jobId,
       s: i.status,
@@ -135,30 +148,44 @@ const pack = (owner, items) =>
       t: i.occurredAt,
       ...(i.noOccurredAt ? { x: 1 } : {}),
       ...(i.serverRetries ? { n: i.serverRetries } : {}),
+      ...(i.noInventoryRequired === true ? { i: 1 } : {}),
     })),
   });
 
 // -> the current owner's actions [{ jobId, status, key, occurredAt }], oldest first. Never throws.
 export async function readStatusQueue(owner, storage = secureStatusStorage) {
+  return (await readRecord(owner, storage)).items;
+}
+
+// The queue plus its high-water mark (L-A). highWater is null when absent or unreadable.
+async function readRecord(owner, storage) {
   const key = statusQueueKey(owner);
-  if (!key) return [];
+  if (!key) return { items: [], highWater: null };
   try {
     const raw = await storage.getItem(key);
-    if (!raw) return [];
+    if (!raw) return { items: [], highWater: null };
     const v = JSON.parse(raw);
-    if (!ownerMatches({ user_id: v.u, org_id: v.o, ...(v.r ? { origin: v.r } : {}) }, owner)) return [];
-    return (Array.isArray(v.a) ? v.a : []).map((a) => ({
+    if (!ownerMatches({ user_id: v.u, org_id: v.o, ...(v.r ? { origin: v.r } : {}) }, owner)) return { items: [], highWater: null };
+    const items = (Array.isArray(v.a) ? v.a : []).map((a) => ({
       jobId: String(a.j),
       status: a.s,
       key: a.k,
       occurredAt: a.t,
       ...(a.x ? { noOccurredAt: true } : {}),
       ...(Number.isInteger(a.n) && a.n > 0 ? { serverRetries: a.n } : {}),
+      ...(a.i === 1 && a.s === "completed" ? { noInventoryRequired: true } : {}),
     }));
+    return { items, highWater: Number.isFinite(v.h) ? v.h : null };
   } catch {
-    return [];
+    return { items: [], highWater: null };
   }
 }
+
+// L-A: the high-water mark only ever moves forward.
+const raiseHighWater = (stored, t) => {
+  const vals = [stored, t].filter((x) => Number.isFinite(x));
+  return vals.length ? Math.max(...vals) : null;
+};
 
 // The index lists every queue key ever written on this device (SecureStore can't list or scan keys by
 // prefix, so the index is how the wipe finds them). Security #61 L-1: the index entry is written BEFORE the
@@ -172,20 +199,30 @@ async function readIndex(storage) {
   return index;
 }
 
-async function writeQueue(owner, items, storage) {
+async function writeQueue(owner, items, storage, highWater) {
   const key = statusQueueKey(owner);
   if (items.length === 0) {
     await storage.removeItem(key); // the index entry stays until the wipe; harmless
   } else {
     const index = await readIndex(storage);
-    if (!index.includes(key)) await storage.setItem(INDEX_KEY, JSON.stringify([...index, key]));
-    await storage.setItem(key, pack(ownerFromProfile(owner), items));
+    const next = index.includes(key) ? index : [...index, key];
+    if (next !== index) await storage.setItem(INDEX_KEY, JSON.stringify(next));
+    // N-B: keep the backup equal to the primary, still before the value is written.
+    const serialized = JSON.stringify(next);
+    let backup = null;
+    try {
+      backup = await storage.getItem(INDEX_BACKUP_KEY);
+    } catch {
+      backup = null;
+    }
+    if (backup !== serialized) await storage.setItem(INDEX_BACKUP_KEY, serialized);
+    await storage.setItem(key, pack(ownerFromProfile(owner), items, highWater));
   }
   notify(owner, items);
 }
 
 // Called at tap time. Returns the stored action. Throws when there is no session or the queue is full.
-export function enqueueStatusAction({ owner, jobId, status, now = Date.now(), storage = secureStatusStorage }) {
+export function enqueueStatusAction({ owner, jobId, status, noInventoryRequired = false, now = Date.now(), storage = secureStatusStorage }) {
   const o = ownerFromProfile(owner);
   if (!o) return Promise.reject(new Error("Sign in before queueing offline work"));
   if (jobId == null || !STATUS_QUEUE_STATUSES.includes(status)) return Promise.reject(new Error("Invalid status change"));
@@ -198,30 +235,34 @@ export function enqueueStatusAction({ owner, jobId, status, now = Date.now(), st
   }
   // Full ISO 8601 with Z (toISOString), the format API #120 accepts.
   const action = { jobId: String(jobId), status, key, occurredAt: new Date(now).toISOString() };
+  // PR #73 L-1: keep the tech's "No inventory required" choice with a queued completion, strict true only.
+  if (status === "completed" && noInventoryRequired === true) action.noInventoryRequired = true;
   const stale = () => isLocalWipeInProgress() || epoch !== getSessionEpoch();
   return withQueueLock(async () => {
     if (stale()) throw new Error("Session changed");
-    const items = await readStatusQueue(owner, storage);
+    const { items, highWater } = await readRecord(owner, storage);
     if (items.length >= STATUS_QUEUE_MAX_ITEMS) throw new StatusQueueFullError();
     // Security #61 L-2: a sign-out / switch during the read must not re-create the queue after the wipe.
     if (stale()) throw new Error("Session changed");
-    await writeQueue(owner, [...items, action], storage);
+    await writeQueue(owner, [...items, action], storage, raiseHighWater(highWater, now));
     return action;
   });
 }
 
 // Sign-out, user switch and account deletion: remove every owner's queue on this device.
 export async function wipeStatusQueues(storage = secureStatusStorage) {
-  let index = [];
-  let raw = null;
-  try {
-    raw = await storage.getItem(INDEX_KEY);
-    index = JSON.parse(raw || "[]");
-    if (!Array.isArray(index)) index = [];
-  } catch {
-    index = [];
-  }
-  index = index.filter((k) => typeof k === "string" && k.startsWith(KEY_PREFIX));
+  const listed = async (k) => {
+    try {
+      const v = JSON.parse((await storage.getItem(k)) || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  };
+  // N-B: the union of the primary index and its backup.
+  const index = [...new Set([...(await listed(INDEX_KEY)), ...(await listed(INDEX_BACKUP_KEY))])].filter(
+    (k) => typeof k === "string" && k.startsWith(KEY_PREFIX),
+  );
   for (const k of index) {
     try {
       await storage.removeItem(k);
@@ -229,7 +270,13 @@ export async function wipeStatusQueues(storage = secureStatusStorage) {
       // keep going
     }
   }
-  if (raw != null) await storage.removeItem(INDEX_KEY);
+  for (const k of [INDEX_KEY, INDEX_BACKUP_KEY]) {
+    try {
+      await storage.removeItem(k);
+    } catch {
+      // keep going
+    }
+  }
   notify(null, []);
   return index.length;
 }
@@ -242,6 +289,22 @@ const isRetryable = (r) =>
   (r.status === 409 && errorCodeOf(r) === "IDEMPOTENCY_IN_PROGRESS");
 
 // 400 VALIDATION_ERROR whose details name occurredAt with too_old / in_future (API #120).
+// Which occurredAt window code the rejection names (too_old | in_future), or null.
+export function occurredAtWindowCode(r) {
+  if (!isOccurredAtWindowRejection(r)) return null;
+  const d = r.data || {};
+  const details = [
+    ...(Array.isArray(d.errorDetails) ? d.errorDetails : []),
+    ...(d.error && typeof d.error === "object" && Array.isArray(d.error.details) ? d.error.details : []),
+  ];
+  const hit = details.find((x) => {
+    if (!x || typeof x !== "object") return false;
+    const path = Array.isArray(x.path) ? x.path.join(".") : x.path;
+    return path === "occurredAt" && OCCURRED_AT_WINDOW_CODES.includes(x.code);
+  });
+  return hit ? hit.code : null;
+}
+
 export function isOccurredAtWindowRejection(r) {
   if (!r || r.ok || r.status !== 400) return false;
   const d = r.data || {};
@@ -260,10 +323,10 @@ export function isOccurredAtWindowRejection(r) {
 async function markNoOccurredAt(session, key, storage, stale) {
   return withQueueLock(async () => {
     if (stale()) return false;
-    const current = await readStatusQueue(session, storage);
+    const { items: current, highWater } = await readRecord(session, storage);
     if (!current.some((a) => a.key === key)) return false;
     try {
-      await writeQueue(session, current.map((a) => (a.key === key ? { ...a, noOccurredAt: true } : a)), storage);
+      await writeQueue(session, current.map((a) => (a.key === key ? { ...a, noOccurredAt: true } : a)), storage, highWater);
     } catch {
       return false; // mark not saved: no re-send
     }
@@ -275,6 +338,8 @@ const send = async (api, a) => {
   try {
     // 1 + 7: the stored key, and the device time only as occurredAt (absent after the #120 fallback).
     const body = a.noOccurredAt ? { status: a.status } : { status: a.status, occurredAt: a.occurredAt };
+    // PR #73 L-1: a queued completion keeps the tech's "No inventory required" choice on every send.
+    if (a.status === "completed" && a.noInventoryRequired === true) body.no_inventory_required = true;
     return await api.replayJobStatus(a.jobId, body, { idempotencyKey: a.key });
   } catch {
     return { ok: false, status: 0, data: {} };
@@ -305,8 +370,10 @@ export async function replayStatusQueue({ api, session, now = () => Date.now(), 
   if (!owner) return out;
   const epoch = getSessionEpoch();
   const stale = () => isLocalWipeInProgress() || epoch !== getSessionEpoch();
-  const items = await readStatusQueue(session, storage);
+  const { items, highWater: storedHighWater } = await readRecord(session, storage);
   if (items.length === 0) return out;
+  // L-A: raise (never lower) the high-water mark with the current device time.
+  const highWater = raiseHighWater(storedHighWater, now());
 
   const stoppedJobs = new Set(); // 3. a non-retryable answer stops that job's queue
   const droppedJobs = new Set(); // 5. stale 409: the rest of the job's queue is dropped
@@ -328,7 +395,14 @@ export async function replayStatusQueue({ api, session, now = () => Date.now(), 
     // 6a (L-3): older than 72 h by its tap time (or no readable tap time): never sent. The job's later
     // actions are not sent either (they'd run on top of a step the tech has to redo).
     const tapped = Date.parse(a.occurredAt);
-    if (!Number.isFinite(tapped) || now() - tapped > STATUS_QUEUE_MAX_AGE_MS) {
+    if (
+      !Number.isFinite(tapped) ||
+      now() - tapped > STATUS_QUEUE_MAX_AGE_MS ||
+      // L-A: clock set back after the tap (tap is in the device's future), or more than 72 h by the
+      // high-water mark even though the clock now reads earlier.
+      tapped - now() > STATUS_QUEUE_CLOCK_ROLLBACK_MARGIN_MS ||
+      (highWater != null && highWater - tapped > STATUS_QUEUE_MAX_AGE_MS)
+    ) {
       out.issues.push(issueOf(a, session, STATUS_QUEUE_EXPIRED, null, now()));
       stoppedJobs.add(a.jobId);
       continue;
@@ -336,6 +410,14 @@ export async function replayStatusQueue({ api, session, now = () => Date.now(), 
     let r = await send(api, a);
     // 6 (#120 L-1): one re-send without occurredAt, only if this action still carried it. The mark is
     // saved first; if it can't be saved (session changed, action gone), nothing is re-sent.
+    // L-A: only in_future gets the re-send without occurredAt. too_old is the server's own 72 h verdict;
+    // re-sending without occurredAt would apply it at server time and bypass that check. too_old is final:
+    // dropped with the fixed redo issue, and the job's later actions are not sent.
+    if (!a.noOccurredAt && isOccurredAtWindowRejection(r) && occurredAtWindowCode(r) === "too_old") {
+      out.issues.push(issueOf(a, session, STATUS_QUEUE_EXPIRED, 400, now()));
+      stoppedJobs.add(a.jobId);
+      continue;
+    }
     if (!a.noOccurredAt && isOccurredAtWindowRejection(r) && !stale()) {
       if (await markNoOccurredAt(session, a.key, storage, stale)) {
         a = { ...a, noOccurredAt: true };
@@ -378,11 +460,11 @@ export async function replayStatusQueue({ api, session, now = () => Date.now(), 
   await withQueueLock(async () => {
     if (stale()) return;
     // Actions queued during the replay (not in our snapshot) are kept, after ours.
-    const current = await readStatusQueue(session, storage);
+    const { items: current, highWater: currentHighWater } = await readRecord(session, storage);
     const seen = new Set(items.map((a) => a.key));
     const added = current.filter((a) => !seen.has(a.key));
     if (stale()) return;
-    await writeQueue(session, [...keep, ...added], storage);
+    await writeQueue(session, [...keep, ...added], storage, raiseHighWater(currentHighWater, highWater));
   });
   const shown = [...out.issues, ...out.notes];
   if (shown.length > 0 && !stale()) await record(shown);

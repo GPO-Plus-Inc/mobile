@@ -651,8 +651,9 @@ export function useOfflineSync() {
 
   // Flag-gated (featureLocks.OFFLINE_STATUS_QUEUE_ENABLED, off): Start / Pause / Complete while offline.
   // (encrypted status queue, one UUIDv4 key per tap; see src/utils/statusQueue.js)
-  const queueJobStatus = async ({ jobId, status }) => {
-    const action = await enqueueStatusAction({ owner: currentOwner(), jobId, status });
+  const queueJobStatus = async ({ jobId, status, noInventoryRequired }) => {
+    // PR #73 L-1: the completion's "No inventory required" choice is stored with the queued action.
+    const action = await enqueueStatusAction({ owner: currentOwner(), jobId, status, noInventoryRequired: noInventoryRequired === true });
     if (onlineRef.current) syncWhenOnline();
     return action.key;
   };

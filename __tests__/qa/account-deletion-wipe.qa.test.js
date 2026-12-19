@@ -111,7 +111,11 @@ describe("QA 0024 (4) wipeLocalData clears everything, observed at the OS level"
     expect([...new Set(SecureStore.deleteItemAsync.mock.calls.map((c) => c[0]))].sort()).toEqual(
       // secfix F6: the full wipe deletes BOTH environments' token pairs (production legacy keys + stage suffix).
       // mobile #51 Security L-1: the wipe also deletes the per-user location disclosure acknowledgement.
-      [ACCESS_KEY, REFRESH_KEY, `${ACCESS_KEY}.stage`, `${REFRESH_KEY}.stage`, "prism.v1.locationDisclosureAck"].sort(),
+      // PR #76 (#64 N-B): the status-queue wipe also deletes the queue index and its backup copy.
+      [
+        ACCESS_KEY, REFRESH_KEY, `${ACCESS_KEY}.stage`, `${REFRESH_KEY}.stage`, "prism.v1.locationDisclosureAck",
+        "prism_status_queue_index", "prism_status_queue_index_bak",
+      ].sort(),
     );
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith("background-location-task");
     expect(await AsyncStorage.getAllKeys()).toEqual([]);
