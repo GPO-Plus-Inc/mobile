@@ -37,6 +37,14 @@ const UNKNOWN_ROLES = ["Billing", "billing", "Billing Clerk", "something-new", "
 const text = (n) => { const o = []; const w = (x) => { if (typeof x === "string") o.push(x); else if (x && x.children) x.children.forEach(w); }; w(n); return o.join(""); };
 const hosts = (tree, id) => tree.root.findAll((n) => n.props && n.props.testID === id && typeof n.props.onPress === "function").slice(0, 1);
 const countText = (tree, s) => text(tree.toJSON()).split(s).length - 1;
+// MQA-24 (Dec 19): the Delete account row moved off the main Settings card into a collapsed-by-default
+// "Manage Account" disclosure at the very bottom of Settings. It is still one tap away and opens the same
+// /account/delete screen, so these checks expand "Manage Account" first, then assert the same things as before.
+const expandManageAccount = (t) => {
+  const rows = t.root.findAll((n) => n.props && n.props.testID === "settings-manage-account" && typeof n.props.onPress === "function");
+  expect(rows.length).toBeGreaterThan(0);
+  renderer.act(() => rows[0].props.onPress());
+};
 
 let tree;
 afterEach(() => { if (tree) renderer.act(() => tree.unmount()); tree = null; jest.clearAllMocks(); });
@@ -54,6 +62,7 @@ describe("QA 0024 (1) Settings row for every role", () => {
         expect(vis.settings).toBe(true);
       }
       mount(role);
+      expandManageAccount(tree);
       const rows = hosts(tree, "settings-delete-account");
       expect(rows).toHaveLength(1);
       expect(countText(tree, "Delete account")).toBe(1);
@@ -68,16 +77,21 @@ describe("QA 0024 (1) Settings row for every role", () => {
   test("row shows even before /v1/me has loaded (no user) and with an unknown role", () => {
     for (const role of [null, "something-new"]) {
       mount(role);
+      expandManageAccount(tree);
       expect(hosts(tree, "settings-delete-account")).toHaveLength(1);
       expect(countText(tree, "Delete account")).toBe(1);
       renderer.act(() => tree.unmount()); tree = null;
     }
   });
-  test("row sits directly after Sign Out (and is not inside any role condition in the source)", () => {
+  // MQA-24: was "row sits directly after Sign Out"; the row now sits at the very bottom, after "Manage Account".
+  test("row sits at the very bottom after Manage Account, not next to Sign Out (and is not inside any role condition in the source)", () => {
     mount("technician");
+    expect(text(tree.toJSON()).indexOf("Delete account")).toBe(-1);
+    expandManageAccount(tree);
     const out = text(tree.toJSON());
     expect(out.indexOf("Sign Out")).toBeGreaterThan(-1);
-    expect(out.indexOf("Delete account")).toBeGreaterThan(out.indexOf("Sign Out"));
+    expect(out.indexOf("Manage Account")).toBeGreaterThan(out.indexOf("Sign Out"));
+    expect(out.indexOf("Delete account")).toBeGreaterThan(out.indexOf("Manage Account"));
     const src = fs.readFileSync(path.join(ROOT, "src/app/(tabs)/settings.jsx"), "utf8");
     const i = src.indexOf('testID="settings-delete-account"');
     const before = src.slice(Math.max(0, i - 400), i);

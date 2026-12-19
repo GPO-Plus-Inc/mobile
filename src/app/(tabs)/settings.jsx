@@ -9,9 +9,8 @@ import { useOfflineSync } from "@/hooks/useOfflineSync";
 import { LocationControl } from "@/components/LocationControl";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { OfflineSyncStatus } from "@/components/OfflineSyncStatus";
-import { LogOut, User, Bluetooth, Wifi, Package, Trash2 } from "lucide-react-native";
+import { LogOut, User, Bluetooth, Wifi, Package } from "lucide-react-native";
 import { router } from "expo-router";
-import { BRAND } from "@/constants/brand";
 import { useState } from "react";
 import useBranding from "@/utils/useBranding";
 import { CrashTestPanel } from "@/components/CrashTestPanel";
@@ -67,6 +66,10 @@ export default function SettingsScreen() {
     forceSync,
     clearOfflineData,
   } = useOfflineSync();
+
+  // MQA-24: the Delete account entry is tucked inside a collapsed-by-default "Manage Account" disclosure
+  // at the very bottom of Settings, so it cannot be tapped by accident next to Sign Out.
+  const [manageAccountOpen, setManageAccountOpen] = useState(false);
 
   // Scanner controls (moved here from the Scanner tab)
   const [isConnected, setIsConnected] = useState(false);
@@ -321,8 +324,6 @@ export default function SettingsScreen() {
               flexDirection: "row",
               alignItems: "center",
               padding: 16,
-              borderBottomWidth: 1,
-              borderBottomColor: "#F3F4F6",
             }}
           >
             <LogOut size={20} color="#EF4444" />
@@ -335,30 +336,6 @@ export default function SettingsScreen() {
               }}
             >
               Sign Out
-            </Text>
-          </TouchableOpacity>
-          {/* Account deletion (Apple 5.1.1(v) / Google Play). Shown to every role. */}
-          <TouchableOpacity
-            onPress={() => router.push("/account/delete")}
-            accessibilityRole="button"
-            accessibilityLabel="Delete account"
-            testID="settings-delete-account"
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              padding: 16,
-            }}
-          >
-            <Trash2 size={20} color={BRAND.accent} />
-            <Text
-              style={{
-                fontSize: 16,
-                color: BRAND.accent,
-                marginLeft: 12,
-                fontWeight: "500",
-              }}
-            >
-              Delete account
             </Text>
           </TouchableOpacity>
         </View>
@@ -376,6 +353,47 @@ export default function SettingsScreen() {
           )}
         </View>
         <CrashTestPanel />
+
+        {/* MQA-24: low-visibility account management, last item on the screen, below the app version.
+            Collapsed by default. Shown to every role (Apple 5.1.1(v) / Google Play: deletion stays reachable
+            in the app). Expanding reveals a subtle text link that opens the same /account/delete flow. */}
+        <View style={{ alignItems: "center", marginTop: 24 }} testID="settings-manage-account-section">
+          <TouchableOpacity
+            onPress={() => setManageAccountOpen((open) => !open)}
+            accessibilityRole="button"
+            accessibilityLabel="Manage Account"
+            accessibilityState={{ expanded: manageAccountOpen }}
+            accessibilityHint={manageAccountOpen ? "Hides account options" : "Shows account options"}
+            testID="settings-manage-account"
+            hitSlop={{ top: 8, bottom: 8, left: 16, right: 16 }}
+            style={{ paddingVertical: 8, paddingHorizontal: 12 }}
+          >
+            <Text style={{ fontSize: 12, color: "#9CA3AF" }}>
+              {manageAccountOpen ? "Manage Account \u25B4" : "Manage Account \u25BE"}
+            </Text>
+          </TouchableOpacity>
+          {manageAccountOpen && (
+            <TouchableOpacity
+              onPress={() => router.push("/account/delete")}
+              accessibilityRole="button"
+              accessibilityLabel="Delete account"
+              accessibilityHint="Opens the account deletion screen"
+              testID="settings-delete-account"
+              hitSlop={{ top: 6, bottom: 6, left: 16, right: 16 }}
+              style={{ paddingVertical: 8, paddingHorizontal: 12, marginTop: 4 }}
+            >
+              <Text
+                style={{
+                  fontSize: 12,
+                  color: "#9CA3AF",
+                  textDecorationLine: "underline",
+                }}
+              >
+                Delete account
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </ScrollView>
     </View>
   );

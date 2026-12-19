@@ -660,13 +660,20 @@ describe("settings row and layout wiring (source)", () => {
   const fs = require("fs");
   const path = require("path");
   const read = (p) => fs.readFileSync(path.join(__dirname, "..", p), "utf8");
-  it("Delete account sits under Sign Out, destructive, for every role", () => {
+  // MQA-24 (Dec 19): was "Delete account sits under Sign Out, destructive, for every role". The row moved to a
+  // collapsed-by-default "Manage Account" disclosure at the very bottom of Settings and is now a subtle
+  // low-contrast link instead of the accent-colored (BRAND.accent) row. Route and "no role condition" unchanged.
+  it("Delete account sits inside the bottom Manage Account disclosure, not under Sign Out, for every role", () => {
     const src = read("src/app/(tabs)/settings.jsx");
     const row = src.slice(src.indexOf("Sign Out"));
     expect(row).toMatch(/testID="settings-delete-account"/);
     expect(row.indexOf("settings-delete-account")).toBeGreaterThan(0);
     expect(src).toMatch(/router\.push\("\/account\/delete"\)/);
-    expect(src).toMatch(/color: BRAND\.accent/);
+    expect(src.indexOf('testID="settings-delete-account"')).toBeGreaterThan(src.indexOf("Field Service Manager"));
+    expect(src.indexOf('testID="settings-delete-account"')).toBeGreaterThan(src.indexOf('testID="settings-manage-account"'));
+    expect(src).toMatch(/const \[manageAccountOpen, setManageAccountOpen\] = useState\(false\);/);
+    expect(src).toMatch(/\{manageAccountOpen && \(/);
+    expect(src).not.toMatch(/BRAND\.accent/);
     const deleteRow = src.slice(src.indexOf("settings-delete-account") - 200, src.indexOf("Delete account\n"));
     expect(deleteRow).not.toMatch(/isAdmin|\.role|permission|&&/i);
     expect(BRAND.accent).toBe("#DC2626");
