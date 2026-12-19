@@ -15,6 +15,7 @@ import { isNotClockedInResult, showClockInPrompt } from "@/utils/clockInPrompt";
 import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
 import { completionFailureMessage } from "@/utils/noInventoryRequired";
+import { normalizeJobStatus } from "@/utils/jobStatusActions";
 
 // Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
 // QA #61 M-1: Pause is "scheduled" on the job screen (jobStatusActions); "assigned" kept for other callers.
@@ -32,7 +33,12 @@ export function isFinalStartRefusal(response) {
   );
 }
 
-export function startRefusalMessage(response) {
+export function startRefusalMessage(response, { isRestart = false } = {}) {
+  if (isRestart) {
+    return response?.status === 403
+      ? "You don't have permission to restart this job."
+      : "This job can no longer be restarted. It has been refreshed.";
+  }
   return response?.status === 403
     ? "You don't have permission to start this job."
     : "This job can no longer be started. It has been refreshed.";
@@ -135,7 +141,9 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           ...(noInventoryRequired ? { no_inventory_required: true } : {}),
         });
 
-        // #44 contract: a Start the server refuses (403 for a role that may not start it, or
+        const isRestart = normalizeJobStatus(job.status) === "completed";
+
+        // #44 contract: a Start/Restart the server refuses (403 for a role that may not start it, or
         // 409 INVALID_STATUS_TRANSITION when the job is no longer startable, e.g. someone else
         // started it) is final: short message, refetch the job, no retry and nothing queued.
         if (
@@ -143,7 +151,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           newStatus === "in_progress" &&
           isFinalStartRefusal(response)
         ) {
-          Alert.alert("Can't start this job", startRefusalMessage(response));
+          Alert.alert(
+            isRestart ? "Can't restart this job" : "Can't start this job",
+            startRefusalMessage(response, { isRestart }),
+          );
           try {
             await fetchJobDetail();
           } catch {}
@@ -207,8 +218,8 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           console.log("Job status update successful, refreshing job detail");
           await fetchJobDetail();
 
-          // Automatically start timer when job starts
-          if (newStatus === "in_progress" && startTimer) {
+          // Automatically start timer when job starts (not on restart: timer is manual on restart)
+          if (newStatus === "in_progress" && !isRestart && startTimer) {
             try {
               console.log("Auto-starting timer for job start");
               await startTimer("Job started automatically");
@@ -234,7 +245,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
           }
 
           // Show simple confirmation for restart
-          if (newStatus === "in_progress" && job.status === "completed") {
+          if (newStatus === "in_progress" && isRestart) {
             Alert.alert(
               "Job Restarted",
               "The job has been restarted. Timer can be started manually if needed.",
