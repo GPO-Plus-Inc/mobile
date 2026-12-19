@@ -229,6 +229,10 @@ export default function JobDetailScreen() {
     showSignatureModal,
     customerName,
     savingSignature,
+    customerRating,
+    customerFeedback,
+    setCustomerRating,
+    setCustomerFeedback,
     setCustomerName,
     handleSignature,
     openSignatureModal,
@@ -673,6 +677,10 @@ export default function JobDetailScreen() {
         savingSignature={savingSignature}
         onCustomerNameChange={setCustomerName}
         onSignatureComplete={handleSignature}
+        customerRating={customerRating}
+        customerFeedback={customerFeedback}
+        onCustomerRatingChange={setCustomerRating}
+        onCustomerFeedbackChange={setCustomerFeedback}
         onClose={closeSignatureModal}
       />
 
