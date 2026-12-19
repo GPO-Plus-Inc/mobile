@@ -98,6 +98,12 @@ export async function deleteQueuedFiles() {
       const { deleteSignatureCacheDir } = require("@/utils/signatureFile");
       await deleteSignatureCacheDir();
     } catch {}
+    // Security L-1 (PR #75): downloaded service report PDFs (<cache>/service-reports/ and legacy
+    // <cache>/service-report-*.pdf) go too, on sign-out and account deletion. Best-effort.
+    try {
+      const { deleteServiceReportCacheFiles } = require("@/utils/openPdf");
+      await deleteServiceReportCacheFiles(FileSystem);
+    } catch {}
   }
 }
 
