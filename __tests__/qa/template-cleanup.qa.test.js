@@ -39,7 +39,9 @@ describe("QA 0019: removed packages stay removed", () => {
   });
   test("no patches/ file targets a removed package; every patch targets an installed version", () => {
     const bad = [];
-    for (const p of fs.readdirSync(path.join(ROOT, "patches"))) {
+    // PM-35 (#63 N-2/N-3): only *.patch files are patches; a doc note next to a patch (e.g. the
+    // decode-uri-component README) is ignored by patch-package and by this check.
+    for (const p of fs.readdirSync(path.join(ROOT, "patches")).filter((f) => f.endsWith(".patch"))) {
       const m = p.match(/^(.+)\+(\d[^+]*)\.patch$/);
       const name = m[1].replace(/\+/g, "/");
       if (REMOVED.includes(name)) bad.push(`${p}: removed package`);

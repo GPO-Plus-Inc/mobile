@@ -66,9 +66,17 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
   } = controls;
   // Flag off (default): never queue a status change; behavior is exactly the online-only flow.
   const canQueueStatus = (s) => statusQueueEnabled === true && typeof queueJobStatus === "function" && QUEUEABLE.has(s);
+  // PR #73 L-1: a completion queued offline carries the "No inventory required" choice read at tap time
+  // (strict true only), so the replay sends it the same way the online completion does.
+  const noInventoryRequiredFor = (s) =>
+    s === "completed" && typeof getNoInventoryRequired === "function" && getNoInventoryRequired() === true;
   const queueStatus = async (s) => {
     try {
-      await queueJobStatus({ jobId: job.id || job._id, status: s });
+      await queueJobStatus({
+        jobId: job.id || job._id,
+        status: s,
+        ...(noInventoryRequiredFor(s) ? { noInventoryRequired: true } : {}),
+      });
       Alert.alert("Saved offline", SAVED_OFFLINE_MESSAGE);
       return true;
     } catch {
@@ -264,7 +272,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart, isOnline, queueJobStatus, statusQueueEnabled],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart, isOnline, queueJobStatus, statusQueueEnabled, getNoInventoryRequired],
   );
 
   // PM-7 (3): an offline tick that could not be queued (no signed-in identity, or storage failed) is rolled
