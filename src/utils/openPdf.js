@@ -105,14 +105,46 @@ export async function fetchLatestServiceReportPdf({ list, baseUrl }) {
   return { ok: true, url: doc.pdf_url, report: doc };
 }
 
+// Security L-1 (PR #75): downloaded service report PDFs (customer PII) live in a dedicated cache
+// subfolder so sign-out and account-deletion wipes can remove all of them at once
+// (wipeLocalData.deleteQueuedFiles), together with any legacy <cache>/service-report-*.pdf files.
+export const SERVICE_REPORT_DIR_NAME = "service-reports/";
+export const SERVICE_REPORT_FILE_RE = /^service-report-[A-Za-z0-9_-]*\.pdf$/;
+
+function withSlash(dir) {
+  return dir.endsWith("/") ? dir : `${dir}/`;
+}
+
+export function serviceReportDir(fs) {
+  const base = fs.cacheDirectory || fs.documentDirectory;
+  if (!base) return null;
+  return `${withSlash(base)}${SERVICE_REPORT_DIR_NAME}`;
+}
+
 async function defaultDownloadPdf(url, fileName) {
   if (!isSafePdfUrl(url)) throw new Error(PDF_BAD_LINK);
   const FileSystem = require("expo-file-system/legacy");
-  const dir = FileSystem.cacheDirectory || FileSystem.documentDirectory;
+  const dir = serviceReportDir(FileSystem);
   if (!dir) throw new Error(PDF_DOWNLOAD_FAILED);
-  const destUri = `${dir}${fileName}`;
+  // fileName comes from safeReportFileName ([A-Za-z0-9_-] only), so it cannot leave the folder.
+  const safeName = SERVICE_REPORT_FILE_RE.test(fileName) ? fileName : "service-report-latest.pdf";
+  const destUri = `${dir}${safeName}`;
+  try {
+    if (typeof FileSystem.makeDirectoryAsync === "function") {
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+    }
+  } catch {}
   // No Authorization header: signed pdf_url is self-authenticated.
-  const res = await FileSystem.downloadAsync(url, destUri);
+  let res;
+  try {
+    res = await FileSystem.downloadAsync(url, destUri);
+  } catch (e) {
+    // Network drop mid-download: remove the partial file (Security Info, PR #75).
+    try {
+      await FileSystem.deleteAsync(destUri, { idempotent: true });
+    } catch {}
+    throw e;
+  }
   if (!res || typeof res.status !== "number" || res.status < 200 || res.status >= 300) {
     try {
       await FileSystem.deleteAsync(destUri, { idempotent: true });
@@ -120,6 +152,41 @@ async function defaultDownloadPdf(url, fileName) {
     throw new Error(PDF_DOWNLOAD_FAILED);
   }
   return res.uri || destUri;
+}
+
+// Security L-1 (PR #75): remove every downloaded service report PDF (the service-reports/ cache
+// folder and legacy <cache|docs>/service-report-*.pdf files) on sign-out / account deletion.
+// Best-effort; never throws.
+export async function deleteServiceReportCacheFiles(fs) {
+  const FileSystem = fs || require("expo-file-system/legacy");
+  const bases = [...new Set([FileSystem.cacheDirectory, FileSystem.documentDirectory].filter((d) => typeof d === "string" && d))];
+  for (const rawBase of bases) {
+    const base = withSlash(rawBase);
+    // Only when the folder exists (and only if existence can be checked), so the wipe does not
+    // issue a delete for a folder that was never created.
+    try {
+      if (typeof FileSystem.getInfoAsync === "function") {
+        const info = await FileSystem.getInfoAsync(`${base}${SERVICE_REPORT_DIR_NAME}`);
+        if (info && info.exists) {
+          await FileSystem.deleteAsync(`${base}${SERVICE_REPORT_DIR_NAME}`, { idempotent: true });
+        }
+      }
+    } catch {}
+    if (typeof FileSystem.readDirectoryAsync !== "function") continue;
+    let names = [];
+    try {
+      names = await FileSystem.readDirectoryAsync(base);
+    } catch {
+      continue;
+    }
+    for (const name of Array.isArray(names) ? names : []) {
+      if (typeof name !== "string" || !SERVICE_REPORT_FILE_RE.test(name)) continue;
+      try {
+        await FileSystem.deleteAsync(`${base}${name}`, { idempotent: true });
+      } catch {}
+    }
+  }
+  return true;
 }
 
 async function defaultOpenDownloadedPdf(localUri, fallbackUrl) {

@@ -182,6 +182,7 @@ function PhotoCategory({
   buttonLabel,
   canCapture = true,
   gatedMessage = null,
+  showPendingBatch = true,
 }) {
   const effectiveLabel =
     pending.length > 0 ? "Take Another" : buttonLabel;
@@ -290,14 +291,18 @@ function PhotoCategory({
         <PhotoGallery photos={photos} emptyMessage="No photos" />
       </ScrollView>
 
-      <PendingBatchStrip
-        purpose={purpose}
-        pending={pending}
-        onRemove={onRemovePending}
-        onUpload={onUploadPending}
-        uploadingPhoto={uploadingPhoto}
-        buttonColor={buttonColor}
-      />
+      {/* Security L-3 (PR #75): no staged-batch strip / Upload button on a closed job or when the
+          user cannot capture photos. */}
+      {showPendingBatch ? (
+        <PendingBatchStrip
+          purpose={purpose}
+          pending={pending}
+          onRemove={onRemovePending}
+          onUpload={onUploadPending}
+          uploadingPhoto={uploadingPhoto}
+          buttonColor={buttonColor}
+        />
+      ) : null}
 
       {status && status.message ? (
         <Text
@@ -340,7 +345,9 @@ export function PhotoSection({
 
   const normalized = normalizeJobStatus(jobStatus);
   const hasStatus = normalized.length > 0;
-  const isClosed = normalized === "completed" || normalized === "cancelled";
+  // Security L-3 (PR #75): "canceled" spelling counts as closed too.
+  const isClosed =
+    normalized === "completed" || normalized === "cancelled" || normalized === "canceled";
   const isStarted = !hasStatus || normalized === "in_progress";
 
   const beforeGatedMessage =
@@ -414,6 +421,7 @@ export function PhotoSection({
             buttonLabel="Take Before"
             canCapture={effectiveCanCaptureBefore}
             gatedMessage={beforeGatedMessage}
+            showPendingBatch={canCapture && !isClosed}
           />
         </View>
       )}
@@ -446,6 +454,7 @@ export function PhotoSection({
           buttonColor="#10B981"
           buttonLabel="Take After"
           canCapture={effectiveCanCaptureAfter}
+          showPendingBatch={canCapture && !isClosed}
         />
       )}
     </View>
