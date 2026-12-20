@@ -42,6 +42,8 @@ import { SendDocumentSection } from "@/components/JobDetail/SendDocumentSection"
 import { SendDocumentModal } from "@/components/JobDetail/SendDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
+import PlanogramEnforcementSection from "@/components/JobDetail/PlanogramEnforcementSection";
+import { isPlanogramEnforced } from "@/utils/planogram";
 import EquipmentAssetsSection from "@/components/JobDetail/EquipmentAssetsSection";
 import {
   EQUIPMENT_AI_ENABLED,
@@ -318,6 +320,13 @@ export default function JobDetailScreen() {
 
   const { beforePhotos, afterPhotos } = categorizePhotos(attachments);
 
+  // vc14: Planogram Enforcement is data-driven (planogramEnforcement.enforced + planogram items), no role check.
+  const planogramEnforced = isPlanogramEnforced(job);
+  // A before photo counts once it is uploaded, or as soon as it is taken and staged for upload.
+  const hasBeforePhoto =
+    beforePhotos.length > 0 ||
+    (Array.isArray(pendingPhotos?.before) && pendingPhotos.before.length > 0);
+
   // Memoize statusActions to ensure proper updates when job status changes
   const statusActions = useMemo(() => {
     if (!job) return [];
@@ -336,6 +345,8 @@ export default function JobDetailScreen() {
   }, [job, checklist, updateJobStatus, me?.id, me?.role, user?.id, caps.completeJob, caps.startPauseJob]);
 
   const handleAddInventory = () => {
+    // vc14: enforced planogram jobs have no freeform inventory selection.
+    if (planogramEnforced) return;
     setShowInventoryScanner(true);
   };
 
@@ -587,6 +598,18 @@ export default function JobDetailScreen() {
           jobStatus={job.status}
         />
 
+        {/* vc14: Planogram Enforcement, right after the Before Photos, only when the job is enforced */}
+        {planogramEnforced && (
+          <PlanogramEnforcementSection
+            job={job}
+            jobId={job?.id ?? job?._id ?? id}
+            hasBeforePhoto={hasBeforePhoto}
+            readOnly={jobIsClosed}
+            canSave={caps.editLineItems}
+            onSaved={() => fetchJobDetail?.()}
+          />
+        )}
+
         {(caps.editLineItems || caps.viewLineItems) && (
         <InventorySection
           lineItems={lineItems}
@@ -597,6 +620,7 @@ export default function JobDetailScreen() {
           onUpdateQuantity={caps.editLineItems ? updateQuantity : undefined}
           onRemoveItem={caps.editLineItems ? removeItem : undefined}
           scanningInventory={scanningInventory}
+          inventorySelectionLocked={planogramEnforced}
           showPricing={true}
           serviceReports={serviceReports}
           onViewServiceReport={handleViewServiceReport}
@@ -697,7 +721,7 @@ export default function JobDetailScreen() {
       />
 
       <InventoryScannerModal
-        visible={showInventoryScanner}
+        visible={showInventoryScanner && !planogramEnforced}
         onClose={() => setShowInventoryScanner(false)}
         onBarcodeScanned={handleBarcodeScanned}
         onInventorySelected={handleInventorySelected}

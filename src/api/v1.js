@@ -1051,6 +1051,20 @@ export function createV1Api(
       call(`/v1/inventory/planograms/${jid(planogramId)}`),
     // v1.2.7 read-only grid for a job: { planogram_id, cells: [...] }. No write route yet.
     getJobPlanogram: (jobId) => call(`/v1/jobs/${jid(jobId)}/planogram`),
+    // vc14: Planogram Enforcement (api/planogram-enforcement). POST /v1/jobs/:jobId/planogram/counts
+    // { items: [{ itemId, onShelfCount }] }: exactly one entry per planogram item, onShelfCount an integer
+    // 0..1000000. 200 { jobId, hasPlanogram, planogram, compliance, planogramEnforcement }. Idempotent
+    // overwrite on open jobs. Only itemId and onShelfCount are sent (strict body).
+    submitJobPlanogramCounts: (jobId, items) =>
+      call(`/v1/jobs/${jid(jobId)}/planogram/counts`, {
+        method: "POST",
+        body: {
+          items: (Array.isArray(items) ? items : []).map((i) => ({
+            itemId: String(i?.itemId ?? ""),
+            onShelfCount: i?.onShelfCount,
+          })),
+        },
+      }),
     // v1.2.8: set one cell. cellId is r<row>c<col>. Body is strict {status, note?}: leaving
     // note out keeps the earlier note. Idempotency-Key is required (missing key: 422).
     updatePlanogramCell(jobId, cellId, fields, opts = {}) {
