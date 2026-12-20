@@ -209,8 +209,9 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
     return true;
   };
 
-  // Stage picker results for the job that was open when the picker started. If the screen now
-  // shows a different job (route id changed while the picker was open), discard them instead.
+  // MQA-25: staged photos come only from live camera capture (launchCameraAsync).
+  // Stage camera results for the job that was open when the camera started. If the screen now
+  // shows a different job (route id changed while the camera was open), discard them instead.
   const stageAssets = (purpose, assets, startedForJobKey) => {
     const added = (Array.isArray(assets) ? assets : [])
       .filter((a) => a && typeof a.uri === "string" && a.uri.length > 0)
@@ -384,41 +385,6 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
     }
   };
 
-  // MQA-13 + MQA-14: Multi-select photos from library into the batch (no crop, no per-photo popup).
-  const pickLibraryPhotos = async (type) => {
-    const purpose = toPurpose(type);
-    if (!checkClosedGate()) return;
-    const startedForJobKey = jobKeyRef.current;
-    if (!checkBeforeGate(purpose)) return;
-
-    try {
-      if (typeof ImagePicker.requestMediaLibraryPermissionsAsync === "function") {
-        const permissionResult =
-          await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permissionResult.granted) {
-          Alert.alert(
-            "Permission Required",
-            "Photo library permission is required to select photos",
-          );
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: false,
-        allowsMultipleSelection: true,
-        quality: 0.8,
-      });
-
-      if (!result.canceled && Array.isArray(result.assets) && result.assets.length > 0) {
-        stageAssets(purpose, result.assets, startedForJobKey);
-      }
-    } catch (error) {
-      console.error("Failed to pick photos:", error);
-    }
-  };
-
   const removePendingPhoto = (type, photoId) => {
     const purpose = toPurpose(type);
     const removed = pendingPhotos[purpose].find((p) => p.id === photoId);
@@ -551,7 +517,6 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
     pendingPhotos,
     uploadStatus,
     stageCameraPhoto,
-    pickLibraryPhotos,
     removePendingPhoto,
     uploadPendingPhotos,
   };

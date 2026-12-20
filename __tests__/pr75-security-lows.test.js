@@ -169,6 +169,15 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
   const cam = `${CACHE}ImagePicker/cam-1.jpg`;
   const lib1 = `${CACHE}ImagePicker/lib-1.jpg`;
   const lib2 = `${CACHE}ImagePicker/lib-2.jpg`;
+  // MQA-25: the library picker is removed. Stage two photos with two live camera captures that
+  // return the same URIs the former library mock returned, so the file-cleanup assertions are unchanged.
+  const stageTwoAfterViaCamera = async (h) => {
+    ImagePicker.launchCameraAsync
+      .mockImplementationOnce(async () => ({ canceled: false, assets: [{ uri: lib1 }] }))
+      .mockImplementationOnce(async () => ({ canceled: false, assets: [{ uri: lib2 }] }));
+    await h.ref.current.stageCameraPhoto("after");
+    await h.ref.current.stageCameraPhoto("after");
+  };
 
   function mount(job, offline = { isOnline: true }) {
     let current = { job, fetch: jest.fn(async () => {}), offline };
@@ -205,7 +214,7 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
     const h = mount({ id: "jobA", status: "in_progress" });
     await act(async () => {
       await h.ref.current.stageCameraPhoto("before");
-      await h.ref.current.pickLibraryPhotos("after");
+      await stageTwoAfterViaCamera(h);
     });
     expect(h.ref.current.pendingPhotos.before).toHaveLength(1);
     expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
@@ -258,7 +267,7 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
 
   test("removing a staged photo deletes its cached file", async () => {
     const h = mount({ id: "jobA", status: "in_progress" });
-    await act(async () => { await h.ref.current.pickLibraryPhotos("after"); });
+    await act(async () => { await stageTwoAfterViaCamera(h); });
     const id = h.ref.current.pendingPhotos.after[0].id;
     await act(async () => { h.ref.current.removePendingPhoto("after", id); });
     await flush();
@@ -271,7 +280,7 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
     jest.spyOn(v1, "uploadJobFile").mockResolvedValue({ ok: true, storageKey: "k", url: "https://cdn.example/p.jpg" });
     jest.spyOn(v1, "createAttachment").mockResolvedValue({ ok: true, data: {} });
     const h = mount({ id: "jobA", status: "in_progress" });
-    await act(async () => { await h.ref.current.pickLibraryPhotos("after"); });
+    await act(async () => { await stageTwoAfterViaCamera(h); });
     await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
     await flush();
     expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
@@ -285,7 +294,7 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
   test("failed uploads stay staged and keep their files for retry", async () => {
     jest.spyOn(v1, "uploadJobFile").mockResolvedValue({ ok: false, status: 500 });
     const h = mount({ id: "jobA", status: "in_progress" });
-    await act(async () => { await h.ref.current.pickLibraryPhotos("after"); });
+    await act(async () => { await stageTwoAfterViaCamera(h); });
     await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
     await flush();
     expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
@@ -302,7 +311,7 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
       return "id";
     });
     const h = mount({ id: "jobA", status: "in_progress" }, { isOnline: false, queuePhotoUpload });
-    await act(async () => { await h.ref.current.pickLibraryPhotos("after"); });
+    await act(async () => { await stageTwoAfterViaCamera(h); });
     await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
     await flush();
     expect(queuePhotoUpload).toHaveBeenCalledTimes(2);
@@ -381,7 +390,7 @@ describe("L-3: staged batch upload is hidden and blocked on a closed job", () =>
     expect(uploadSpy).not.toHaveBeenCalled();
     await act(async () => {
       await h.ref.current.stageCameraPhoto("after");
-      await h.ref.current.pickLibraryPhotos("before");
+      await h.ref.current.stageCameraPhoto("before");
     });
     expect(h.ref.current.pendingPhotos.after).toHaveLength(1);
     expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
