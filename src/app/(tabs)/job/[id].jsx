@@ -3,6 +3,7 @@ import { v1, isJobClosedStatus } from "@/api/v1";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
+import { jobBreadcrumbLabel, setJobBreadcrumb, resetJobBreadcrumb } from "@/utils/jobBreadcrumb";
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
@@ -132,6 +133,13 @@ export default function JobDetailScreen() {
     fromCache: detailFromCache,
     lastUpdated: detailLastUpdated,
   } = useJobDetail(id);
+
+  // vc14 item 2: publish a clean top-bar label ("Job #<number>" or the job title, "Job" while
+  // loading / not found) so the header never shows the route name "job/[id]".
+  useEffect(() => {
+    setJobBreadcrumb(job ? jobBreadcrumbLabel(job) : "Job");
+    return () => resetJobBreadcrumb();
+  }, [job]);
   // Flag-gated offline status queue: "Start waiting to sync" on this job until it replays.
   const pendingStatus = usePendingStatusLabel(id);
 

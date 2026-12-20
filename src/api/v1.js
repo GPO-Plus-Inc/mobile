@@ -10,6 +10,7 @@ import { putUpload } from "./uploadPut";
 import { customerReviewFields } from "@/utils/customerReview";
 import { errorCodeOf } from "./errorCode";
 import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
+import { photosQueryString } from "@/utils/photosGallery";
 
 export { errorCodeOf };
 import {
@@ -1173,6 +1174,11 @@ export function createV1Api(
       if (mode === "return") return api.dsdReturn(body, opts);
       throw new Error("Unknown DSD mode");
     },
+    // vc14 item 3: Photos gallery (GRO-50). Read-only. Query params per the API contract
+    // (from, to, accountId, locationId, location, jobId, driverId, purpose, source, q, limit, cursor);
+    // buildPhotosQuery (utils/photosGallery.js) leaves blank params out. GET /v1/photos/filters takes none.
+    listPhotos: (params = {}) => call(`/v1/photos${photosQueryString(params)}`),
+    getPhotoFilters: () => call("/v1/photos/filters"),
     // Read-only: the caller's own vehicle (or an office caller's default location) and the latest movements.
     dsdStock: () => call("/v1/dsd/stock"),
     dsdMovements: ({ jobId, type, limit = DSD_MOVEMENTS_LIMIT, cursor } = {}) => {

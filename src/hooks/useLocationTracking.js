@@ -691,7 +691,7 @@ export function useLocationTracking(jobId = null, trackingEnabled = false) {
       pausesUpdatesAutomatically: false,
       // Android: a foreground service keeps collection alive in the background.
       foregroundService: {
-        notificationTitle: "PRISM+ Technician",
+        notificationTitle: "PRISM+",
         notificationBody: "Sharing your location while you are clocked in.",
         notificationColor: "#1F2937",
       },

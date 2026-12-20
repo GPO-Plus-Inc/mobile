@@ -86,7 +86,6 @@ export default function SignInScreen() {
       <StatusBar style="light" />
       <View style={[styles.header, { paddingTop: insets.top + 24 }]} testID="sign-in-header">
         <BrandMark size={32} />
-        <Text style={[styles.headerSubtitle, body]}>Technician</Text>
       </View>
       <View style={styles.content}>
       <Text style={[styles.title, heading]}>Sign in</Text>

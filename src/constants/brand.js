@@ -10,7 +10,7 @@
 // mark, destructive actions and alerts. See src/theme/brand.js for how the tokens are applied.
 export const BRAND = Object.freeze({
   name: "PRISM+",
-  appName: "PRISM+ Technician",
+  appName: "PRISM+",
   header: "#1F2937",
   accent: "#DC2626",
   background: "#1F2937",

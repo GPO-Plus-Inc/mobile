@@ -22,12 +22,45 @@ import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { headerColor, primaryColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
 import { BrandMark } from "@/components/BrandMark";
+import { useJobBreadcrumb } from "@/utils/jobBreadcrumb";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
 
 // MQA-9: content height of the bottom tab bar (icon + full label), excluding the bottom inset.
 export const TAB_BAR_CONTENT_HEIGHT = 64;
+
+// vc14 item 2: the individual Job screen top bar shows the PRISM+ mark followed by the job label
+// (job number or title, "Job" while loading) instead of the route name "job/[id]".
+export function JobBreadcrumbTitle() {
+  const label = useJobBreadcrumb();
+  const heading = useBrandFont(FONT_FAMILY.heading);
+  return (
+    <View
+      testID="job-breadcrumb"
+      style={{ flexDirection: "row", alignItems: "center", maxWidth: "100%" }}
+    >
+      <BrandMark size={20} />
+      <Text
+        testID="job-breadcrumb-label"
+        numberOfLines={1}
+        accessibilityRole="header"
+        style={[
+          {
+            color: BLEND.onHeader,
+            fontSize: 16,
+            fontWeight: "600",
+            marginLeft: 10,
+            flexShrink: 1,
+          },
+          heading,
+        ]}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
 
 export default function TabLayout() {
   const { accent, header } = useBranding();
@@ -108,7 +141,7 @@ export default function TabLayout() {
           ...heading,
         },
         headerTintColor: BLEND.onHeader,
-        headerTitle: () => <BrandMark size={18} />,
+        headerTitle: () => <BrandMark size={20} />,
         tabBarStyle: {
           backgroundColor: BLEND.card,
           borderTopWidth: 1,
@@ -195,6 +228,9 @@ export default function TabLayout() {
         name="job/[id]"
         options={{
           href: null,
+          // vc14 item 2: never fall back to the route name "job/[id]" as the title.
+          title: "Job",
+          headerTitle: () => <JobBreadcrumbTitle />,
         }}
       />
       {/* MQA-9: (tabs)/jobs.jsx is a second copy of the jobs list that is not the Jobs tab (that is

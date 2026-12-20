@@ -28,7 +28,7 @@ export default function SignInRequiredScreen() {
         testID="role-lockout"
         style={[styles.root, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 16 }]}
       >
-        <Text style={styles.title}>This account can't use the Technician app</Text>
+        <Text style={styles.title}>This account can't use PRISM+</Text>
         <Text style={styles.body}>
           Your role isn't set up for this app. Ask your administrator for access, or sign out
           below. You can also delete your account.

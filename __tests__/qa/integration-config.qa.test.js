@@ -80,7 +80,10 @@ describe("QA 0028 F1: location permissions and iOS strings survive", () => {
     expect(app.android.permissions.filter((p) => !union.android.permissions.includes(p))).toEqual(["android.permission.POST_NOTIFICATIONS"]);
     expect({ ...app.android, allowBackup: undefined, blockedPermissions: undefined, permissions: undefined }).toEqual({ ...union.android, allowBackup: undefined, blockedPermissions: undefined, permissions: undefined });
     expect(plugin("expo-location")).toEqual(union.plugins.find((x) => Array.isArray(x) && x[0] === "expo-location")[1]);
-    expect([app.slug, app.scheme, app.name]).toEqual([union.slug, union.scheme, union.name]);
+    // vc14 item 4 (rename to PRISM+): the display name is now "PRISM+" (was union.name "PRISM+ Technician");
+    // slug and scheme are unchanged, as is android.package.
+    expect([app.slug, app.scheme]).toEqual([union.slug, union.scheme]);
+    expect(app.name).toBe("PRISM+");
   });
 });
 
