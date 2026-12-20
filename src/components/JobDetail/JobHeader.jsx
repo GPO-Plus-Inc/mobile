@@ -2,9 +2,17 @@ import { View, Text, TouchableOpacity } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { ArrowLeft, Clock, Play, Square } from "lucide-react-native";
+import { BLEND, FONT_FAMILY } from "@/constants/brand";
+import useBranding from "@/utils/useBranding";
+import { headerColor } from "@/theme/brand";
+import { useBrandFont } from "@/theme/fonts";
+import { BrandMark } from "@/components/BrandMark";
 
 export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
   const insets = useSafeAreaInsets();
+  const { header } = useBranding();
+  const heading = useBrandFont(FONT_FAMILY.headingBold);
+  const body = useBrandFont(FONT_FAMILY.body);
 
   const formatCurrentTime = (date) => {
     if (!date) return "";
@@ -18,7 +26,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
   return (
     <View
       style={{
-        backgroundColor: "#2563EB",
+        backgroundColor: headerColor(header),
         paddingTop: insets.top,
         paddingBottom: 16,
         paddingHorizontal: 20,
@@ -34,10 +42,11 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
           <ArrowLeft size={24} color="#fff" />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 18, fontWeight: "bold", color: "#fff" }}>
+          <BrandMark size={14} style={{ marginBottom: 4 }} />
+          <Text style={[{ fontSize: 18, fontWeight: "bold", color: "#fff" }, heading]}>
             {job.title}
           </Text>
-          <Text style={{ fontSize: 14, color: "#DBEAFE", marginTop: 2 }}>
+          <Text style={[{ fontSize: 14, color: BLEND.onHeaderMuted, marginTop: 2 }, body]}>
             {job.client_name}
           </Text>
         </View>
@@ -47,11 +56,11 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
       <View
         style={{
           marginTop: 16,
-          backgroundColor: isTimerActive ? "#1E3A8A" : "#1D4ED8",
+          backgroundColor: BLEND.headerRaised,
           borderRadius: 12,
           padding: 16,
           borderWidth: 1,
-          borderColor: isTimerActive ? "#3B82F6" : "#60A5FA",
+          borderColor: isTimerActive ? BLEND.primary : BLEND.headerBorder,
         }}
       >
         {/* Current Time */}
@@ -66,7 +75,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
           <Text
             style={{
               fontSize: 14,
-              color: "#DBEAFE",
+              color: BLEND.onHeaderMuted,
               fontWeight: "500",
             }}
           >
@@ -90,7 +99,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: isTimerActive ? "#1E40AF" : "#3B82F6",
+            backgroundColor: isTimerActive ? BLEND.header : BLEND.primary,
             borderRadius: 8,
             paddingVertical: 12,
             paddingHorizontal: 16,
@@ -105,7 +114,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
           <Text
             style={{
               fontSize: 12,
-              color: "#DBEAFE",
+              color: BLEND.onHeaderMuted,
               fontWeight: "600",
               marginLeft: 8,
               marginRight: 16,
@@ -169,7 +178,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
             <Text
               style={{
                 fontSize: 11,
-                color: "#DBEAFE",
+                color: BLEND.onHeaderMuted,
                 fontStyle: "italic",
               }}
             >

@@ -9,9 +9,9 @@ import {
 } from "react-native";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import KeyboardAvoidingAnimatedView from "@/components/KeyboardAvoidingAnimatedView";
-import useBranding from "@/utils/useBranding";
 import { Redirect } from "expo-router";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
+import { BLEND } from "@/constants/brand";
 
 export default function SalesScreen() {
   const visible = useVisibleStaffTabs();
@@ -23,7 +23,6 @@ export default function SalesScreen() {
 
 function SalesScreenBody() {
   const qc = useQueryClient();
-  const { accent } = useBranding();
 
   const clientsQuery = useQuery({
     queryKey: ["clients-sales"],
@@ -261,7 +260,7 @@ function SalesScreenBody() {
                   style={{
                     padding: 10,
                     backgroundColor:
-                      selectedClient === c.id ? "#EFF6FF" : "#fff",
+                      selectedClient === c.id ? BLEND.primaryTint : "#fff",
                     borderBottomWidth: 1,
                     borderColor: "#F3F4F6",
                   }}
@@ -471,7 +470,7 @@ function SalesScreenBody() {
             <TouchableOpacity
               onPress={addItem}
               style={{
-                backgroundColor: "#3B82F6",
+                backgroundColor: BLEND.primary,
                 paddingVertical: 10,
                 paddingHorizontal: 12,
                 borderRadius: 8,
@@ -498,7 +497,7 @@ function SalesScreenBody() {
                 {it.quantity} x ${Number(it.unit_price || 0).toFixed(2)}
               </Text>
               <TouchableOpacity onPress={() => removeItem(idx)}>
-                <Text style={{ color: accent }}>Remove</Text>
+                <Text style={{ color: BLEND.alert }}>Remove</Text>
               </TouchableOpacity>
             </View>
           ))}
@@ -528,7 +527,7 @@ function SalesScreenBody() {
             disabled={createEstimate.isLoading}
             style={{
               flex: 1,
-              backgroundColor: "#2563EB",
+              backgroundColor: BLEND.primary,
               paddingVertical: 12,
               borderRadius: 8,
             }}

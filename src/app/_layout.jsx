@@ -14,6 +14,11 @@ import { resolvePendingDeletion } from "@/utils/pendingDeletion";
 import { wipeLocalData } from "@/utils/wipeLocalData";
 import { markWipeComplete } from "@/utils/wipeComplete";
 import { onForcedSignOut } from "@/utils/onForcedSignOut";
+import { loadBrandFonts } from "@/theme/fonts";
+
+// GRO-58 Blend: start loading the bundled Poppins / Open Sans fonts in the background. Never awaited,
+// so the splash screen and first render never wait for fonts; on failure the system font is used.
+loadBrandFonts();
 
 // No-op unless EXPO_PUBLIC_SENTRY_DSN is set.
 initCrashReporting();

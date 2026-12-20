@@ -21,6 +21,10 @@ import {
 } from "@/api/environments";
 import { useAuthStore } from "@/utils/auth/store";
 import { confirmDiscardUnsynced } from "@/utils/unsyncedChanges";
+import { StatusBar } from "expo-status-bar";
+import { BLEND, FONT_FAMILY, RADIUS } from "@/constants/brand";
+import { useBrandFont } from "@/theme/fonts";
+import { BrandMark } from "@/components/BrandMark";
 
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
@@ -30,6 +34,10 @@ export default function SignInScreen() {
   const [loading, setLoading] = useState(false);
   const [apiEnv, setApiEnv] = useState(() => getApiEnvironment());
   const canSwitchEnv = Platform.OS === "web" && isStageToggleAllowed() && !isApiEnvironmentLocked();
+  // GRO-58 Blend: Poppins headings, Open Sans body/inputs/buttons (system font until loaded).
+  const heading = useBrandFont(FONT_FAMILY.headingBold);
+  const body = useBrandFont(FONT_FAMILY.body);
+  const buttonFont = useBrandFont(FONT_FAMILY.button);
 
   const onSelectEnv = (env) => {
     if (loading) return;
@@ -72,11 +80,17 @@ export default function SignInScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 16 }]}
+      style={[styles.root, { paddingBottom: insets.bottom + 16 }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <Text style={styles.title}>PRISM+ Technician</Text>
-      <Text style={styles.subtitle}>Sign in with your staff account</Text>
+      <StatusBar style="light" />
+      <View style={[styles.header, { paddingTop: insets.top + 24 }]} testID="sign-in-header">
+        <BrandMark size={32} />
+        <Text style={[styles.headerSubtitle, body]}>Technician</Text>
+      </View>
+      <View style={styles.content}>
+      <Text style={[styles.title, heading]}>Sign in</Text>
+      <Text style={[styles.subtitle, body]}>Sign in with your staff account</Text>
       {canSwitchEnv ? (
         <View style={styles.envSwitch}>
           <EnvTab
@@ -94,13 +108,13 @@ export default function SignInScreen() {
         </View>
       ) : null}
       {apiEnv === "stage" ? (
-        <Text style={styles.envNote}>
+        <Text style={[styles.envNote, body]}>
           Stage account uses {API_ENVIRONMENTS.stage}. Nothing is sent to production.
         </Text>
       ) : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <Text style={[styles.error, body]}>{error}</Text> : null}
       <TextInput
-        style={styles.input}
+        style={[styles.input, body]}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="email"
@@ -112,7 +126,7 @@ export default function SignInScreen() {
         editable={!loading}
       />
       <TextInput
-        style={styles.input}
+        style={[styles.input, body]}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="password"
@@ -125,16 +139,17 @@ export default function SignInScreen() {
         onSubmitEditing={onSubmit}
       />
       <Pressable
-        style={[styles.button, loading && styles.buttonDisabled]}
+        style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
         onPress={onSubmit}
         disabled={loading}
       >
         {loading ? (
           <ActivityIndicator color="#fff" />
         ) : (
-          <Text style={styles.buttonText}>Sign in</Text>
+          <Text style={[styles.buttonText, buttonFont]}>Sign in</Text>
         )}
       </Pressable>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -152,15 +167,22 @@ function EnvTab({ label, active, onPress, disabled }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#F8FAFC", paddingHorizontal: 24 },
-  title: { fontSize: 28, fontWeight: "700", color: "#0F172A", marginBottom: 8 },
-  subtitle: { fontSize: 16, color: "#475569", marginBottom: 24 },
-  error: { color: "#B91C1C", marginBottom: 12 },
+  root: { flex: 1, backgroundColor: BLEND.screen },
+  header: {
+    backgroundColor: BLEND.header,
+    paddingHorizontal: 24,
+    paddingBottom: 24,
+  },
+  headerSubtitle: { color: BLEND.onHeaderMuted, fontSize: 14, marginTop: 4, letterSpacing: 0.5 },
+  content: { flex: 1, paddingHorizontal: 24, paddingTop: 24 },
+  title: { fontSize: 26, fontWeight: "700", color: BLEND.text, marginBottom: 8 },
+  subtitle: { fontSize: 16, color: BLEND.textSecondary, marginBottom: 24 },
+  error: { color: BLEND.alert, marginBottom: 12 },
   input: {
     backgroundColor: "#fff",
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 10,
+    borderColor: BLEND.border,
+    borderRadius: RADIUS.control,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
@@ -168,12 +190,13 @@ const styles = StyleSheet.create({
     color: "#0F172A",
   },
   button: {
-    backgroundColor: "#2563EB",
-    borderRadius: 10,
+    backgroundColor: BLEND.primary,
+    borderRadius: RADIUS.pill,
     paddingVertical: 14,
     alignItems: "center",
     marginTop: 8,
   },
+  buttonPressed: { backgroundColor: BLEND.primaryPressed },
   buttonDisabled: { opacity: 0.7 },
   buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
   envSwitch: {

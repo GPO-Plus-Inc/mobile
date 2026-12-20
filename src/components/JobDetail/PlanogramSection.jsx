@@ -14,6 +14,7 @@ import { useViewMode } from "@/utils/viewMode";
 import { v1, MAX_CELL_NOTE, CELL_STATUSES } from "@/api/v1";
 import { newIdempotencyKey } from "@/api/client";
 import { PLANOGRAM_GRID_ENABLED } from "@/utils/featureLocks";
+import { BLEND } from "@/constants/brand";
 
 // Planogram grid (contract v1.2.7 read, v1.2.8 write).
 // GET /v1/jobs/{id}/planogram; PUT /v1/jobs/{id}/planogram/cells/{cell_id}.
@@ -315,7 +316,7 @@ const styles = StyleSheet.create({
   modalHeader: { padding: 12, borderBottomWidth: 1, borderColor: "#E5E7EB" },
   title: { fontSize: 16, fontWeight: "600", color: "#111827" },
   muted: { marginTop: 4, color: "#6B7280", fontSize: 12 },
-  link: { color: "#3B82F6", fontSize: 12 },
+  link: { color: BLEND.primary, fontSize: 12 },
   row: { flexDirection: "row", borderBottomWidth: 1, borderColor: "#E5E7EB" },
   cell: { width: 120, minHeight: 64, padding: 6, borderRightWidth: 1, borderColor: "#E5E7EB" },
   cellLabel: { fontSize: 10, color: "#6B7280" },

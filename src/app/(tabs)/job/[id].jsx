@@ -506,7 +506,7 @@ export default function JobDetailScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       <OfflineBanner
         offline={isOnline === false}

@@ -4,13 +4,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useAuth } from "@/utils/auth/useAuth";
 import useBranding from "@/utils/useBranding";
+import { headerColor } from "@/theme/brand";
 import { getDefaultStaffHref, isStaffRole } from "@/utils/staffAccess";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { isReady, isAuthenticated, user } = useAuth();
-  const { accent } = useBranding();
+  const { header } = useBranding();
   const visible = useVisibleStaffTabs();
 
   if (!isReady) {
@@ -18,7 +19,7 @@ export default function HomeScreen() {
       <View
         style={{
           flex: 1,
-          backgroundColor: accent,
+          backgroundColor: headerColor(header),
           paddingTop: insets.top,
           justifyContent: "center",
           alignItems: "center",

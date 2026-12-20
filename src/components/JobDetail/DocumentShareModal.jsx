@@ -32,6 +32,7 @@ import {
   SMS_DOCUMENT_SHARE_ENABLED,
   mockOnlyRoutesEnabled,
 } from "@/utils/featureLocks";
+import { BLEND } from "@/constants/brand";
 
 export function DocumentShareModal({
   visible,
@@ -309,12 +310,12 @@ export function DocumentShareModal({
                       width: 40,
                       height: 40,
                       borderRadius: 20,
-                      backgroundColor: "#DBEAFE",
+                      backgroundColor: BLEND.primaryTint,
                       justifyContent: "center",
                       alignItems: "center",
                     }}
                   >
-                    <Mail size={20} color="#1E40AF" />
+                    <Mail size={20} color={BLEND.primaryPressed} />
                   </View>
                   <View style={{ marginLeft: 12, flex: 1 }}>
                     <Text

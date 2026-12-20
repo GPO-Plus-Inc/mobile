@@ -18,6 +18,10 @@ import SwitchViewControl from "@/components/SwitchViewControl";
 import useBranding from "@/utils/useBranding";
 import { useAuthStore } from "@/utils/auth/store";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
+import { BLEND, FONT_FAMILY } from "@/constants/brand";
+import { headerColor, primaryColor } from "@/theme/brand";
+import { useBrandFont } from "@/theme/fonts";
+import { BrandMark } from "@/components/BrandMark";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
@@ -26,7 +30,11 @@ import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
 export const TAB_BAR_CONTENT_HEIGHT = 64;
 
 export default function TabLayout() {
-  const { accent } = useBranding();
+  const { accent, header } = useBranding();
+  // GRO-58 Blend: dark top bar with the PRISM+ mark; active tab in the accessible dark teal
+  // (an organization accent_color still wins).
+  const heading = useBrandFont(FONT_FAMILY.heading);
+  const tabFont = useBrandFont(FONT_FAMILY.tab);
   const isReady = useAuthStore((s) => s.isReady);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
@@ -93,13 +101,16 @@ export default function TabLayout() {
         headerRight: caps.gpsTracking ? () => <GPSBadge /> : undefined,
         headerLeft: () => <SwitchViewControl />,
         headerStyle: {
-          backgroundColor: "#fff",
+          backgroundColor: headerColor(header),
         },
         headerTitleStyle: {
-          color: "#111827",
+          color: BLEND.onHeader,
+          ...heading,
         },
+        headerTintColor: BLEND.onHeader,
+        headerTitle: () => <BrandMark size={18} />,
         tabBarStyle: {
-          backgroundColor: "#fff",
+          backgroundColor: BLEND.card,
           borderTopWidth: 1,
           borderColor: "#E5E7EB",
           paddingTop: 4,
@@ -110,12 +121,13 @@ export default function TabLayout() {
         },
         tabBarAllowFontScaling: false,
         tabBarLabelStyle: {
+          ...tabFont,
           fontSize: 12,
           lineHeight: 16,
           includeFontPadding: false,
           marginBottom: 2,
         },
-        tabBarActiveTintColor: accent,
+        tabBarActiveTintColor: primaryColor(accent),
         tabBarInactiveTintColor: "#6B6B6B",
       }}
     >

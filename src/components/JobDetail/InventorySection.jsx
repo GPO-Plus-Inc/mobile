@@ -18,6 +18,7 @@ import {
 } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { HIDDEN_LINE_LOCKED_MESSAGE } from "@/utils/serviceVisibility";
+import { BLEND } from "@/constants/brand";
 
 export function InventorySection({
   lineItems = [],
@@ -169,7 +170,7 @@ export function InventorySection({
                     width: 32,
                     height: 32,
                     borderRadius: 16,
-                    backgroundColor: "#3B82F6",
+                    backgroundColor: BLEND.primary,
                     justifyContent: "center",
                     alignItems: "center",
                   }}
@@ -340,7 +341,7 @@ export function InventorySection({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: scanningInventory ? "#9CA3AF" : "#3B82F6",
+          backgroundColor: scanningInventory ? "#9CA3AF" : BLEND.primary,
           paddingVertical: 12,
           paddingHorizontal: 24,
           borderRadius: 12,

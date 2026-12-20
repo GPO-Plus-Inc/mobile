@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import useUpload from "@/utils/useUpload";
+import { BLEND } from "@/constants/brand";
 
 export default function EquipmentAssetsSection({ job }) {
   const clientId = job?.client_id || job?.client?.id || null;
@@ -333,7 +334,7 @@ export default function EquipmentAssetsSection({ job }) {
         <TouchableOpacity
           onPress={() => setShowEqModal(true)}
           style={{
-            backgroundColor: "#3B82F6",
+            backgroundColor: BLEND.primary,
             borderRadius: 8,
             paddingHorizontal: 10,
             paddingVertical: 6,
@@ -482,14 +483,14 @@ export default function EquipmentAssetsSection({ job }) {
                 disabled={aiBusy || uploading}
                 style={{
                   borderWidth: 1,
-                  borderColor: "#3B82F6",
+                  borderColor: BLEND.primary,
                   borderRadius: 8,
                   paddingHorizontal: 12,
                   paddingVertical: 10,
                   alignSelf: "flex-start",
                 }}
               >
-                <Text style={{ color: "#3B82F6", fontWeight: "700" }}>
+                <Text style={{ color: BLEND.primary, fontWeight: "700" }}>
                   {aiBusy ? "Scanning…" : "Take Photo (AI)"}
                 </Text>
               </TouchableOpacity>
@@ -506,7 +507,7 @@ export default function EquipmentAssetsSection({ job }) {
               <GuessedNote
                 guessMake={eqGuessMake}
                 guessModel={eqGuessModel}
-                color="#3B82F6"
+                color={BLEND.primary}
                 onAccept={() => {
                   if (eqGuessMake) setEqMake(eqGuessMake);
                   if (eqGuessModel) setEqModel(eqGuessModel);
@@ -545,7 +546,7 @@ export default function EquipmentAssetsSection({ job }) {
                 onPress={createEquipment}
                 disabled={savingEq}
                 style={{
-                  backgroundColor: "#3B82F6",
+                  backgroundColor: BLEND.primary,
                   borderRadius: 8,
                   paddingHorizontal: 12,
                   paddingVertical: 10,

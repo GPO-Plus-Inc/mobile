@@ -1,6 +1,7 @@
 import { View, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
+import { BLEND } from "@/constants/brand";
 
 export function LoadingState() {
   const insets = useSafeAreaInsets();
@@ -11,7 +12,7 @@ export function LoadingState() {
     >
       <StatusBar style="dark" />
       <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator size="large" color="#2563EB" />
+        <ActivityIndicator size="large" color={BLEND.primary} />
       </View>
     </View>
   );

@@ -11,6 +11,8 @@ import { NextJobCard } from "@/components/JobsScreen/NextJobCard";
 import { BreakHistoryCard } from "@/components/JobsScreen/BreakHistoryCard";
 import useBranding from "@/utils/useBranding";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
+import { BLEND } from "@/constants/brand";
+import { accentColor } from "@/theme/brand";
 
 export default function MobileHome() {
   const insets = useSafeAreaInsets();
@@ -47,7 +49,7 @@ export default function MobileHome() {
         <View
           style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
         >
-          <ActivityIndicator size="large" color={accent} />
+          <ActivityIndicator size="large" color={accentColor(accent)} />
         </View>
       </View>
     );
@@ -80,7 +82,7 @@ export default function MobileHome() {
       contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       refreshControl={undefined}
     >
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       <Header userName={user?.name} insets={insets} />
 
@@ -154,7 +156,7 @@ export default function MobileHome() {
           }}
         >
           <View
-            style={{ height: 10, width: `${pct}%`, backgroundColor: "#2563EB" }}
+            style={{ height: 10, width: `${pct}%`, backgroundColor: BLEND.primary }}
           />
         </View>
       </View>

@@ -2,6 +2,7 @@ import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
 import { Navigation } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
+import { BLEND } from "@/constants/brand";
 
 export function ActionButtons({
   statusActions,
@@ -47,7 +48,7 @@ export function ActionButtons({
         <TouchableOpacity
           onPress={onNotifyOnTheWay}
           style={{
-            backgroundColor: "#3B82F6",
+            backgroundColor: BLEND.primary,
             paddingVertical: 10,
             borderRadius: 8,
             flexDirection: "row",

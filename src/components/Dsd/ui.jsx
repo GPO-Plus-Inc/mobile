@@ -1,8 +1,10 @@
 // Shared look for the DSD screens (Scanner tab, stage only). Plain React Native, no new modules.
 import { View, Text, TouchableOpacity } from "react-native";
+import { BLEND, FONT_FAMILY } from "@/constants/brand";
+import { useBrandFont } from "@/theme/fonts";
 
 export const C = Object.freeze({
-  blue: "#2563EB",
+  blue: BLEND.primary,
   border: "#E5E7EB",
   text: "#111827",
   muted: "#6B7280",
@@ -29,6 +31,7 @@ export function Card({ children, style, testID }) {
 }
 
 export function Button({ label, onPress, disabled, testID, kind = "primary", style }) {
+  const buttonFont = useBrandFont(FONT_FAMILY.button);
   const bg = disabled ? C.disabled : kind === "primary" ? C.blue : "#FFFFFF";
   const fg = kind === "primary" ? "#FFFFFF" : C.blue;
   return (
@@ -51,7 +54,7 @@ export function Button({ label, onPress, disabled, testID, kind = "primary", sty
         style,
       ]}
     >
-      <Text style={{ color: disabled && kind !== "primary" ? C.muted : fg, fontSize: 16, fontWeight: "600" }}>{label}</Text>
+      <Text style={[{ color: disabled && kind !== "primary" ? C.muted : fg, fontSize: 16, fontWeight: "600" }, buttonFont]}>{label}</Text>
     </TouchableOpacity>
   );
 }
