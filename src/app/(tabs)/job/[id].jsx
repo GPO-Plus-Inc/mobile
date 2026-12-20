@@ -27,6 +27,7 @@ import ServicePickerModal from "@/components/JobDetail/ServicePickerModal";
 import { SignatureSection } from "@/components/JobDetail/SignatureSection";
 import { ChecklistSection } from "@/components/JobDetail/ChecklistSection";
 import { ActivityTimeline } from "@/components/JobDetail/ActivityTimeline";
+import { JobNotesSection } from "@/components/JobDetail/JobNotesSection";
 import { ActionButtons } from "@/components/JobDetail/ActionButtons";
 import { NoInventoryRequiredCheckbox } from "@/components/JobDetail/NoInventoryRequiredCheckbox";
 import { persistedNoInventoryRequired } from "@/utils/noInventoryRequired";
@@ -640,6 +641,9 @@ export default function JobDetailScreen() {
           canCapture={caps.uploadPhotos}
           jobStatus={job.status}
         />
+
+        {/* vc14: per-job driver notes with live-camera photo / video attachments */}
+        <JobNotesSection jobId={job?.id ?? job?._id ?? id} />
 
         {SEND_DOCUMENT_ENABLED && (
           <SendDocumentSection

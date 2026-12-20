@@ -118,6 +118,7 @@ describe("MQA-25 audit: no photo-library picker anywhere in the Technician app s
     const users = technicianFiles().filter((f) => /expo-image-picker/.test(fs.readFileSync(f, "utf8")));
     expect(users.map(rel).sort()).toEqual([
       "src/components/JobDetail/EquipmentAssetsSection.jsx",
+      "src/hooks/useJobNotes.js", // vc14 job notes: live-camera photo / video capture only
       "src/hooks/usePhotoCapture.js",
     ]);
     for (const f of users) {
