@@ -217,7 +217,6 @@ export default function JobDetailScreen() {
     pendingPhotos,
     uploadStatus: photoUploadStatus,
     stageCameraPhoto,
-    pickLibraryPhotos,
     removePendingPhoto,
     uploadPendingPhotos,
   } = usePhotoCapture(job, fetchJobDetail, {
@@ -570,7 +569,6 @@ export default function JobDetailScreen() {
           afterPhotos={afterPhotos}
           takePicture={takePicture}
           stageCameraPhoto={stageCameraPhoto}
-          pickLibraryPhotos={pickLibraryPhotos}
           pendingPhotos={pendingPhotos}
           removePendingPhoto={removePendingPhoto}
           uploadPendingPhotos={uploadPendingPhotos}
@@ -626,7 +624,6 @@ export default function JobDetailScreen() {
           afterPhotos={afterPhotos}
           takePicture={takePicture}
           stageCameraPhoto={stageCameraPhoto}
-          pickLibraryPhotos={pickLibraryPhotos}
           pendingPhotos={pendingPhotos}
           removePendingPhoto={removePendingPhoto}
           uploadPendingPhotos={uploadPendingPhotos}

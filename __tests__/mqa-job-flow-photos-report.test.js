@@ -129,17 +129,15 @@ describe("MQA-11: Before photo gated on job start", () => {
     act(() => tree.unmount());
   });
 
-  test("usePhotoCapture blocks camera and library before-photo capture when job is not started", async () => {
+  test("usePhotoCapture blocks camera before-photo capture when job is not started", async () => {
     const h = harness(() =>
       usePhotoCapture({ id: "j1", status: "assigned" }, jest.fn(), { isOnline: true }),
     );
     await act(async () => {
       await h.ref.current.stageCameraPhoto("before");
-      await h.ref.current.pickLibraryPhotos("before");
       await h.ref.current.takePicture("before");
     });
     expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
-    expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith("Job Not Started", BEFORE_PHOTO_START_REQUIRED);
     h.unmount();
   });
@@ -215,14 +213,14 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
     global.fetch = jest.fn(async () => ({ blob: async () => ({ size: 2048 }) }));
   });
 
-  test("camera and library pickers disable allowsEditing (no crop) and enable multi-select for library", async () => {
+  // MQA-25: library picker removed; camera-only assertions kept.
+  test("camera capture disables allowsEditing (no crop)", async () => {
     const h = harness(() =>
       usePhotoCapture({ id: "j1", status: "in_progress" }, jest.fn(), { isOnline: true }),
     );
     await act(async () => {
       await h.ref.current.stageCameraPhoto("before");
       await h.ref.current.stageCameraPhoto("after");
-      await h.ref.current.pickLibraryPhotos("before");
     });
 
     expect(ImagePicker.launchCameraAsync).toHaveBeenCalledTimes(2);
@@ -230,12 +228,6 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
       expect(call[0].allowsEditing).toBe(false);
       expect(call[0].aspect).toBeUndefined();
     }
-    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        allowsEditing: false,
-        allowsMultipleSelection: true,
-      }),
-    );
     h.unmount();
   });
 
@@ -254,7 +246,9 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
 
     await act(async () => {
       await h.ref.current.stageCameraPhoto("before");
-      await h.ref.current.pickLibraryPhotos("before");
+      // MQA-25: two more live camera captures replace the former 2-photo library pick.
+      await h.ref.current.stageCameraPhoto("before");
+      await h.ref.current.stageCameraPhoto("before");
     });
     expect(h.ref.current.pendingPhotos.before).toHaveLength(3);
 
@@ -327,7 +321,9 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
     );
 
     await act(async () => {
-      await h.ref.current.pickLibraryPhotos("after");
+      // MQA-25: two live camera captures replace the former 2-photo library pick.
+      await h.ref.current.stageCameraPhoto("after");
+      await h.ref.current.stageCameraPhoto("after");
     });
     expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
 

@@ -6,7 +6,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { Camera, Images, Upload, X } from "lucide-react-native";
+import { Camera, Upload, X } from "lucide-react-native";
 import MissingImage, { hasImageUrl } from "@/components/MissingImage";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
 import { BEFORE_PHOTO_START_REQUIRED } from "@/hooks/usePhotoCapture";
@@ -172,7 +172,6 @@ function PhotoCategory({
   count,
   photos,
   onTakePhoto,
-  onPickLibrary,
   pending = [],
   onRemovePending,
   onUploadPending,
@@ -210,35 +209,6 @@ function PhotoCategory({
         </Text>
         {canCapture && !gatedMessage && (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {onPickLibrary && (
-              <TouchableOpacity
-                testID={`photo-library-${purpose}`}
-                onPress={onPickLibrary}
-                disabled={uploadingPhoto}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  backgroundColor: "#F3F4F6",
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                  borderRadius: 6,
-                  borderWidth: 1,
-                  borderColor: "#D1D5DB",
-                }}
-              >
-                <Images size={15} color="#374151" />
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: "#374151",
-                    marginLeft: 5,
-                    fontWeight: "500",
-                  }}
-                >
-                  Library
-                </Text>
-              </TouchableOpacity>
-            )}
             <TouchableOpacity
               testID="photo-capture"
               onPress={onTakePhoto}
@@ -331,7 +301,6 @@ export function PhotoSection({
   afterPhotos = [],
   takePicture,
   stageCameraPhoto,
-  pickLibraryPhotos,
   pendingPhotos,
   removePendingPhoto,
   uploadPendingPhotos,
@@ -399,11 +368,6 @@ export function PhotoSection({
             count={beforePhotos.length}
             photos={beforePhotos}
             onTakePhoto={() => handleCamera("before")}
-            onPickLibrary={
-              typeof pickLibraryPhotos === "function"
-                ? () => pickLibraryPhotos("before")
-                : undefined
-            }
             pending={pendingPhotos?.before || []}
             onRemovePending={
               typeof removePendingPhoto === "function"
@@ -433,11 +397,6 @@ export function PhotoSection({
           count={afterPhotos.length}
           photos={afterPhotos}
           onTakePhoto={() => handleCamera("after")}
-          onPickLibrary={
-            typeof pickLibraryPhotos === "function"
-              ? () => pickLibraryPhotos("after")
-              : undefined
-          }
           pending={pendingPhotos?.after || []}
           onRemovePending={
             typeof removePendingPhoto === "function"
