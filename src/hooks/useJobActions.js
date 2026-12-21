@@ -16,6 +16,7 @@ import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
 import { completionFailureMessage } from "@/utils/noInventoryRequired";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
+import { showToast } from "@/utils/toast";
 
 // Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
 // QA #61 M-1: Pause is "scheduled" on the job screen (jobStatusActions); "assigned" kept for other callers.
@@ -77,7 +78,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         status: s,
         ...(noInventoryRequiredFor(s) ? { noInventoryRequired: true } : {}),
       });
-      Alert.alert("Saved offline", SAVED_OFFLINE_MESSAGE);
+      showToast("Saved offline. " + SAVED_OFFLINE_MESSAGE);
       return true;
     } catch {
       Alert.alert("Not saved", "That change couldn't be saved on this phone. Try again when you're back online.");
@@ -231,34 +232,20 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
             try {
               console.log("Auto-starting timer for job start");
               await startTimer("Job started automatically");
-              Alert.alert(
-                "Job Started",
-                "The job has been started and timer is now running.",
-                [{ text: "OK" }],
-              );
+              showToast("Job started. The timer is now running.");
             } catch (timerError) {
               console.error("Failed to auto-start timer:", timerError);
-              Alert.alert(
-                "Job Started",
-                "Job started successfully, but failed to start timer. You can start it manually if needed.",
-                [{ text: "OK" }],
-              );
+              showToast("Job started.");
             }
           }
 
           if (newStatus === "completed") {
-            Alert.alert("Job Completed", "The job has been completed.", [
-              { text: "OK" },
-            ]);
+            showToast("Job completed.");
           }
 
           // Show simple confirmation for restart
           if (newStatus === "in_progress" && isRestart) {
-            Alert.alert(
-              "Job Restarted",
-              "The job has been restarted. Timer can be started manually if needed.",
-              [{ text: "OK" }],
-            );
+            showToast("Job restarted.");
           }
         }
       } catch (error) {

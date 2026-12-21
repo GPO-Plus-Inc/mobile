@@ -39,6 +39,10 @@ jest.mock("../src/api/v1", () => {
 import React from "react";
 import renderer, { act } from "react-test-renderer";
 import { Alert } from "react-native";
+import { subscribeToast } from "../src/utils/toast";
+
+const toastLog = [];
+subscribeToast((t) => toastLog.push(t.message));
 import { putUpload } from "../src/api/uploadPut";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
@@ -81,6 +85,7 @@ const alertTexts = () => mockAlerts.map((a) => `${a[0]}|${a[1]}`);
 
 let trees = [];
 beforeEach(async () => {
+  toastLog.length = 0;
   jest.clearAllMocks();
   mockFiles.clear();
   mockFsState.writeFails = false;
@@ -147,7 +152,8 @@ describe("online signature save", () => {
     expect(v1.uploadJobFile).toHaveBeenCalledWith("j1", expect.objectContaining({ contentType: "image/png", purpose: "signature" }));
     expect(v1.createSignature).toHaveBeenCalledWith("j1", { storage_key: "org/s.png", signer_name: "Pat" });
     expect(queue).not.toHaveBeenCalled();
-    expect(alertTexts()).toContain("Success|Customer signature saved successfully!");
+    expect(alertTexts()).not.toContain("Success|Customer signature saved successfully!");
+    expect(toastLog).toContain("Customer signature saved successfully!");
     expect(alertTexts().join("\n")).not.toContain(SAVED_OFFLINE_MESSAGE);
     // refreshed so the signature shows on the job / service report
     expect(fetchJobDetail).toHaveBeenCalled();
@@ -170,7 +176,8 @@ describe("online signature save", () => {
     const { h, queue } = sigHook();
     await act(async () => { await h.current.handleSignature(DATA_URL); });
     expect(queue).toHaveBeenCalledWith(expect.objectContaining({ jobId: "j1", dataUrl: DATA_URL, signer_name: "Pat" }));
-    expect(alertTexts()).toContain(`Signature saved|${SAVED_OFFLINE_MESSAGE}`);
+    expect(alertTexts()).not.toContain(`Signature saved|${SAVED_OFFLINE_MESSAGE}`);
+    expect(toastLog).toContain("Signature saved. " + SAVED_OFFLINE_MESSAGE);
   });
 
   test("known offline (isOnline false) queues without trying the network", async () => {
@@ -384,7 +391,8 @@ describe("r2 M-3: presign network failure", () => {
     await act(async () => { await h.current.handleSignature(DATA_URL); });
     expect(queue).toHaveBeenCalledWith(expect.objectContaining({ jobId: "j1", dataUrl: DATA_URL }));
     const t = alertTexts().join("\n");
-    expect(t).toContain(SAVED_OFFLINE_MESSAGE);
+    // vc16: the offline-saved confirmation is a non-blocking toast now.
+    expect(toastLog.join("\n")).toContain(SAVED_OFFLINE_MESSAGE);
     expect(t).not.toContain("The server didn't accept this signature");
   });
   test("a presign 4xx refusal is still reported as rejected and not queued", async () => {

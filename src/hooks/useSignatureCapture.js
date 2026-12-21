@@ -20,6 +20,7 @@ import {
   toggleCustomerRating,
   CUSTOMER_FEEDBACK_MAX_LENGTH,
 } from "@/utils/customerReview";
+import { showToast } from "@/utils/toast";
 
 // An upload/confirm result that failed without an HTTP answer (status 0) is a connectivity failure.
 function resultIsNetwork(result) {
@@ -119,7 +120,7 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
         if (!q.ok) throw new SignatureStepError("queue refused", { status: 422 });
         queued = true;
         closeAndReset();
-        Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
+        showToast("Signature saved. " + SAVED_OFFLINE_MESSAGE);
       };
       if (offline.isOnline === false && offline.queueSignatureUpload) {
         await queueForLater();
@@ -169,7 +170,7 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
       // Refresh this job (signature list) and any other mounted job views.
       await fetchJobDetail();
       notifyServerRefresh({ jobId: job.id, reason: "signature" });
-      Alert.alert(SIGNATURE_SAVED_TITLE, SIGNATURE_SAVED_MESSAGE);
+      showToast(SIGNATURE_SAVED_MESSAGE);
     } catch (error) {
       if (!queued && isNetworkError(error) && offline.queueSignatureUpload) {
         try {
@@ -181,7 +182,7 @@ export function useSignatureCapture(job, fetchJobDetail, offline = {}) {
           });
           if (q.ok) {
             closeAndReset();
-            Alert.alert("Signature saved", SAVED_OFFLINE_MESSAGE);
+            showToast("Signature saved. " + SAVED_OFFLINE_MESSAGE);
             return;
           }
         } catch {}

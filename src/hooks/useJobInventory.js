@@ -34,6 +34,7 @@ function logFailure(action, source) {
   console.error(action, inventoryLogReason(source));
 }
 import { isNetworkError } from "@/utils/offlineCapture";
+import { showToast } from "@/utils/toast";
 
 // Offline-first (item 64): quantity edits and removals of EXISTING lines may be queued (the API takes an
 // Idempotency-Key on PUT/DELETE line-items; PUT sets an absolute quantity). Adding lines stays online:
@@ -163,7 +164,7 @@ export function useJobInventory(jobId, offline = {}) {
         return false;
       }
       await fetchLineItems();
-      Alert.alert("Success", "Item added to job inventory");
+      showToast("Item added to job inventory");
       return true;
     } catch (error) {
       logFailure("Error adding inventory by barcode:", error);

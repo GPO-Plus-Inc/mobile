@@ -30,6 +30,8 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BLEND } from "@/constants/brand";
+import { showToast } from "@/utils/toast";
+import { ToastHost } from "@/components/Toast";
 
 export function InventoryScannerModal({
   visible,
@@ -232,7 +234,7 @@ export function InventoryScannerModal({
         if (success) {
           clearCart();
           setShowCart(false);
-          Alert.alert("Success", `Added ${cartItemCount} items to the job.`);
+          showToast(`Added ${cartItemCount} items to the job.`);
         }
       } else {
         // Fallback: add items one by one using the existing callback
@@ -252,10 +254,7 @@ export function InventoryScannerModal({
         if (successCount > 0) {
           clearCart();
           setShowCart(false);
-          Alert.alert(
-            "Success",
-            `Added ${successCount} of ${cart.length} items to the job.`,
-          );
+          showToast(`Added ${successCount} of ${cart.length} items to the job.`);
         }
       }
     } catch (error) {
@@ -719,6 +718,7 @@ export function InventoryScannerModal({
             </>
           )}
         </View>
+        <ToastHost bottomOffset={32} />
       </Modal>
     );
   }
@@ -1289,6 +1289,7 @@ export function InventoryScannerModal({
           )}
         </View>
       </KeyboardAvoidingView>
+      <ToastHost bottomOffset={32} />
     </Modal>
   );
 }

@@ -33,6 +33,8 @@ import {
   mockOnlyRoutesEnabled,
 } from "@/utils/featureLocks";
 import { BLEND } from "@/constants/brand";
+import { showToast } from "@/utils/toast";
+import { ToastHost } from "@/components/Toast";
 
 export function DocumentShareModal({
   visible,
@@ -123,11 +125,8 @@ export function DocumentShareModal({
         // Security L-2: the recipient is never passed on, logged or written to the activity log.
         onDocumentShared?.(documentType, sendingMethod, info?.number);
 
-        Alert.alert(
-          "Success!",
-          `${info?.name} sent successfully via ${sendingMethod === "email" ? "email" : "SMS"}.`,
-          [{ text: "OK", onPress: onClose }],
-        );
+        showToast(`${info?.name} sent successfully via ${sendingMethod === "email" ? "email" : "SMS"}.`);
+        onClose?.();
       } else {
         // Fixed string keyed on status / error code; the server's message is never shown (Security L-2).
         Alert.alert("Error", describeSendDocumentFailure(result).message);
@@ -563,6 +562,7 @@ export function DocumentShareModal({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <ToastHost bottomOffset={32} />
     </Modal>
   );
 }

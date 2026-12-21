@@ -53,6 +53,7 @@ import {
   LocalFileError,
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
+import { recordPhotoQueueOutcomes } from "@/utils/photoQueueOutcomes";
 
 
 
@@ -451,6 +452,8 @@ export function useOfflineSync() {
           await deleteSignatureFile(op.data.uri);
         }
       }
+      // vc16: remember which queued photos uploaded / were refused, for the job screen thumbnails.
+      recordPhotoQueueOutcomes(done, dropped);
       if (done.some(({ op }) => op?.type === "signature_upload" || op?.type === "photo_upload")) {
         notifyServerRefresh({ reason: "replay" });
       }
@@ -516,9 +519,17 @@ export function useOfflineSync() {
         await replayStatusQueueNow(new Set(remaining.map((op) => op.data?.jobId).filter(Boolean).map(String)));
       }
 
-      if (remaining.length > 0 && !signedOut) {
+      // vc16: photos captured while this replay was running were not in its snapshot (and queueing
+      // them could not start a replay while one was in flight). Include them in the next wake-up so
+      // they upload right away instead of waiting for the 30 s connectivity check.
+      const snapshotIds = new Set(snapshot.map((op) => op && op.id));
+      const arrivedDuringReplay = signedOut
+        ? []
+        : (opsRef.current || []).filter((op) => op && !snapshotIds.has(op.id));
+      if ((remaining.length > 0 || arrivedDuringReplay.length > 0) && !signedOut) {
         const nextAt = Math.min(
           ...remaining.map((op) => op.nextAttemptAt || 0),
+          ...arrivedDuringReplay.map((op) => op.nextAttemptAt || 0),
         );
         // Security #58 L-1: never schedule past the Retry-After cap (and keep the delay finite).
         const delay = Math.min(Math.max(1000, nextAt - Date.now()), MAX_RETRY_AFTER_MS);
