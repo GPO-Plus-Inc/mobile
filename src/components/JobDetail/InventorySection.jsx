@@ -379,7 +379,7 @@ export function InventorySection({
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: "#8B5CF6",
+            backgroundColor: BLEND.alert,
             paddingVertical: 12,
             paddingHorizontal: 24,
             borderRadius: 12,
@@ -435,7 +435,7 @@ export function InventorySection({
               <View
                 style={{ flexDirection: "row", alignItems: "center", flex: 1 }}
               >
-                <FileText size={20} color="#059669" />
+                <FileText size={20} color={BLEND.primary} />
                 <View style={{ marginLeft: 12, flex: 1 }}>
                   <Text
                     style={{
@@ -466,7 +466,7 @@ export function InventorySection({
                   }}
                   style={{ padding: 4, marginRight: 8 }}
                 >
-                  <Share2 size={18} color="#10B981" />
+                  <Share2 size={18} color={BLEND.primary} />
                 </TouchableOpacity>
               ) : null}
               <Eye size={20} color="#6B7280" />

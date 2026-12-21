@@ -212,7 +212,7 @@ function NoteCard({ note, onOpenPhoto, onOpenVideo }) {
   );
 }
 
-export function JobNotesSection({ jobId, api }) {
+export function JobNotesSection({ jobId, api, onNoteSaved }) {
   const n = useJobNotes(jobId, api ? { api } : {});
   const [photo, setPhoto] = useState(null); // { noteId, id }
   const [videoError, setVideoError] = useState(null);
@@ -228,6 +228,19 @@ export function JobNotesSection({ jobId, api }) {
   }
   const photoIndex = photo ? photoList.findIndex((p) => p.noteId === photo.noteId && p.id === photo.id) : -1;
   const currentPhoto = photoIndex >= 0 ? photoList[photoIndex] : null;
+
+  // vc16: tell the job screen when a note was saved so it shows in the Activity Timeline.
+  const handleSubmit = async () => {
+    const r = await n.submit();
+    if (r && r.ok && !r.busy && typeof onNoteSaved === "function") {
+      try {
+        onNoteSaved(r.note || null);
+      } catch {
+        // The timeline refresh must never break note saving.
+      }
+    }
+    return r;
+  };
 
   const submitLabel = n.submitPhase === "uploading" ? "Uploading…" : n.submitPhase === "saving" ? "Saving…" : "Add Note";
   const showCounter = n.text.length >= NOTE_COUNTER_FROM;
@@ -316,7 +329,7 @@ export function JobNotesSection({ jobId, api }) {
         accessibilityLabel="Add Note"
         accessibilityState={{ disabled: !n.canSubmit, busy: n.submitting }}
         disabled={!n.canSubmit}
-        onPress={n.submit}
+        onPress={handleSubmit}
         style={[styles.primaryBtn, { opacity: n.canSubmit ? 1 : 0.5 }]}
       >
         {n.submitting ? <ActivityIndicator size="small" color={BLEND.onPrimary} /> : null}

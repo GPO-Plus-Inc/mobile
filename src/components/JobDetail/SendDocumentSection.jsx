@@ -120,7 +120,7 @@ export function SendDocumentSection({
           style={{
             fontSize: 13,
             marginTop: 10,
-            color: pdfStatus.kind === "error" ? "#B91C1C" : "#047857",
+            color: pdfStatus.kind === "error" ? "#B91C1C" : BLEND.primary,
           }}
         >
           {pdfStatus.message}

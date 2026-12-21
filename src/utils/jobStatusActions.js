@@ -118,7 +118,7 @@ export function getStatusActions(job, checklist, updateJobStatus, { userId, role
       return [
         {
           label: "Complete Job",
-          color: "#10B981",
+          color: BLEND.primary,
           icon: CheckCircle,
           action: () => {
             const isChecklistComplete = checkChecklistComplete(checklist);

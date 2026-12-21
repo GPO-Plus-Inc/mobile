@@ -262,7 +262,23 @@ export default function JobDetailScreen() {
     updateQuantity,
     removeItem,
     isLineLocked,
+    fetchLineItems,
   } = useJobInventory(id, { isOnline, queueLineItemUpdate, queueLineItemRemove });
+
+  // vc16: after every successful Save / re-Save of the planogram arrival counts, reload the job and
+  // re-read the job's inventory / cart (GET /v1/jobs/:jobId/line-items), which the server re-syncs from
+  // the saved counts, so the populated / adjusted restock lines show right away. A refusal that means
+  // the job closed (onSaved(null)) still reloads the job, as before.
+  const handlePlanogramSaved = useCallback(
+    (data) => {
+      const jobReload = Promise.resolve(fetchJobDetail?.()).catch(() => {});
+      if (data && typeof fetchLineItems === "function") {
+        return Promise.all([jobReload, Promise.resolve(fetchLineItems()).catch(() => {})]);
+      }
+      return jobReload;
+    },
+    [fetchJobDetail, fetchLineItems],
+  );
 
   // Service reports for a completed job (GET /v1/jobs/:id/service-reports, signed pdf_url). Nothing is
   // created from the app: POST service-report and the invoice routes are not served.
@@ -276,6 +292,7 @@ export default function JobDetailScreen() {
     hasMore: hasMoreActivities,
     loadMore: loadMoreActivities,
     refreshActivities,
+    recordJobNote,
     formatActivityTime,
     getActivityDisplay,
     logPhoto,
@@ -606,7 +623,7 @@ export default function JobDetailScreen() {
             hasBeforePhoto={hasBeforePhoto}
             readOnly={jobIsClosed}
             canSave={caps.editLineItems}
-            onSaved={() => fetchJobDetail?.()}
+            onSaved={handlePlanogramSaved}
           />
         )}
 
@@ -636,15 +653,6 @@ export default function JobDetailScreen() {
           />
         )}
 
-        <ChecklistSection
-          checklist={checklist}
-          readOnly={!caps.editChecklist}
-          locked={checklistLocked || jobIsClosed}
-          onToggleItem={(itemId) =>
-            toggleChecklistItem(itemId, checklist, setChecklist)
-          }
-        />
-
         <SignatureSection
           signatures={signatures}
           onGetSignature={() => openSignatureModal(job.client_name)}
@@ -666,8 +674,19 @@ export default function JobDetailScreen() {
           jobStatus={job.status}
         />
 
+        {/* vc16: Checklist sits below After Photos, so it is the last thing the driver completes
+            (unless they scroll on to add a Note): After Photos -> Checklist -> Notes */}
+        <ChecklistSection
+          checklist={checklist}
+          readOnly={!caps.editChecklist}
+          locked={checklistLocked || jobIsClosed}
+          onToggleItem={(itemId) =>
+            toggleChecklistItem(itemId, checklist, setChecklist)
+          }
+        />
+
         {/* vc14: per-job driver notes with live-camera photo / video attachments */}
-        <JobNotesSection jobId={job?.id ?? job?._id ?? id} />
+        <JobNotesSection jobId={job?.id ?? job?._id ?? id} onNoteSaved={recordJobNote} />
 
         {SEND_DOCUMENT_ENABLED && (
           <SendDocumentSection

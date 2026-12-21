@@ -97,7 +97,7 @@ export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, r
               <Text testID="send-document-error" accessibilityRole="alert" style={{ fontSize: 14, color: "#B91C1C" }}>{s.message}</Text>
             )}
             {s.sent && (
-              <Text testID="send-document-success" accessibilityRole="alert" style={{ fontSize: 14, color: "#047857" }}>{s.message}</Text>
+              <Text testID="send-document-success" accessibilityRole="alert" style={{ fontSize: 14, color: BLEND.primary }}>{s.message}</Text>
             )}
 
             <TouchableOpacity

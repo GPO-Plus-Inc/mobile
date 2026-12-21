@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, Dimensions } from "react-native";
 import { PanGestureHandler, State } from "react-native-gesture-handler";
 import Svg, { Path, Rect } from "react-native-svg";
 import { pngDataUrlFromBase64 } from "@/utils/uploadRules";
+import { BLEND } from "@/constants/brand";
 
 const { width: screenWidth } = Dimensions.get("window");
 const SIGNATURE_WIDTH = screenWidth - 40;
@@ -230,7 +231,7 @@ export default function SignaturePad({ onSignatureComplete, onClear }) {
           disabled={isEmpty}
           style={{
             flex: 1,
-            backgroundColor: isEmpty ? "#D1D5DB" : "#10B981",
+            backgroundColor: isEmpty ? "#D1D5DB" : BLEND.primary,
             paddingVertical: 12,
             paddingHorizontal: 20,
             borderRadius: 8,
