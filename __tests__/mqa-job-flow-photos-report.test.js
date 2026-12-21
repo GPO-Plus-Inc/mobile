@@ -144,7 +144,7 @@ describe("MQA-11: Before photo gated on job start", () => {
 });
 
 describe("MQA-12 + MQA-19: Job detail step order", () => {
-  test("job/[id].jsx renders Before -> Inventory -> NoInventory -> Checklist -> Signature -> After -> ServiceReport -> ActivityTimeline", () => {
+  test("job/[id].jsx renders Before -> Inventory -> NoInventory -> Signature -> After -> Checklist -> Notes -> ServiceReport -> ActivityTimeline (vc16: Checklist below After Photos)", () => {
     const src = fs.readFileSync(
       path.join(__dirname, "..", "src/app/(tabs)/job/[id].jsx"),
       "utf8",
@@ -161,10 +161,14 @@ describe("MQA-12 + MQA-19: Job detail step order", () => {
     expect(idxBefore).toBeGreaterThan(-1);
     expect(idxInv).toBeGreaterThan(idxBefore);
     expect(idxNoInv).toBeGreaterThan(idxInv);
-    expect(idxChecklist).toBeGreaterThan(idxNoInv);
-    expect(idxSig).toBeGreaterThan(idxChecklist);
+    expect(idxSig).toBeGreaterThan(idxNoInv);
     expect(idxAfter).toBeGreaterThan(idxSig);
-    expect(idxSendDoc).toBeGreaterThan(idxAfter);
+    // vc16 (Bryan): Checklist moved below After Photos; bottom order After Photos -> Checklist -> Notes.
+    const idxNotes = src.indexOf("<JobNotesSection");
+    expect(idxNotes).toBeGreaterThan(-1);
+    expect(idxChecklist).toBeGreaterThan(idxAfter);
+    expect(idxNotes).toBeGreaterThan(idxChecklist);
+    expect(idxSendDoc).toBeGreaterThan(idxNotes);
     expect(idxTimeline).toBeGreaterThan(idxSendDoc);
   });
 
