@@ -458,7 +458,12 @@ export function useOfflineSync() {
       // QA PR #85 M-2: vc16 sends every photo through the queue, so once a queued photo uploaded
       // (done) or was dropped for good (refused, gave up, signed out, owner mismatch) its staged
       // JPEG is no longer needed. Delete it after the queue below no longer references it.
-      const finishedPhotoUris = [...done, ...dropped]
+      // Owner-mismatch drops (another user's or legacy owner-less ops) are excluded: their files are
+      // already discarded once by discardFiles(foreign) below.
+      const finishedPhotoUris = [
+        ...done,
+        ...dropped.filter((entry) => !(entry && entry.reason === OWNER_MISMATCH)),
+      ]
         .map((entry) => (entry && entry.op ? entry.op : entry))
         .filter((op) => op && op.type === "photo_upload" && op.data && typeof op.data.uri === "string")
         .map((op) => op.data.uri);
