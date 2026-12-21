@@ -10,6 +10,7 @@ import {
   ZapOff,
 } from "lucide-react-native";
 import { LOCATION_HISTORY_DISCLOSURE } from "@/constants/accountDeletion";
+import { BLEND } from "@/constants/brand";
 
 export function LocationControl({
   isTracking,
@@ -102,14 +103,14 @@ export function LocationControl({
           style={{
             width: 40,
             height: 40,
-            backgroundColor: "#EEF2FF",
+            backgroundColor: BLEND.primaryTint,
             borderRadius: 20,
             justifyContent: "center",
             alignItems: "center",
             marginRight: 12,
           }}
         >
-          <MapPin size={20} color="#3B82F6" />
+          <MapPin size={20} color={BLEND.primary} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 18, fontWeight: "600", color: "#111827" }}>
@@ -217,8 +218,8 @@ export function LocationControl({
             <Switch
               value={manualOverride}
               onValueChange={handleManualControlToggle}
-              trackColor={{ false: "#D1D5DB", true: "#93C5FD" }}
-              thumbColor={manualOverride ? "#3B82F6" : "#F9FAFB"}
+              trackColor={{ false: "#D1D5DB", true: BLEND.primaryTintBorder }}
+              thumbColor={manualOverride ? BLEND.primary : "#F9FAFB"}
             />
           </View>
 

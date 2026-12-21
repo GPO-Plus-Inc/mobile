@@ -336,6 +336,11 @@ describe("QA stage-mode: production mode and config unchanged", () => {
     now.expo.android.permissions = now.expo.android.permissions.filter((p) => p !== "android.permission.POST_NOTIFICATIONS");
     // Gate B vc5 F-7: the notification-icon config plugin (resources only) is the other addition.
     now.expo.plugins = now.expo.plugins.filter((p) => p !== "./plugins/withNotificationIcon");
+    // vc14 item 4 (Bryan, Dec 20): the Android app display name is renamed to "PRISM+" (was
+    // "PRISM+ Technician"). Only expo.name may differ; slug, ids and every other key stay pinned.
+    expect(now.expo.name).toBe("PRISM+");
+    expect(base.expo.name).toBe("PRISM+ Technician");
+    now.expo.name = base.expo.name;
     expect(now).toEqual(base);
     // QA 0041 (mobile #50): restore the eas.json coverage the diff pin gave. Apart from the
     // internal-stage build and submit profiles, eas.json must still equal d2f7a50 exactly

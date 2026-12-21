@@ -114,7 +114,8 @@ describe("F-1: POST_NOTIFICATIONS in the manifest config", () => {
   });
   test("the foreground-service notification text is unchanged", () => {
     const src = read("src/hooks/useLocationTracking.js");
-    expect(src).toContain('notificationTitle: "PRISM+ Technician"');
+    // vc14 item 4 (rename to PRISM+): was 'notificationTitle: "PRISM+ Technician"'.
+    expect(src).toContain('notificationTitle: "PRISM+"');
     expect(src).toContain('notificationBody: "Sharing your location while you are clocked in."');
   });
 });
@@ -167,7 +168,7 @@ describe("F-1: runtime request (src/utils/notificationPermission.js)", () => {
     expect(open).toHaveBeenCalledTimes(1);
     expect(NOTIFICATIONS_OFF_TITLE).toBe("Notifications are off");
     expect(NOTIFICATIONS_OFF_BODY).toBe(
-      "Location sharing still works while you're clocked in, but the notice that says PRISM+ Technician is sharing your location can't show. Allow notifications for PRISM+ Technician so that notice can appear.",
+      "Location sharing still works while you're clocked in, but the notice that says PRISM+ is sharing your location can't show. Allow notifications for PRISM+ so that notice can appear.",
     );
   });
 });

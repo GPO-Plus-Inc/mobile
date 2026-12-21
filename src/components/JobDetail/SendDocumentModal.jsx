@@ -2,6 +2,7 @@ import { View, Text, Modal, TouchableOpacity, TextInput, ActivityIndicator, Scro
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSendDocument } from "@/hooks/useSendDocument";
 import { RECIPIENT_CUSTOMER, RECIPIENT_CUSTOM, MAX_EMAIL_LENGTH, customerEmailForDisplay, CUSTOMER_EMAIL_SOURCE_LOCATION } from "@/utils/sendDocument";
+import { BLEND } from "@/constants/brand";
 
 // "Email service report" dialog. Technicians and DSD drivers see only "Customer on file" (the server picks the
 // address; the app never sends "to" for them). Admin and Dispatch Manager can also type another address.
@@ -42,7 +43,7 @@ export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, r
         accessibilityState={{ selected, disabled: s.sending || s.sent }}
         disabled={s.sending || s.sent}
         onPress={() => s.setMode(key)}
-        style={{ backgroundColor: "white", padding: 14, borderRadius: 12, borderWidth: 2, borderColor: selected ? "#2563EB" : "#E5E7EB" }}
+        style={{ backgroundColor: "white", padding: 14, borderRadius: 12, borderWidth: 2, borderColor: selected ? BLEND.primary : "#E5E7EB" }}
       >
         <Text style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}>{title}</Text>
         <Text testID={subtitleTestID} style={{ fontSize: 13, color: "#6B7280", marginTop: 2 }}>{subtitle}</Text>
@@ -57,7 +58,7 @@ export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, r
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, backgroundColor: "white", borderBottomWidth: 1, borderBottomColor: "#E5E7EB" }}>
             <Text style={{ fontSize: 18, fontWeight: "600", color: "#111827" }}>Email service report</Text>
             <TouchableOpacity testID="send-document-close" onPress={close} disabled={s.sending} accessibilityRole="button" accessibilityLabel="Close">
-              <Text style={{ fontSize: 16, color: s.sending ? "#9CA3AF" : "#2563EB" }}>{s.sent ? "Done" : "Cancel"}</Text>
+              <Text style={{ fontSize: 16, color: s.sending ? "#9CA3AF" : BLEND.primary }}>{s.sent ? "Done" : "Cancel"}</Text>
             </TouchableOpacity>
           </View>
           <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} keyboardShouldPersistTaps="handled">
@@ -105,7 +106,7 @@ export function SendDocumentModal({ visible, onClose, jobId, job = null, caps, r
               disabled={disabled}
               accessibilityRole="button"
               accessibilityState={{ disabled, busy: s.sending }}
-              style={{ backgroundColor: disabled ? "#9CA3AF" : "#2563EB", padding: 16, borderRadius: 12, alignItems: "center", marginTop: 8 }}
+              style={{ backgroundColor: disabled ? "#9CA3AF" : BLEND.primary, padding: 16, borderRadius: 12, alignItems: "center", marginTop: 8 }}
             >
               {s.sending ? <ActivityIndicator size="small" color="white" /> : (
                 <Text style={{ color: "white", fontSize: 16, fontWeight: "600" }}>{s.sent ? "Sent" : s.status === "error" && !s.blocked ? "Try again" : "Send email"}</Text>

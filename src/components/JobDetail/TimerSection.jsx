@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { Clock, Watch, Timer } from "lucide-react-native";
 import { useState, useEffect } from "react";
+import { BLEND } from "@/constants/brand";
 
 export function TimerSection({
   formattedTime,
@@ -94,12 +95,12 @@ export function TimerSection({
       {/* Dual Clock Display */}
       <View
         style={{
-          backgroundColor: isActive ? "#1E3A8A" : "#F8FAFC",
+          backgroundColor: isActive ? BLEND.headerRaised : "#F8FAFC",
           borderRadius: 16,
           padding: 24,
           marginBottom: 20,
           borderWidth: 2,
-          borderColor: isActive ? "#3B82F6" : "#E2E8F0",
+          borderColor: isActive ? BLEND.primary : "#E2E8F0",
         }}
       >
         {/* Current Time Display */}
@@ -111,15 +112,15 @@ export function TimerSection({
             marginBottom: 16,
             paddingBottom: 16,
             borderBottomWidth: 1,
-            borderBottomColor: isActive ? "#3B82F6" : "#E2E8F0",
+            borderBottomColor: isActive ? BLEND.primary : "#E2E8F0",
           }}
         >
-          <Watch size={20} color={isActive ? "#DBEAFE" : "#64748B"} />
+          <Watch size={20} color={isActive ? BLEND.onHeaderMuted : "#64748B"} />
           <Text
             style={{
               fontSize: 16,
               fontWeight: "500",
-              color: isActive ? "#DBEAFE" : "#64748B",
+              color: isActive ? BLEND.onHeaderMuted : "#64748B",
               marginLeft: 8,
               marginRight: 16,
             }}
@@ -169,7 +170,7 @@ export function TimerSection({
           <Text
             style={{
               fontSize: 16,
-              color: isActive ? "#DBEAFE" : "#6B7280",
+              color: isActive ? BLEND.onHeaderMuted : "#6B7280",
               fontWeight: "600",
               textTransform: "uppercase",
               letterSpacing: 1,
@@ -182,7 +183,7 @@ export function TimerSection({
             <Text
               style={{
                 fontSize: 12,
-                color: "#DBEAFE",
+                color: BLEND.onHeaderMuted,
                 marginTop: 4,
                 fontStyle: "italic",
               }}
@@ -197,16 +198,16 @@ export function TimerSection({
       <View
         style={{
           padding: 12,
-          backgroundColor: "#EFF6FF",
+          backgroundColor: BLEND.primaryTint,
           borderRadius: 8,
           borderWidth: 1,
-          borderColor: "#BFDBFE",
+          borderColor: BLEND.primaryTintBorder,
         }}
       >
         <Text
           style={{
             fontSize: 12,
-            color: "#1E3A8A",
+            color: BLEND.primaryPressed,
             textAlign: "center",
           }}
         >

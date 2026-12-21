@@ -4,12 +4,13 @@
 // data.error (message string), data.errorCode, data.errorDetails.
 import { apiClient, isAuthRequiredError } from "./index";
 import { newIdempotencyKey } from "./client";
-import { getApiBaseUrl } from "./config";
+import { getApiBaseUrl, resolveApiUrl } from "./config";
 import { assertUrlAllowedForEnvironment, isAbsoluteHttpUrl, isSameApiOrigin } from "./environments";
-import { putUpload } from "./uploadPut";
+import { putUpload, isSameApiHost } from "./uploadPut";
 import { customerReviewFields } from "@/utils/customerReview";
 import { errorCodeOf } from "./errorCode";
 import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
+import { photosQueryString } from "@/utils/photosGallery";
 
 export { errorCodeOf };
 import {
@@ -1050,6 +1051,20 @@ export function createV1Api(
       call(`/v1/inventory/planograms/${jid(planogramId)}`),
     // v1.2.7 read-only grid for a job: { planogram_id, cells: [...] }. No write route yet.
     getJobPlanogram: (jobId) => call(`/v1/jobs/${jid(jobId)}/planogram`),
+    // vc14: Planogram Enforcement (api/planogram-enforcement). POST /v1/jobs/:jobId/planogram/counts
+    // { items: [{ itemId, onShelfCount }] }: exactly one entry per planogram item, onShelfCount an integer
+    // 0..1000000. 200 { jobId, hasPlanogram, planogram, compliance, planogramEnforcement }. Idempotent
+    // overwrite on open jobs. Only itemId and onShelfCount are sent (strict body).
+    submitJobPlanogramCounts: (jobId, items) =>
+      call(`/v1/jobs/${jid(jobId)}/planogram/counts`, {
+        method: "POST",
+        body: {
+          items: (Array.isArray(items) ? items : []).map((i) => ({
+            itemId: String(i?.itemId ?? ""),
+            onShelfCount: i?.onShelfCount,
+          })),
+        },
+      }),
     // v1.2.8: set one cell. cellId is r<row>c<col>. Body is strict {status, note?}: leaving
     // note out keeps the earlier note. Idempotency-Key is required (missing key: 422).
     updatePlanogramCell(jobId, cellId, fields, opts = {}) {
@@ -1173,6 +1188,51 @@ export function createV1Api(
       if (mode === "return") return api.dsdReturn(body, opts);
       throw new Error("Unknown DSD mode");
     },
+    // vc14 item 3: Photos gallery (GRO-50). Read-only. Query params per the API contract
+    // (from, to, accountId, locationId, location, jobId, driverId, purpose, source, q, limit, cursor);
+    // buildPhotosQuery (utils/photosGallery.js) leaves blank params out. GET /v1/photos/filters takes none.
+    listPhotos: (params = {}) => call(`/v1/photos${photosQueryString(params)}`),
+    getPhotoFilters: () => call("/v1/photos/filters"),
+    // vc14: Per-Job Driver Notes with Photo & Video Attachments (api/job-notes-media).
+    // 1. GET /v1/jobs/:jobId/notes?limit=&offset= -> { success, notes, total, limit, offset, order }
+    listJobNotes: (jobId, { limit = 20, offset = 0 } = {}) => {
+      const q = new URLSearchParams();
+      q.set("limit", String(limit));
+      q.set("offset", String(offset));
+      return call(`/v1/jobs/${jid(jobId)}/notes?${q}`);
+    },
+    // 2. POST /v1/jobs/:jobId/notes/uploads { content_type, byte_size, filename? }
+    //    -> 201 { success, upload: { upload_url, method: "PUT", headers, storage_key, kind, ... } }
+    requestJobNoteUploadUrl: (jobId, { contentType, byteSize, filename } = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/notes/uploads`, {
+        method: "POST",
+        body: {
+          content_type: contentType,
+          byte_size: byteSize,
+          ...(filename ? { filename } : {}),
+        },
+      }),
+    // 3. POST /v1/jobs/:jobId/notes { text?, attachments? } -> 201 { success, note }
+    createJobNote: (jobId, { text, attachments } = {}) => {
+      const t = typeof text === "string" ? text.trim() : "";
+      const list = (Array.isArray(attachments) ? attachments : []).map((a) =>
+        pickFields(a, ["storage_key", "content_type", "filename", "duration_ms", "width", "height"]),
+      );
+      return call(`/v1/jobs/${jid(jobId)}/notes`, {
+        method: "POST",
+        body: {
+          ...(t ? { text: t } : {}),
+          ...(list.length > 0 ? { attachments: list } : {}),
+        },
+        timeout: 20000,
+      });
+    },
+    // PUT the file bytes to the presigned upload URL. Same rule as photo uploads (uploadPut.js):
+    // the session Bearer goes only to our own API host, never to a presigned S3 URL. Uses the
+    // already-installed expo-file-system upload task so upload progress can be reported.
+    async putJobNoteUpload(uploadUrl, opts = {}, deps = {}) {
+      return putNoteFileToGrant(uploadUrl, opts, deps);
+    },
     // Read-only: the caller's own vehicle (or an office caller's default location) and the latest movements.
     dsdStock: () => call("/v1/dsd/stock"),
     dsdMovements: ({ jobId, type, limit = DSD_MOVEMENTS_LIMIT, cursor } = {}) => {
@@ -1201,3 +1261,60 @@ export function createV1Api(
 }
 
 export const v1 = createV1Api();
+
+// vc14 job notes: binary PUT of a local file to a note upload grant, with progress.
+// Resolves { ok, status } (status 0 = network failure / refused URL). Never throws.
+export async function putNoteFileToGrant(
+  uploadUrl,
+  { uri, contentType, headers = {}, onProgress } = {},
+  { fileSystem, getAccessToken, getBaseUrl = getApiBaseUrl } = {},
+) {
+  try {
+    if (typeof uploadUrl !== "string" || !uploadUrl || typeof uri !== "string" || !uri) {
+      return { ok: false, status: 0 };
+    }
+    const baseUrl = getBaseUrl();
+    const url = resolveApiUrl(uploadUrl, baseUrl);
+    if (!/^https:\/\//i.test(url) && !isSameApiHost(url, baseUrl)) {
+      // Only https grants (or our own API host, e.g. the local-disk backend) are uploaded to.
+      return { ok: false, status: 0 };
+    }
+    const h = {};
+    for (const [k, v] of Object.entries(headers && typeof headers === "object" ? headers : {})) {
+      if (k.toLowerCase() === "authorization") continue;
+      h[k] = v;
+    }
+    if (!Object.keys(h).some((k) => k.toLowerCase() === "content-type")) h["Content-Type"] = contentType;
+    if (isSameApiHost(url, baseUrl)) {
+      const getToken =
+        getAccessToken || (() => require("./tokenStorage").tokenStorage.getAccessToken());
+      const token = await getToken();
+      if (token) h.Authorization = `Bearer ${token}`;
+    }
+    const FS = fileSystem || require("expo-file-system/legacy");
+    const cb =
+      typeof onProgress === "function"
+        ? (d) => {
+            const total = Number(d && d.totalBytesExpectedToSend);
+            const sent = Number(d && d.totalBytesSent);
+            if (total > 0 && Number.isFinite(sent)) onProgress(Math.max(0, Math.min(1, sent / total)));
+          }
+        : undefined;
+    const options = {
+      httpMethod: "PUT",
+      uploadType: FS.FileSystemUploadType ? FS.FileSystemUploadType.BINARY_CONTENT : 0,
+      headers: h,
+    };
+    let res;
+    if (typeof FS.createUploadTask === "function") {
+      res = await FS.createUploadTask(url, uri, options, cb).uploadAsync();
+    } else {
+      res = await FS.uploadAsync(url, uri, options);
+    }
+    const status = Number(res && res.status) || 0;
+    if (status >= 200 && status < 300 && typeof onProgress === "function") onProgress(1);
+    return { ok: status >= 200 && status < 300, status };
+  } catch {
+    return { ok: false, status: 0, network: true };
+  }
+}

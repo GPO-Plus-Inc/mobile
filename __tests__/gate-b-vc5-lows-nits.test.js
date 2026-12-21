@@ -243,7 +243,8 @@ describe("F-7: monochrome notification icon wiring", () => {
   });
   test("the FGS notification text and colour are unchanged", () => {
     const src = read("src/hooks/useLocationTracking.js");
-    expect(src).toContain('notificationTitle: "PRISM+ Technician"');
+    // vc14 item 4 (rename to PRISM+): was 'notificationTitle: "PRISM+ Technician"'.
+    expect(src).toContain('notificationTitle: "PRISM+"');
     expect(src).toContain('notificationBody: "Sharing your location while you are clocked in."');
     expect(src).toContain('notificationColor: "#1F2937"');
   });

@@ -17,6 +17,10 @@ import { CrashTestPanel } from "@/components/CrashTestPanel";
 import { v1 } from "@/api/v1";
 import { startTrackingIfClockedIn } from "@/utils/locationClockGate";
 import { useAnyLocationTracking } from "@/utils/locationTrackingStatus";
+import { BLEND, FONT_FAMILY } from "@/constants/brand";
+import { headerColor, primaryColor } from "@/theme/brand";
+import { useBrandFont } from "@/theme/fonts";
+import { BrandMark } from "@/components/BrandMark";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -27,7 +31,11 @@ export default function SettingsScreen() {
   // loading. After it has loaded, a failed /v1/me shows no name (the "User" placeholder), so the failure stays visible.
   const sessionUser = useAuthStore((s) => s.user);
   const user = fetchedUser || (userLoading ? sessionUser : null);
-  const { accent } = useBranding();
+  const { accent, header } = useBranding();
+  // GRO-58 Blend: primary actions use the accessible dark teal unless the org set its own accent_color.
+  const primary = primaryColor(accent);
+  const heading = useBrandFont(FONT_FAMILY.headingBold);
+  const buttonFont = useBrandFont(FONT_FAMILY.button);
   // QA Gate B F-6: the tracking that really runs is owned by the tabs layout's hook (the F-3 GPS badge reads it),
   // not by this screen's manual hook, so the status card reads the shared flag too.
   const anyTracking = useAnyLocationTracking();
@@ -86,19 +94,20 @@ export default function SettingsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       {/* Header */}
       <View
         style={{
-          backgroundColor: "#2563EB",
+          backgroundColor: headerColor(header),
           paddingTop: insets.top,
           paddingBottom: 24,
           paddingHorizontal: 20,
         }}
       >
         <View style={{ marginTop: 16 }}>
-          <Text style={{ fontSize: 24, fontWeight: "bold", color: "#fff" }}>
+          <BrandMark size={16} style={{ marginBottom: 6 }} />
+          <Text style={[{ fontSize: 24, fontWeight: "bold", color: "#fff" }, heading]}>
             Settings
           </Text>
         </View>
@@ -127,7 +136,7 @@ export default function SettingsScreen() {
                 width: 40,
                 height: 40,
                 borderRadius: 20,
-                backgroundColor: "#2563EB",
+                backgroundColor: BLEND.primary,
                 alignItems: "center",
                 justifyContent: "center",
                 marginRight: 12,
@@ -248,15 +257,15 @@ export default function SettingsScreen() {
                     padding: 12,
                     borderRadius: 8,
                     backgroundColor:
-                      connectionType === option.id ? "#EBF8FF" : "#F9FAFB",
+                      connectionType === option.id ? BLEND.primaryTint : "#F9FAFB",
                     borderWidth: 1,
                     borderColor:
-                      connectionType === option.id ? accent : "#E5E7EB",
+                      connectionType === option.id ? primary : "#E5E7EB",
                   }}
                 >
                   <option.icon
                     size={20}
-                    color={connectionType === option.id ? accent : "#6B7280"}
+                    color={connectionType === option.id ? primary : "#6B7280"}
                   />
                   <View style={{ marginLeft: 12, flex: 1 }}>
                     <Text
@@ -264,7 +273,7 @@ export default function SettingsScreen() {
                         fontSize: 14,
                         fontWeight: "600",
                         color:
-                          connectionType === option.id ? accent : "#111827",
+                          connectionType === option.id ? primary : "#111827",
                       }}
                     >
                       {option.label}
@@ -283,14 +292,14 @@ export default function SettingsScreen() {
           <TouchableOpacity
             onPress={connectScanner}
             style={{
-              backgroundColor: accent,
+              backgroundColor: primary,
               paddingVertical: 12,
               borderRadius: 8,
               alignItems: "center",
               marginBottom: 12,
             }}
           >
-            <Text style={{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }}>
+            <Text style={[{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }, buttonFont]}>
               {isConnected ? "Disconnect Scanner" : "Connect Scanner"}
             </Text>
           </TouchableOpacity>
@@ -298,13 +307,13 @@ export default function SettingsScreen() {
           <TouchableOpacity
             onPress={clearScannerData}
             style={{
-              backgroundColor: accent,
+              backgroundColor: primary,
               paddingVertical: 12,
               borderRadius: 8,
               alignItems: "center",
             }}
           >
-            <Text style={{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }}>
+            <Text style={[{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }, buttonFont]}>
               Clear All Data
             </Text>
           </TouchableOpacity>

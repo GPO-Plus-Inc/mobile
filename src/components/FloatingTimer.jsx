@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { Clock, Timer, Play, Square } from "lucide-react-native";
 import { useState, useEffect } from "react";
+import { BLEND } from "@/constants/brand";
 
 export function FloatingTimer({
   formattedTime,
@@ -56,7 +57,7 @@ export function FloatingTimer({
       onPress={onPress}
       style={{
         ...getPositionStyle(),
-        backgroundColor: isActive ? "#1E3A8A" : "#374151",
+        backgroundColor: isActive ? BLEND.headerRaised : "#374151",
         borderRadius: 16,
         padding: 12,
         minWidth: 120,
@@ -66,7 +67,7 @@ export function FloatingTimer({
         shadowRadius: 8,
         elevation: 8,
         borderWidth: 2,
-        borderColor: isActive ? "#3B82F6" : "#6B7280",
+        borderColor: isActive ? BLEND.primary : "#6B7280",
       }}
     >
       {/* Current Time */}
@@ -78,11 +79,11 @@ export function FloatingTimer({
           marginBottom: 8,
         }}
       >
-        <Clock size={12} color="#DBEAFE" />
+        <Clock size={12} color={BLEND.onHeaderMuted} />
         <Text
           style={{
             fontSize: 11,
-            color: "#DBEAFE",
+            color: BLEND.onHeaderMuted,
             fontWeight: "500",
             marginLeft: 4,
             fontVariant: ["tabular-nums"],

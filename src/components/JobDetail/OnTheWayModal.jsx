@@ -18,6 +18,7 @@ import { newIdempotencyKey } from "@/api/client";
 import { errorCodeOf } from "@/api/errorCode";
 import { notifyOnWayEnabled } from "@/utils/featureLocks";
 import { useQuery } from "@tanstack/react-query";
+import { BLEND } from "@/constants/brand";
 
 export const TEMPLATES = [
   {
@@ -310,7 +311,7 @@ export function OnTheWayModal({
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center" }}>
-              <Navigation size={24} color="#3B82F6" />
+              <Navigation size={24} color={BLEND.primary} />
               <Text
                 style={{
                   fontSize: 18,
@@ -360,7 +361,7 @@ export function OnTheWayModal({
                   marginBottom: 12,
                 }}
               >
-                <Navigation size={20} color="#3B82F6" />
+                <Navigation size={20} color={BLEND.primary} />
                 <Text
                   style={{
                     fontSize: 16,
@@ -458,10 +459,10 @@ export function OnTheWayModal({
                         onPress={() => setSelectedKey(t.key)}
                         style={{
                           backgroundColor:
-                            selectedKey === t.key ? "#3B82F6" : "white",
+                            selectedKey === t.key ? BLEND.primary : "white",
                           borderWidth: 1,
                           borderColor:
-                            selectedKey === t.key ? "#3B82F6" : "#D1D5DB",
+                            selectedKey === t.key ? BLEND.primary : "#D1D5DB",
                           paddingVertical: 8,
                           paddingHorizontal: 12,
                           borderRadius: 9999,
@@ -551,7 +552,7 @@ export function OnTheWayModal({
                 onPress={handleSend}
                   disabled={sending}
                   style={{
-                    backgroundColor: sending ? "#9CA3AF" : "#3B82F6",
+                    backgroundColor: sending ? "#9CA3AF" : BLEND.primary,
                     padding: 16,
                     borderRadius: 12,
                     flexDirection: "row",
@@ -582,20 +583,20 @@ export function OnTheWayModal({
                 {/* Info Note */}
                 <View
                   style={{
-                    backgroundColor: "#EFF6FF",
+                    backgroundColor: BLEND.primaryTint,
                     padding: 12,
                     borderRadius: 8,
                     borderWidth: 1,
-                    borderColor: "#BFDBFE",
+                    borderColor: BLEND.primaryTintBorder,
                     marginTop: 8,
                   }}
                 >
                   <View style={{ flexDirection: "row", alignItems: "center" }}>
-                    <MessageSquare size={16} color="#1D4ED8" />
+                    <MessageSquare size={16} color={BLEND.primaryPressed} />
                     <Text
                       style={{
                         fontSize: 12,
-                        color: "#1E40AF",
+                        color: BLEND.primaryPressed,
                         marginLeft: 6,
                         flex: 1,
                       }}

@@ -29,6 +29,7 @@ import {
 } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BLEND } from "@/constants/brand";
 
 export function InventoryScannerModal({
   visible,
@@ -324,7 +325,7 @@ export function InventoryScannerModal({
           marginBottom: 8,
           borderRadius: 12,
           borderWidth: 1,
-          borderColor: inCart ? "#3B82F6" : "#E5E7EB",
+          borderColor: inCart ? BLEND.primary : "#E5E7EB",
         }}
       >
         <View
@@ -385,7 +386,7 @@ export function InventoryScannerModal({
             {inCart ? (
               <View
                 style={{
-                  backgroundColor: "#3B82F6",
+                  backgroundColor: BLEND.primary,
                   borderRadius: 20,
                   minWidth: 40,
                   height: 40,
@@ -496,7 +497,7 @@ export function InventoryScannerModal({
               updateCartQuantity(cartItem.item.id, cartItem.quantity + 1)
             }
             style={{
-              backgroundColor: "#3B82F6",
+              backgroundColor: BLEND.primary,
               borderRadius: 16,
               width: 32,
               height: 32,
@@ -584,7 +585,7 @@ export function InventoryScannerModal({
               }}
             >
               <Text
-                style={{ fontSize: 16, color: "#3B82F6", fontWeight: "600" }}
+                style={{ fontSize: 16, color: BLEND.primary, fontWeight: "600" }}
               >
                 ← Back to Search
               </Text>
@@ -687,7 +688,7 @@ export function InventoryScannerModal({
                   disabled={addingToJob || cart.length === 0}
                   style={{
                     backgroundColor:
-                      addingToJob || cart.length === 0 ? "#9CA3AF" : "#3B82F6",
+                      addingToJob || cart.length === 0 ? "#9CA3AF" : BLEND.primary,
                     paddingVertical: 16,
                     paddingHorizontal: 24,
                     borderRadius: 12,
@@ -814,7 +815,7 @@ export function InventoryScannerModal({
                 paddingHorizontal: 16,
                 borderRadius: 12,
                 backgroundColor:
-                  activeTab === "search" ? "#3B82F6" : "transparent",
+                  activeTab === "search" ? BLEND.primary : "transparent",
               }}
             >
               <Search
@@ -844,7 +845,7 @@ export function InventoryScannerModal({
                 paddingHorizontal: 16,
                 borderRadius: 12,
                 backgroundColor:
-                  activeTab === "scanner" ? "#3B82F6" : "transparent",
+                  activeTab === "scanner" ? BLEND.primary : "transparent",
               }}
             >
               <Scan
@@ -936,7 +937,7 @@ export function InventoryScannerModal({
               <View style={{ flex: 1, padding: 20 }}>
                 {searchLoading ? (
                   <View style={{ alignItems: "center", marginTop: 40 }}>
-                    <ActivityIndicator size="large" color="#3B82F6" />
+                    <ActivityIndicator size="large" color={BLEND.primary} />
                     <Text style={{ marginTop: 12, color: "#6B7280" }}>
                       Searching...
                     </Text>
@@ -1027,7 +1028,7 @@ export function InventoryScannerModal({
                   }}
                 >
                   <View style={{ alignItems: "center", flex: 1 }}>
-                    <Bluetooth size={24} color="#3B82F6" />
+                    <Bluetooth size={24} color={BLEND.primary} />
                     <Text
                       style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}
                     >
@@ -1036,7 +1037,7 @@ export function InventoryScannerModal({
                   </View>
 
                   <View style={{ alignItems: "center", flex: 1 }}>
-                    <Radio size={24} color="#3B82F6" />
+                    <Radio size={24} color={BLEND.primary} />
                     <Text
                       style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}
                     >
@@ -1045,7 +1046,7 @@ export function InventoryScannerModal({
                   </View>
 
                   <View style={{ alignItems: "center", flex: 1 }}>
-                    <Usb size={24} color="#3B82F6" />
+                    <Usb size={24} color={BLEND.primary} />
                     <Text
                       style={{ fontSize: 12, color: "#6B7280", marginTop: 4 }}
                     >
@@ -1074,7 +1075,7 @@ export function InventoryScannerModal({
                     marginBottom: 24,
                   }}
                 >
-                  <Scan size={48} color="#3B82F6" />
+                  <Scan size={48} color={BLEND.primary} />
                   <Text
                     style={{
                       fontSize: 18,
@@ -1115,7 +1116,7 @@ export function InventoryScannerModal({
                     ref={inputRef}
                     style={{
                       borderWidth: 2,
-                      borderColor: scanning ? "#3B82F6" : "#E5E7EB",
+                      borderColor: scanning ? BLEND.primary : "#E5E7EB",
                       borderRadius: 12,
                       paddingHorizontal: 16,
                       paddingVertical: 12,
@@ -1165,7 +1166,7 @@ export function InventoryScannerModal({
                     onPress={handleSubmitBarcode}
                     disabled={scanning}
                     style={{
-                      backgroundColor: scanning ? "#9CA3AF" : "#3B82F6",
+                      backgroundColor: scanning ? "#9CA3AF" : BLEND.primary,
                       paddingVertical: 14,
                       paddingHorizontal: 24,
                       borderRadius: 12,
@@ -1250,7 +1251,7 @@ export function InventoryScannerModal({
               <TouchableOpacity
                 onPress={() => setShowCart(true)}
                 style={{
-                  backgroundColor: "#3B82F6",
+                  backgroundColor: BLEND.primary,
                   paddingVertical: 16,
                   paddingHorizontal: 24,
                   borderRadius: 12,

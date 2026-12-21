@@ -1,6 +1,6 @@
 // Android 13+ (API 33) notification permission for the location foreground service (Gate B F-1).
 //
-// The background-location foreground service posts a notification ("PRISM+ Technician" / "Sharing your
+// The background-location foreground service posts a notification ("PRISM+" / "Sharing your
 // location while you are clocked in."). Since Android 13 that notice is only shown when the user has
 // allowed POST_NOTIFICATIONS, and the in-app disclosure and the Play answers both say "A notification shows
 // while location is tracked in the background". So the app asks for it right after the user taps Continue on
@@ -21,7 +21,7 @@ import {
 export const NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS";
 export const NOTIFICATIONS_OFF_TITLE = "Notifications are off";
 export const NOTIFICATIONS_OFF_BODY =
-  "Location sharing still works while you're clocked in, but the notice that says PRISM+ Technician is sharing your location can't show. Allow notifications for PRISM+ Technician so that notice can appear.";
+  "Location sharing still works while you're clocked in, but the notice that says PRISM+ is sharing your location can't show. Allow notifications for PRISM+ so that notice can appear.";
 export const NOTIFICATIONS_OFF_OK = "OK";
 export const NOTIFICATIONS_OFF_OPEN_SETTINGS = "Open Settings";
 

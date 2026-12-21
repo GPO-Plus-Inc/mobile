@@ -18,7 +18,8 @@ function png(rel) {
 
 describe("QA 0020: app config", () => {
   test("name and approved IDs", () => {
-    expect(app.name).toBe("PRISM+ Technician");
+    // vc14 item 4 (rename to PRISM+): was "PRISM+ Technician".
+    expect(app.name).toBe("PRISM+");
     expect(app.android.package).toBe("ai.prismplus.technician");
     expect(app.ios.bundleIdentifier).toBe("ai.prismplus.technician");
   });
@@ -60,7 +61,7 @@ describe("QA 0020: app config", () => {
 describe("QA 0020: brand constants", () => {
   test("brand.js placeholder palette", () => {
     const { BRAND } = require("../../src/constants/brand");
-    expect(BRAND).toMatchObject({ appName: "PRISM+ Technician", header: "#1F2937", accent: "#DC2626", onBackground: "#FFFFFF" });
+    expect(BRAND).toMatchObject({ appName: "PRISM+", header: "#1F2937", accent: "#DC2626", onBackground: "#FFFFFF" });
     expect(Object.isFrozen(BRAND)).toBe(true);
   });
 });

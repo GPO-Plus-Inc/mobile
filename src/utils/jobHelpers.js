@@ -1,8 +1,9 @@
+import { BLEND } from "@/constants/brand";
 export function getStatusColor(status) {
   const colors = {
     pending: "#6B7280",
     scheduled: "#F59E0B",
-    in_progress: "#3B82F6",
+    in_progress: BLEND.primary,
     completed: "#10B981",
     cancelled: "#EF4444",
   };

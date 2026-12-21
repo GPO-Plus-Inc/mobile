@@ -5,6 +5,7 @@ import {
   getRoleCapabilities,
   jobAssigneeIds as assigneeIdsFromList,
 } from "@/utils/roleCapabilities";
+import { BLEND } from "@/constants/brand";
 
 // Matches the server (completionProof.isChecklistComplete): sections never
 // gate, and only a real boolean required === false is optional. A missing
@@ -108,7 +109,7 @@ export function getStatusActions(job, checklist, updateJobStatus, { userId, role
       return [
         {
           label: "Start Job",
-          color: "#3B82F6",
+          color: BLEND.primary,
           icon: Play,
           action: () => updateJobStatus("in_progress"),
         },
@@ -152,7 +153,7 @@ export function getStatusActions(job, checklist, updateJobStatus, { userId, role
       return [
         {
           label: "Restart Job",
-          color: "#3B82F6",
+          color: BLEND.primary,
           icon: RotateCcw,
           action: () => updateJobStatus("in_progress"),
         },

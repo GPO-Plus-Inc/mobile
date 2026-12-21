@@ -6,6 +6,8 @@ import {
   Utensils,
   Coffee,
 } from "lucide-react-native";
+import { FONT_FAMILY } from "@/constants/brand";
+import { useBrandFont } from "@/theme/fonts";
 
 export function DashboardCard({
   isClockedIn,
@@ -19,6 +21,8 @@ export function DashboardCard({
   lunchMutation,
   breakMutation,
 }) {
+  const heading = useBrandFont(FONT_FAMILY.heading);
+  const buttonFont = useBrandFont(FONT_FAMILY.button);
   const [now, setNow] = useState(new Date());
 
   useEffect(() => {
@@ -53,12 +57,12 @@ export function DashboardCard({
           <View style={{ flexDirection: "row", alignItems: "center" }}>
             <ClockIcon size={20} color={isClockedIn ? "#10B981" : "#6B7280"} />
             <Text
-              style={{
+              style={[{
                 marginLeft: 8,
                 color: "#374151",
                 fontSize: 16,
                 fontWeight: "700",
-              }}
+              }, heading]}
             >
               {now.toLocaleTimeString([], {
                 hour: "2-digit",
@@ -85,7 +89,7 @@ export function DashboardCard({
           >
             <Power size={16} color="#FFFFFF" />
             <Text
-              style={{ color: "#FFFFFF", fontWeight: "700", marginLeft: 8 }}
+              style={[{ color: "#FFFFFF", fontWeight: "700", marginLeft: 8 }, buttonFont]}
             >
               {isClockedIn ? "Clock Out" : "Clock In"}
             </Text>

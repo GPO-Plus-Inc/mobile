@@ -18,6 +18,7 @@ import {
 } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { HIDDEN_LINE_LOCKED_MESSAGE } from "@/utils/serviceVisibility";
+import { BLEND } from "@/constants/brand";
 
 export function InventorySection({
   lineItems = [],
@@ -28,6 +29,7 @@ export function InventorySection({
   scanningInventory = false,
   showPricing = true,
   readOnly = false, // view-only roles (Sales Manager): rows and prices only, no quantity / remove / add controls
+  inventorySelectionLocked = false, // vc14 Planogram Enforcement: no freeform inventory add / quantity / remove on an enforced job
   isLineLocked, // #106 Low-2: (line) => true when a field role may not change this hidden-service line
   serviceReports = [],
   onViewServiceReport,
@@ -51,6 +53,10 @@ export function InventorySection({
     const isEditing = editingItem === item.id;
     // #106 Low-2: hidden-service line for a Technician / DSD Driver: greyed out, edits disabled.
     const locked = !readOnly && typeof isLineLocked === "function" && isLineLocked(item) === true;
+    // vc14 Planogram Enforcement: inventory (non-service) lines are fixed by the planogram counts.
+    const planogramLocked =
+      inventorySelectionLocked &&
+      String(item.item_type ?? item.itemType ?? "").toLowerCase() !== "service";
 
     const handleQuantityChange = (newQuantity) => {
       if (newQuantity <= 0) {
@@ -123,7 +129,7 @@ export function InventorySection({
                 justifyContent: "space-between",
               }}
             >
-              {readOnly || locked ? (
+              {readOnly || locked || planogramLocked ? (
                 <Text
                   testID={`line-item-qty-${item.id}`}
                   style={{ fontSize: 16, fontWeight: "600", color: "#111827" }}
@@ -169,7 +175,7 @@ export function InventorySection({
                     width: 32,
                     height: 32,
                     borderRadius: 16,
-                    backgroundColor: "#3B82F6",
+                    backgroundColor: BLEND.primary,
                     justifyContent: "center",
                     alignItems: "center",
                   }}
@@ -179,7 +185,7 @@ export function InventorySection({
               </View>
               )}
 
-              {!readOnly && !locked && (
+              {!readOnly && !locked && !planogramLocked && (
               <TouchableOpacity
                 onPress={() => onRemoveItem(item.id)}
                 style={{
@@ -293,7 +299,7 @@ export function InventorySection({
               textAlign: "center",
             }}
           >
-            {readOnly
+            {readOnly || inventorySelectionLocked
               ? "Nothing has been added to this job"
               : "Tap the button below to scan or search for inventory"}
           </Text>
@@ -332,7 +338,7 @@ export function InventorySection({
         </View>
       )}
 
-      {!readOnly && (
+      {!readOnly && !inventorySelectionLocked && (
       <TouchableOpacity
         onPress={onAddInventory}
         disabled={scanningInventory}
@@ -340,7 +346,7 @@ export function InventorySection({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: scanningInventory ? "#9CA3AF" : "#3B82F6",
+          backgroundColor: scanningInventory ? "#9CA3AF" : BLEND.primary,
           paddingVertical: 12,
           paddingHorizontal: 24,
           borderRadius: 12,

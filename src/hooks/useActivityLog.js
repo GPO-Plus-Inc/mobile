@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { v1 } from "@/api/v1";
 import { toTimelineItem } from "@/utils/jobTimeline";
+import { BLEND } from "@/constants/brand";
 
 // PM-39 (QA #211 L-1): posted technician notes are stored by the API but hidden from the job detail
 // timeline (GET /v1/jobs/:id), so a note vanished on refresh. The timeline now reads
@@ -204,7 +205,7 @@ export function useActivityLog(
       },
       inventory_scanned: {
         icon: "Scan",
-        color: "#3B82F6",
+        color: BLEND.primary,
         label: "Item Scanned",
       },
       inventory_added: {
@@ -239,7 +240,7 @@ export function useActivityLog(
       },
       document_shared: {
         icon: "Share2",
-        color: "#3B82F6",
+        color: BLEND.primary,
         label: "Document Shared",
       },
       notification_sent: {

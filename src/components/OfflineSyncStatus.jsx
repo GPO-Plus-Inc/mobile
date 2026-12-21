@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { View, Text, TouchableOpacity, Alert } from "react-native";
+import { BLEND } from "@/constants/brand";
 import { SYNC_REFRESH_FAILED_MESSAGE as SYNC_REFRESH_FAILED } from "@/hooks/useOfflineSync";
 import { syncIssueMessage, syncIssueTitle, isSyncNote, syncNoteMessage } from "@/api/offlineQueueStore";
 import {
@@ -74,7 +75,7 @@ export function OfflineSyncStatus({
   const getStatusColor = () => {
     if (syncError) return "#EF4444"; // Red
     if (!isOnline) return "#F59E0B"; // Yellow
-    if (isSyncing) return "#3B82F6"; // Blue
+    if (isSyncing) return BLEND.primary; // Blue
     if (pendingCount > 0) return "#F59E0B"; // Yellow
     return "#10B981"; // Green
   };
@@ -93,7 +94,7 @@ export function OfflineSyncStatus({
   const getStatusIcon = () => {
     if (syncError) return <AlertTriangle size={20} color="#EF4444" />;
     if (!isOnline) return <WifiOff size={20} color="#F59E0B" />;
-    if (isSyncing) return <RefreshCw size={20} color="#3B82F6" />;
+    if (isSyncing) return <RefreshCw size={20} color={BLEND.primary} />;
     if (pendingCount > 0) return <Upload size={20} color="#F59E0B" />;
     return <CheckCircle size={20} color="#10B981" />;
   };
@@ -115,7 +116,7 @@ export function OfflineSyncStatus({
           style={{
             width: 40,
             height: 40,
-            backgroundColor: isOnline ? "#EEF2FF" : "#FEF3C7",
+            backgroundColor: isOnline ? BLEND.primaryTint : "#FEF3C7",
             borderRadius: 20,
             justifyContent: "center",
             alignItems: "center",
@@ -123,7 +124,7 @@ export function OfflineSyncStatus({
           }}
         >
           {isOnline ? (
-            <Wifi size={20} color="#3B82F6" />
+            <Wifi size={20} color={BLEND.primary} />
           ) : (
             <WifiOff size={20} color="#F59E0B" />
           )}
@@ -157,18 +158,18 @@ export function OfflineSyncStatus({
         <View
           testID="sync-notice"
           style={{
-            backgroundColor: "#EFF6FF",
-            borderColor: "#93C5FD",
+            backgroundColor: BLEND.primaryTint,
+            borderColor: BLEND.primaryTintBorder,
             borderWidth: 1,
             borderRadius: 8,
             padding: 12,
             marginBottom: 16,
           }}
         >
-          <Text style={{ color: "#1E3A8A", fontSize: 12 }}>{syncNotice}</Text>
+          <Text style={{ color: BLEND.primaryPressed, fontSize: 12 }}>{syncNotice}</Text>
           {!!onDismissNotice && (
             <TouchableOpacity testID="sync-notice-dismiss" onPress={onDismissNotice}>
-              <Text style={{ color: "#1D4ED8", fontSize: 12, marginTop: 6, fontWeight: "600" }}>Dismiss</Text>
+              <Text style={{ color: BLEND.primaryPressed, fontSize: 12, marginTop: 6, fontWeight: "600" }}>Dismiss</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -261,7 +262,7 @@ export function OfflineSyncStatus({
           disabled={isSyncing || !isOnline}
           style={{
             flex: 1,
-            backgroundColor: !isOnline || isSyncing ? "#D1D5DB" : "#3B82F6",
+            backgroundColor: !isOnline || isSyncing ? "#D1D5DB" : BLEND.primary,
             borderRadius: 8,
             padding: 12,
             alignItems: "center",
@@ -343,12 +344,12 @@ export function OfflineSyncStatus({
       {syncNotes.length > 0 && (
         <View testID="sync-notes" style={{ marginTop: 16 }}>
           {syncNotes.map((note) => (
-            <View key={note.id} testID="sync-note" style={{ padding: 10, backgroundColor: "#EFF6FF", borderRadius: 8, marginBottom: 6 }}>
-              <Text style={{ fontSize: 13, fontWeight: "600", color: "#1E3A8A" }}>{syncIssueTitle(note.type)}</Text>
-              <Text style={{ fontSize: 12, color: "#1E3A8A", marginTop: 2 }}>{syncNoteMessage(note.code)}</Text>
+            <View key={note.id} testID="sync-note" style={{ padding: 10, backgroundColor: BLEND.primaryTint, borderRadius: 8, marginBottom: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: "600", color: BLEND.primaryPressed }}>{syncIssueTitle(note.type)}</Text>
+              <Text style={{ fontSize: 12, color: BLEND.primaryPressed, marginTop: 2 }}>{syncNoteMessage(note.code)}</Text>
               {onDismissIssue ? (
                 <TouchableOpacity accessibilityRole="button" onPress={() => onDismissIssue(note.id)} style={{ marginTop: 6 }}>
-                  <Text style={{ fontSize: 12, color: "#2563EB" }}>Dismiss</Text>
+                  <Text style={{ fontSize: 12, color: BLEND.primary }}>Dismiss</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -368,7 +369,7 @@ export function OfflineSyncStatus({
               <Text style={{ fontSize: 12, color: "#7F1D1D", marginTop: 2 }}>{syncIssueMessage(issue.code, issue.status)}</Text>
               {onDismissIssue ? (
                 <TouchableOpacity accessibilityRole="button" onPress={() => onDismissIssue(issue.id)} style={{ marginTop: 6 }}>
-                  <Text style={{ fontSize: 12, color: "#2563EB" }}>Dismiss</Text>
+                  <Text style={{ fontSize: 12, color: BLEND.primary }}>Dismiss</Text>
                 </TouchableOpacity>
               ) : null}
             </View>

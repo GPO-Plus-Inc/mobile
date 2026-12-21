@@ -28,6 +28,7 @@ import {
 } from "lucide-react-native";
 import { useState } from "react";
 import { filterActivityMetadata } from "@/utils/activityMetadata";
+import { BLEND } from "@/constants/brand";
 
 // Map icon names to components
 const iconMap = {
@@ -226,13 +227,13 @@ export function ActivityTimeline({
         }}
       >
         {loadingMore ? (
-          <ActivityIndicator size="small" color="#3B82F6" />
+          <ActivityIndicator size="small" color={BLEND.primary} />
         ) : (
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ fontSize: 14, color: "#3B82F6", marginRight: 4 }}>
+            <Text style={{ fontSize: 14, color: BLEND.primary, marginRight: 4 }}>
               Load more activities
             </Text>
-            <ChevronDown size={14} color="#3B82F6" />
+            <ChevronDown size={14} color={BLEND.primary} />
           </View>
         )}
       </TouchableOpacity>
@@ -253,7 +254,7 @@ export function ActivityTimeline({
           alignItems: "center",
         }}
       >
-        <ActivityIndicator size="large" color="#3B82F6" />
+        <ActivityIndicator size="large" color={BLEND.primary} />
         <Text
           style={{
             marginTop: 12,
@@ -370,7 +371,7 @@ export function ActivityTimeline({
                 <RefreshControl
                   refreshing={refreshing}
                   onRefresh={onRefresh}
-                  colors={["#3B82F6"]}
+                  colors={[BLEND.primary]}
                 />
               }
             />

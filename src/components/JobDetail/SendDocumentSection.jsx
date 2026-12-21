@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
 import { Download, Mail, Printer } from "lucide-react-native";
 import { canOfferSendDocument } from "@/utils/sendDocument";
+import { BLEND } from "@/constants/brand";
 
 // Card on a COMPLETED job with "Email report", "Download PDF", and "Print" actions.
 // Renders nothing unless the role may send (caps.sendDocument) and the job is completed.
@@ -32,7 +33,7 @@ export function SendDocumentSection({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: "#2563EB",
+          backgroundColor: BLEND.primary,
           paddingVertical: 12,
           borderRadius: 8,
           gap: 8,

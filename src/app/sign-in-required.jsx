@@ -28,7 +28,7 @@ export default function SignInRequiredScreen() {
         testID="role-lockout"
         style={[styles.root, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 16 }]}
       >
-        <Text style={styles.title}>This account can't use the Technician app</Text>
+        <Text style={styles.title}>This account can't use PRISM+</Text>
         <Text style={styles.body}>
           Your role isn't set up for this app. Ask your administrator for access, or sign out
           below. You can also delete your account.
@@ -82,7 +82,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 28, fontWeight: "700", color: "#0F172A", marginBottom: 12 },
   body: { fontSize: 16, color: "#475569", lineHeight: 22, marginBottom: 24 },
   button: {
-    backgroundColor: "#2563EB",
+    backgroundColor: "#287A71",
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: "center",
@@ -98,5 +98,5 @@ const styles = StyleSheet.create({
   },
   secondaryText: { color: "#B91C1C", fontSize: 16, fontWeight: "600" },
   link: { marginTop: 16, alignItems: "center" },
-  linkText: { color: "#2563EB", fontSize: 14 },
+  linkText: { color: "#287A71", fontSize: 14 },
 });

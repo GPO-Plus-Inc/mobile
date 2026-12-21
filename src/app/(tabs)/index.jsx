@@ -7,6 +7,7 @@ import { useJobs } from "@/hooks/useJobs";
 import { Header } from "@/components/JobsScreen/Header";
 import { JobsList } from "@/components/JobsScreen/JobsList";
 import useBranding from "@/utils/useBranding";
+import { accentColor, primaryColor } from "@/theme/brand";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { useIsOffline } from "@/hooks/useNetworkState";
 import { usePendingSyncCount } from "@/hooks/usePendingSyncCount";
@@ -43,7 +44,7 @@ export default function JobsScreen() {
         <View
           style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
         >
-          <ActivityIndicator size="large" color={accent} />
+          <ActivityIndicator size="large" color={accentColor(accent)} />
         </View>
       </View>
     );
@@ -51,7 +52,7 @@ export default function JobsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       <Header userName={user?.name} insets={insets} />
       <OfflineBanner offline={offline} fromCache={fromCache} lastUpdated={lastUpdated} pendingCount={pendingCount} />
@@ -61,7 +62,7 @@ export default function JobsScreen() {
         refreshing={refreshing || workStatusQuery.isFetching}
         onRefresh={onRefresh}
         insets={insets}
-        accent={accent}
+        accent={primaryColor(accent)}
         hasMore={hasMore}
         onLoadMore={loadMore}
         loadingMore={loadingMore}

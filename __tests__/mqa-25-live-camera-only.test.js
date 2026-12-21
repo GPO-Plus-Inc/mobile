@@ -118,6 +118,7 @@ describe("MQA-25 audit: no photo-library picker anywhere in the Technician app s
     const users = technicianFiles().filter((f) => /expo-image-picker/.test(fs.readFileSync(f, "utf8")));
     expect(users.map(rel).sort()).toEqual([
       "src/components/JobDetail/EquipmentAssetsSection.jsx",
+      "src/hooks/useJobNotes.js", // vc14 job notes: live-camera photo / video capture only
       "src/hooks/usePhotoCapture.js",
     ]);
     for (const f of users) {
@@ -247,23 +248,44 @@ describe("MQA-25: Job Detail before/after photo capture offers only the live cam
 });
 
 describe("MQA-25: bottom-nav Photos tab has no upload or library path", () => {
-  test("Photos tab renders a placeholder with no buttons, touchables or picker calls", () => {
-    const src = read("src/app/(tabs)/photos.jsx");
-    expect(src).not.toMatch(/expo-image-picker|ImagePicker|Touchable|Pressable|Button|onPress|upload/i);
-    const tree = renderEl(
-      React.createElement(
-        SafeAreaProvider,
-        { initialMetrics: { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } } },
-        React.createElement(PhotosScreen),
-      ),
-    );
-    const pressables = tree.root.findAll(
-      (n) => typeof n.props?.onPress === "function" && typeof n.type === "string",
-    );
-    expect(pressables).toHaveLength(0);
+  // vc14 item 3 UPDATE (flagged for QA & Security): the Photos tab is no longer the static "Coming soon"
+  // placeholder; it is the read-only Photos gallery. The old assertion banned every pressable
+  // (/Touchable|Pressable|Button|onPress|upload/i) because a placeholder has none. The gallery needs
+  // pressables to open a photo, filter, load more and close the lightbox, so the assertion now checks
+  // that the tab is a read-only gallery with zero library picker / camera / upload controls.
+  const GALLERY_FILES = [
+    "src/app/(tabs)/photos.jsx",
+    "src/components/Photos/PhotosGallery.jsx",
+    "src/components/Photos/PhotoLightbox.jsx",
+  ];
+  test("Photos tab renders a read-only gallery with zero library picker / upload buttons", async () => {
+    for (const f of GALLERY_FILES) {
+      const src = read(f);
+      expect(src).not.toMatch(LIBRARY_API);
+      expect(src).not.toMatch(LIBRARY_UI);
+      // "Uploaded" is a read-only metadata label (timestamp) from Web Admin, not a control.
+      expect(src.replace(/uploaded_at|"Uploaded"/g, "")).not.toMatch(/expo-image-picker|ImagePicker|launchCameraAsync|DocumentPicker|upload|Coming soon/i);
+    }
+    let tree;
+    await act(async () => {
+      tree = renderer.create(
+        React.createElement(
+          SafeAreaProvider,
+          { initialMetrics: { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } } },
+          React.createElement(PhotosScreen),
+        ),
+      );
+    });
+    await flush();
+    expect(byTestId(tree, "photos-gallery").length).toBeGreaterThan(0);
+    expect(texts(tree).join(" ")).not.toMatch(/Coming soon|Choose from|Library|Upload|Add photo|Take photo/i);
+    const labels = tree.root
+      .findAll((n) => typeof n.props?.onPress === "function" && typeof n.type === "string")
+      .map((n) => String(n.props.accessibilityLabel || "") + " " + n.findAll((c) => typeof c.type === "string").flatMap((c) => React.Children.toArray(c.props.children).filter((x) => typeof x === "string")).join(" "));
+    for (const l of labels) expect(l).not.toMatch(/library|gallery picker|upload|camera|add photo|attach/i);
     expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
     expect(ImagePicker.launchCameraAsync).not.toHaveBeenCalled();
-    act(() => tree.unmount());
+    await act(async () => tree.unmount());
   });
 });
 

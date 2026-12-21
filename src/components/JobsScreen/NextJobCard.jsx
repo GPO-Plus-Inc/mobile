@@ -5,8 +5,12 @@ import {
   MapPin,
   Navigation as NavigationIcon,
 } from "lucide-react-native";
+import { BLEND, FONT_FAMILY } from "@/constants/brand";
+import { useBrandFont } from "@/theme/fonts";
 
 export function NextJobCard({ nextJob }) {
+  const heading = useBrandFont(FONT_FAMILY.heading);
+  const buttonFont = useBrandFont(FONT_FAMILY.button);
   const openDirections = (job) => {
     if (!job) return;
     const parts = [job.job_address, job.job_city, job.job_state, job.job_zip]
@@ -47,7 +51,7 @@ export function NextJobCard({ nextJob }) {
             alignItems: "center",
           }}
         >
-          <Text style={{ fontSize: 16, fontWeight: "700", color: "#111827" }}>
+          <Text style={[{ fontSize: 16, fontWeight: "700", color: "#111827" }, heading]}>
             Next Job
           </Text>
           {nextJob && (
@@ -56,7 +60,7 @@ export function NextJobCard({ nextJob }) {
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                backgroundColor: "#3B82F6",
+                backgroundColor: BLEND.primary,
                 paddingVertical: 8,
                 paddingHorizontal: 12,
                 borderRadius: 10,
@@ -64,7 +68,7 @@ export function NextJobCard({ nextJob }) {
             >
               <NavigationIcon size={16} color="#FFFFFF" />
               <Text
-                style={{ color: "#FFFFFF", fontWeight: "700", marginLeft: 6 }}
+                style={[{ color: "#FFFFFF", fontWeight: "700", marginLeft: 6 }, buttonFont]}
               >
                 Directions
               </Text>

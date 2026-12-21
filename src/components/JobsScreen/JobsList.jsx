@@ -13,6 +13,7 @@ import {
   MapPin,
   ChevronRight,
 } from "lucide-react-native";
+import { BLEND } from "@/constants/brand";
 import {
   getStatusColor,
   getStatusLabel,
@@ -39,7 +40,7 @@ export function JobsList({
   refreshing,
   onRefresh,
   insets,
-  accent = "#DC2626",
+  accent = BLEND.primary,
   hasMore = false,
   onLoadMore,
   loadingMore,

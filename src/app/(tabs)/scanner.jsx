@@ -28,6 +28,11 @@ import { dsdModesFor } from "@/utils/dsdAccess";
 import DsdModeBar from "@/components/Dsd/DsdModeBar";
 import DsdFlow, { DSD_FLOW_TEXT } from "@/components/Dsd/DsdFlow";
 import DsdStockView from "@/components/Dsd/DsdStockView";
+import { BLEND } from "@/constants/brand";
+import { accentColor, headerColor, primaryColor } from "@/theme/brand";
+import { FONT_FAMILY } from "@/constants/brand";
+import { useBrandFont } from "@/theme/fonts";
+import { BrandMark } from "@/components/BrandMark";
 
 // v1.1: quantity_on_hand is an int for the caller's vehicle, or null with no vehicle.
 function formatStock(quantity) {
@@ -46,7 +51,11 @@ export default function ScannerScreen() {
   const [isConnected, setIsConnected] = useState(false);
   const [connectionType, setConnectionType] = useState("bluetooth");
   const inputRef = useRef(null);
-  const { accent } = useBranding();
+  const { accent, header } = useBranding();
+  const heading = useBrandFont(FONT_FAMILY.headingBold);
+  // GRO-58 Blend: teal primary/accents unless the org set its own accent_color.
+  const primary = primaryColor(accent);
+  const brandAccent = accentColor(accent);
   const visible = useVisibleStaffTabs();
   const dsd = useDsdCapabilities();
   const [dsdMode, setDsdMode] = useState("lookup");
@@ -128,19 +137,19 @@ export default function ScannerScreen() {
         paddingVertical: 12,
         paddingHorizontal: 16,
         borderBottomWidth: 2,
-        borderBottomColor: activeTab === id ? "#2563EB" : "transparent",
+        borderBottomColor: activeTab === id ? BLEND.primary : "transparent",
         alignItems: "center",
         flex: 1,
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center" }}>
-        <Icon size={16} color={activeTab === id ? "#2563EB" : "#6B7280"} />
+        <Icon size={16} color={activeTab === id ? BLEND.primary : "#6B7280"} />
         <Text
           style={{
             marginLeft: 6,
             fontSize: 14,
             fontWeight: "500",
-            color: activeTab === id ? "#2563EB" : "#6B7280",
+            color: activeTab === id ? BLEND.primary : "#6B7280",
           }}
         >
           {label} {count > 0 && `(${count})`}
@@ -156,16 +165,17 @@ export default function ScannerScreen() {
   if (dsdView) {
     return (
       <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         <View
           style={{
-            backgroundColor: "#FFFFFF",
+            backgroundColor: headerColor(header),
             paddingTop: insets.top + 16,
             paddingBottom: 12,
             paddingHorizontal: 16,
           }}
         >
-          <Text style={{ fontSize: 20, fontWeight: "bold", color: "#111827" }}>
+          <BrandMark size={14} style={{ marginBottom: 4 }} />
+          <Text style={[{ fontSize: 20, fontWeight: "bold", color: BLEND.onHeader }, heading]}>
             {dsdView === "stock" ? "Truck stock" : DSD_FLOW_TEXT[dsdView].title}
           </Text>
         </View>
@@ -186,17 +196,15 @@ export default function ScannerScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
 
       {/* Header */}
       <View
         style={{
-          backgroundColor: "#FFFFFF",
+          backgroundColor: headerColor(header),
           paddingTop: insets.top + 16,
           paddingBottom: 16,
           paddingHorizontal: 16,
-          borderBottomWidth: 1,
-          borderBottomColor: "#E5E7EB",
         }}
       >
         <View
@@ -210,19 +218,20 @@ export default function ScannerScreen() {
             <View
               style={{
                 padding: 8,
-                backgroundColor: "#EBF8FF",
+                backgroundColor: BLEND.primaryTint,
                 borderRadius: 8,
               }}
             >
-              <Scan size={24} color="#2563EB" />
+              <Scan size={24} color={BLEND.primary} />
             </View>
             <View>
+              <BrandMark size={13} style={{ marginBottom: 2 }} />
               <Text
-                style={{ fontSize: 20, fontWeight: "bold", color: "#111827" }}
+                style={[{ fontSize: 20, fontWeight: "bold", color: BLEND.onHeader }, heading]}
               >
                 Barcode Scanner
               </Text>
-              <Text style={{ fontSize: 14, color: "#6B7280" }}>
+              <Text style={{ fontSize: 14, color: BLEND.onHeaderMuted }}>
                 HW0010 Ring Scanner
               </Text>
             </View>
@@ -239,20 +248,20 @@ export default function ScannerScreen() {
               backgroundColor: isConnected ? "#DCFCE7" : "#F3F4F6",
               borderRadius: 20,
               borderWidth: 1,
-              borderColor: isConnected ? "#16A34A" : accent,
+              borderColor: isConnected ? "#16A34A" : brandAccent,
             }}
           >
             {connectionType === "bluetooth" ? (
-              <Bluetooth size={14} color={isConnected ? "#16A34A" : accent} />
+              <Bluetooth size={14} color={isConnected ? "#16A34A" : brandAccent} />
             ) : (
-              <Wifi size={14} color={isConnected ? "#16A34A" : accent} />
+              <Wifi size={14} color={isConnected ? "#16A34A" : brandAccent} />
             )}
             <Text
               style={{
                 marginLeft: 4,
                 fontSize: 12,
                 fontWeight: "600",
-                color: isConnected ? "#16A34A" : accent,
+                color: isConnected ? "#16A34A" : brandAccent,
               }}
             >
               {isConnected ? "Connected" : "Tap to Connect"}
@@ -323,11 +332,11 @@ export default function ScannerScreen() {
                   <View
                     style={{
                       padding: 8,
-                      backgroundColor: "#EBF8FF",
+                      backgroundColor: BLEND.primaryTint,
                       borderRadius: 8,
                     }}
                   >
-                    <Scan size={20} color="#2563EB" />
+                    <Scan size={20} color={BLEND.primary} />
                   </View>
                   <View style={{ marginLeft: 12, flex: 1 }}>
                     <Text
@@ -371,7 +380,7 @@ export default function ScannerScreen() {
                   onPress={handleManualSearch}
                   disabled={!barcode.trim()}
                   style={{
-                    backgroundColor: barcode.trim() ? "#2563EB" : "#D1D5DB",
+                    backgroundColor: barcode.trim() ? BLEND.primary : "#D1D5DB",
                     paddingVertical: 12,
                     borderRadius: 8,
                     alignItems: "center",
@@ -392,25 +401,25 @@ export default function ScannerScreen() {
                 {/* Instructions */}
                 <View
                   style={{
-                    backgroundColor: "#EBF8FF",
+                    backgroundColor: BLEND.primaryTint,
                     borderRadius: 8,
                     padding: 12,
                     borderWidth: 1,
-                    borderColor: "#BFDBFE",
+                    borderColor: BLEND.primaryTintBorder,
                   }}
                 >
                   <Text
                     style={{
                       fontSize: 14,
                       fontWeight: "600",
-                      color: "#1E40AF",
+                      color: BLEND.primaryPressed,
                       marginBottom: 8,
                     }}
                   >
                     Ring Scanner Instructions:
                   </Text>
                   <Text
-                    style={{ fontSize: 12, color: "#1E40AF", lineHeight: 16 }}
+                    style={{ fontSize: 12, color: BLEND.primaryPressed, lineHeight: 16 }}
                   >
                     • Connect via Bluetooth, 2.4G wireless, or USB{"\n"}• Focus
                     this input field and scan items{"\n"}• Supports 1D, 2D, and
@@ -455,7 +464,7 @@ export default function ScannerScreen() {
                       paddingVertical: 10,
                       alignItems: "center",
                       backgroundColor:
-                        scanMode === "instant" ? "#2563EB" : "#FFFFFF",
+                        scanMode === "instant" ? BLEND.primary : "#FFFFFF",
                     }}
                   >
                     <Text
@@ -475,7 +484,7 @@ export default function ScannerScreen() {
                       paddingVertical: 10,
                       alignItems: "center",
                       backgroundColor:
-                        scanMode === "batch" ? "#2563EB" : "#FFFFFF",
+                        scanMode === "batch" ? BLEND.primary : "#FFFFFF",
                       borderLeftWidth: 1,
                       borderLeftColor: "#D1D5DB",
                     }}
@@ -532,7 +541,7 @@ export default function ScannerScreen() {
                   <TouchableOpacity
                     onPress={() => setActiveTab("scanner")}
                     style={{
-                      backgroundColor: "#2563EB",
+                      backgroundColor: BLEND.primary,
                       paddingHorizontal: 16,
                       paddingVertical: 8,
                       borderRadius: 8,
@@ -573,7 +582,7 @@ export default function ScannerScreen() {
                       <Text
                         style={{
                           fontSize: 14,
-                          color: accent,
+                          color: primary,
                           fontWeight: "600",
                         }}
                       >
@@ -710,19 +719,19 @@ export default function ScannerScreen() {
                           borderRadius: 8,
                           backgroundColor:
                             connectionType === option.id
-                              ? "#EBF8FF"
+                              ? BLEND.primaryTint
                               : "#F9FAFB",
                           borderWidth: 1,
                           borderColor:
                             connectionType === option.id
-                              ? "#2563EB"
+                              ? BLEND.primary
                               : "#E5E7EB",
                         }}
                       >
                         <option.icon
                           size={20}
                           color={
-                            connectionType === option.id ? "#2563EB" : "#6B7280"
+                            connectionType === option.id ? BLEND.primary : "#6B7280"
                           }
                         />
                         <View style={{ marginLeft: 12, flex: 1 }}>
@@ -732,7 +741,7 @@ export default function ScannerScreen() {
                               fontWeight: "600",
                               color:
                                 connectionType === option.id
-                                  ? "#2563EB"
+                                  ? BLEND.primary
                                   : "#111827",
                             }}
                           >
@@ -756,7 +765,7 @@ export default function ScannerScreen() {
                 <TouchableOpacity
                   onPress={connectScanner}
                   style={{
-                    backgroundColor: isConnected ? accent : "#2563EB",
+                    backgroundColor: isConnected ? brandAccent : BLEND.primary,
                     paddingVertical: 12,
                     borderRadius: 8,
                     alignItems: "center",
@@ -777,7 +786,7 @@ export default function ScannerScreen() {
                 <TouchableOpacity
                   onPress={clearData}
                   style={{
-                    backgroundColor: accent,
+                    backgroundColor: primary,
                     paddingVertical: 12,
                     borderRadius: 8,
                     alignItems: "center",
