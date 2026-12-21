@@ -40,44 +40,49 @@ function loadConstants() {
   }
 }
 
-/**
- * Installed Android versionCode. expo-application is not installed (no new native modules), so:
- * Constants.nativeBuildVersion, Constants.platform.android.versionCode,
- * Constants.expoConfig.android.versionCode. null when none is a positive integer.
- */
-export function getInstalledVersionCode({ constants } = {}) {
-  const candidates = [];
+function loadExpoApplication() {
   try {
-    const C = constants !== undefined ? constants : loadConstants();
-    if (C) {
-      candidates.push(C.nativeBuildVersion);
-      candidates.push(C.platform && C.platform.android && C.platform.android.versionCode);
-      candidates.push(C.expoConfig && C.expoConfig.android && C.expoConfig.android.versionCode);
-    }
+    // eslint-disable-next-line global-require
+    const mod = require("expo-application");
+    return mod || null;
   } catch {
-    // ignore
+    // Native module missing (e.g. web / Expo Go mismatch): unknown, never a fallback.
+    return null;
   }
-  for (const c of candidates) {
-    const n = parseVersionCode(c);
-    if (n != null) return n;
-  }
-  return null;
 }
 
-/** Installed version name ("1.0.0"), or null. */
-export function getInstalledVersionName({ constants } = {}) {
-  const candidates = [];
+/**
+ * Installed Android versionCode (QA H-1): ONLY expo-application's Application.nativeBuildVersion, which is
+ * the versionCode baked into the native binary by EAS (remote appVersionSource + autoIncrement).
+ * expo-constants is NOT used: on expo-constants 18 Constants.nativeBuildVersion is gone,
+ * Constants.platform.android is {}, and expoConfig.android.versionCode is app.json's static 1, which would
+ * make every install look outdated. Unavailable / invalid -> null (unknown), so no update banner.
+ */
+export function getInstalledVersionCode({ application } = {}) {
   try {
-    const C = constants !== undefined ? constants : loadConstants();
-    if (C) {
-      candidates.push(C.nativeAppVersion);
-      candidates.push(C.expoConfig && C.expoConfig.version);
-    }
+    const app = application !== undefined ? application : loadExpoApplication();
+    if (!app) return null;
+    return parseVersionCode(app.nativeBuildVersion);
+  } catch {
+    return null;
+  }
+}
+
+/** Installed version name ("1.0.0"): Application.nativeApplicationVersion, else Constants.expoConfig.version. */
+export function getInstalledVersionName({ constants, application } = {}) {
+  try {
+    const app = application !== undefined ? application : loadExpoApplication();
+    const v = app && app.nativeApplicationVersion;
+    if (typeof v === "string" && v.trim()) return v.trim();
   } catch {
     // ignore
   }
-  for (const c of candidates) {
-    if (typeof c === "string" && c.trim()) return c.trim();
+  try {
+    const C = constants !== undefined ? constants : loadConstants();
+    const v = C && C.expoConfig && C.expoConfig.version;
+    if (typeof v === "string" && v.trim()) return v.trim();
+  } catch {
+    // ignore
   }
   return null;
 }
@@ -92,10 +97,20 @@ export function formatInstalledLabel(versionName, versionCode) {
   return "Unknown";
 }
 
-/** Only https://play.google.com/... (no credentials, default port) is trusted; otherwise the default URL. */
+// ASCII control characters (incl. \0, \t, \n, \r, DEL).
+const ASCII_CONTROL = /[\u0000-\u001F\u007F]/;
+
+/**
+ * Security: only this app's own Google Play listing is trusted, otherwise the hardcoded default.
+ * https, host exactly play.google.com, no credentials, default port (L-1) path exactly
+ * /store/apps/details and query id exactly ai.prismplus.technician; (L-2) no ASCII control characters,
+ * and the normalized parsed URL (u.href) is returned instead of the raw input.
+ */
 export function validateStoreUrl(url) {
-  if (typeof url !== "string" || !url.trim()) return DEFAULT_PLAY_STORE_URL;
+  if (typeof url !== "string" || !url) return DEFAULT_PLAY_STORE_URL;
+  if (ASCII_CONTROL.test(url)) return DEFAULT_PLAY_STORE_URL;
   const raw = url.trim();
+  if (!raw) return DEFAULT_PLAY_STORE_URL;
   try {
     const u = new URL(raw);
     if (
@@ -104,9 +119,11 @@ export function validateStoreUrl(url) {
       !u.username &&
       !u.password &&
       !u.port &&
-      /^https:\/\/play\.google\.com(\/|$|\?|#)/i.test(raw)
+      /^https:\/\/play\.google\.com\//i.test(raw) &&
+      u.pathname === "/store/apps/details" &&
+      u.searchParams.get("id") === PLAY_PACKAGE_ID
     ) {
-      return raw;
+      return u.href;
     }
   } catch {
     // fall through

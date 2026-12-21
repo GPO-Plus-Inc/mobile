@@ -54,8 +54,12 @@ jest.mock("../src/api/v1", () => {
   return { ...actual, v1: { ...actual.v1, getWorkStatus: jest.fn(async () => ({ ok: true, data: { isClockedIn: false } })) } };
 });
 
-const mockConstants = { expoConfig: { version: "1.0.0", android: { versionCode: 14 } } };
+// Real Android expo-constants@18.0.8 shape (QA H-1): nativeBuildVersion absent, platform.android {}, and
+// expoConfig.android.versionCode is app.json's static 1 even on EAS builds 10-15.
+const mockConstants = { platform: { android: {} }, expoConfig: { version: "1.0.0", android: { versionCode: 1 } } };
 jest.mock("expo-constants", () => ({ __esModule: true, default: mockConstants }));
+const mockApplication = { nativeBuildVersion: "14", nativeApplicationVersion: "1.0.0" };
+jest.mock("expo-application", () => mockApplication);
 
 const React = require("react");
 const renderer = require("react-test-renderer");
@@ -137,7 +141,8 @@ function mountSettingsInProvider() {
 beforeEach(() => {
   Platform.OS = "android";
   mockConstants.expoConfig = { version: "1.0.0", android: { versionCode: 14 } };
-  delete mockConstants.nativeBuildVersion;
+  mockApplication.nativeBuildVersion = "14";
+  mockApplication.nativeApplicationVersion = "1.0.0";
   global.__tabScreens = [];
   appStateHandlers = [];
   addSpy = jest.spyOn(AppState, "addEventListener").mockImplementation((type, handler) => {
@@ -164,18 +169,40 @@ describe("vc15 app update: pure helpers", () => {
     }
   });
 
-  test("installed versionCode is read from expo-constants (nativeBuildVersion, then expoConfig.android.versionCode)", () => {
-    expect(getInstalledVersionCode({ constants: { nativeBuildVersion: "15", expoConfig: { android: { versionCode: 1 } } } })).toBe(15);
-    expect(getInstalledVersionCode({ constants: { expoConfig: { android: { versionCode: 14 } } } })).toBe(14);
-    expect(getInstalledVersionCode({ constants: { platform: { android: { versionCode: 13 } }, expoConfig: { android: { versionCode: 1 } } } })).toBe(13);
-    expect(getInstalledVersionCode({ constants: {} })).toBeNull();
-    expect(getInstalledVersionCode({ constants: null })).toBeNull();
-    expect(getInstalledVersionName({ constants: { expoConfig: { version: "1.0.0" } } })).toBe("1.0.0");
+  test("installed versionCode comes only from expo-application Application.nativeBuildVersion", () => {
+    expect(getInstalledVersionCode({ application: { nativeBuildVersion: "15" } })).toBe(15);
+    expect(getInstalledVersionCode({ application: { nativeBuildVersion: 15 } })).toBe(15);
+    expect(getInstalledVersionCode()).toBe(14); // mocked module
     expect(formatInstalledLabel("1.0.0", 15)).toBe("1.0.0 (Build 15)");
-    // No new native module: expo-application is not a dependency and is never required.
     const pkg = JSON.parse(read("package.json"));
-    expect(pkg.dependencies["expo-application"]).toBeUndefined();
-    expect(read("src/utils/appUpdate.js")).not.toMatch(/require\(["']expo-application["']\)/);
+    expect(pkg.dependencies["expo-application"]).toBe("~7.0.8");
+  });
+
+  describe("QA H-1: real expo-constants@18 Android shape never yields a false update", () => {
+    const realShape = { platform: { android: {} }, expoConfig: { version: "1.0.0", android: { versionCode: 1 } } };
+    test("real shape sanity: no nativeBuildVersion, platform.android empty, config versionCode 1", () => {
+      expect(realShape.nativeBuildVersion).toBeUndefined();
+      expect(realShape.platform.android).toEqual({});
+      expect(realShape.expoConfig.android.versionCode).toBe(1);
+    });
+    test('Application.nativeBuildVersion "15" -> installed 15', () => {
+      expect(getInstalledVersionCode({ application: { nativeBuildVersion: "15" }, constants: realShape })).toBe(15);
+    });
+    test('Application.nativeBuildVersion "14" -> installed 14', () => {
+      expect(getInstalledVersionCode({ application: { nativeBuildVersion: "14" }, constants: realShape })).toBe(14);
+    });
+    test("Application.nativeBuildVersion missing/null/invalid -> null even though expoConfig.android.versionCode = 1", () => {
+      for (const bad of [undefined, null, "", "abc", "0", 0, -1, "1.5"]) {
+        expect(getInstalledVersionCode({ application: { nativeBuildVersion: bad }, constants: realShape })).toBeNull();
+      }
+      expect(getInstalledVersionCode({ application: null, constants: realShape })).toBeNull();
+      expect(getInstalledVersionCode({ application: {}, constants: realShape })).toBeNull();
+    });
+    test("version name prefers Application.nativeApplicationVersion, falls back to expoConfig.version", () => {
+      expect(getInstalledVersionName({ application: { nativeApplicationVersion: "1.0.1" }, constants: realShape })).toBe("1.0.1");
+      expect(getInstalledVersionName({ application: { nativeApplicationVersion: null }, constants: realShape })).toBe("1.0.0");
+      expect(getInstalledVersionName({ application: null, constants: null })).toBeNull();
+    });
   });
 
   test("update available only when latest > current and both known", () => {
@@ -197,7 +224,8 @@ describe("vc15 app update: pure helpers", () => {
 
   test("storeUrl: only https://play.google.com URLs are allowed, everything else falls back to the default", () => {
     expect(validateStoreUrl(DEFAULT_PLAY_STORE_URL)).toBe(DEFAULT_PLAY_STORE_URL);
-    expect(validateStoreUrl("https://play.google.com/store/apps/details?id=other")).toBe("https://play.google.com/store/apps/details?id=other");
+    expect(validateStoreUrl("https://play.google.com/store/apps/details?id=ai.prismplus.technician")).toBe(DEFAULT_PLAY_STORE_URL);
+    expect(validateStoreUrl("https://play.google.com/store/apps/details?id=other")).toBe(DEFAULT_PLAY_STORE_URL);
     for (const bad of ["http://play.google.com/store/apps/details?id=x", "https://evil.example/play.google.com",
       "https://play.google.com.evil.example/store", "https://play.google.com@evil.example/", "javascript:alert(1)",
       "intent://details?id=x", "market://details?id=x", "https://PLAY.GOOGLE.COM.evil.test/", "", null, 42,
@@ -205,6 +233,38 @@ describe("vc15 app update: pure helpers", () => {
       expect(validateStoreUrl(bad)).toBe(DEFAULT_PLAY_STORE_URL);
     }
     expect(parseAndroidApp({ androidApp: { latestVersionCode: 15, storeUrl: "https://evil.example/x" } }).storeUrl).toBe(DEFAULT_PLAY_STORE_URL);
+  });
+
+  test("Security L-1: storeUrl path must be exactly /store/apps/details and id must be ai.prismplus.technician", () => {
+    for (const bad of [
+      "https://play.google.com/store/apps/details/evil?id=ai.prismplus.technician",
+      "https://play.google.com/store/apps/details/?id=ai.prismplus.technician",
+      "https://play.google.com/store/apps/collection/topselling_free?id=ai.prismplus.technician",
+      "https://play.google.com/store/apps/dev?id=ai.prismplus.technician",
+      "https://play.google.com/?id=ai.prismplus.technician",
+      "https://play.google.com/store/apps/details?id=com.evil.app",
+      "https://play.google.com/store/apps/details",
+      "https://play.google.com/store/apps/details?id=",
+      "https://play.google.com/store/apps/details?id=ai.prismplus.technician.evil",
+      "https://play.google.com/store/apps/details?ID=ai.prismplus.technician",
+    ]) {
+      expect(validateStoreUrl(bad)).toBe(DEFAULT_PLAY_STORE_URL);
+    }
+    expect(validateStoreUrl("https://play.google.com/store/apps/details?id=ai.prismplus.technician&hl=en"))
+      .toBe("https://play.google.com/store/apps/details?id=ai.prismplus.technician&hl=en");
+  });
+
+  test("Security L-2: ASCII control characters are rejected and the normalized u.href is returned", () => {
+    const ok = "https://play.google.com/store/apps/details?id=ai.prismplus.technician";
+    for (const c of ["\r", "\n", "\0", "\t", "\u0001", "\u001F", "\u007F"]) {
+      expect(validateStoreUrl(ok + c)).toBe(DEFAULT_PLAY_STORE_URL);
+      expect(validateStoreUrl(c + ok)).toBe(DEFAULT_PLAY_STORE_URL);
+      expect(validateStoreUrl("https://play.google.com/store/apps/" + c + "details?id=ai.prismplus.technician")).toBe(DEFAULT_PLAY_STORE_URL);
+      expect(validateStoreUrl(ok.replace("?id=", "?id=" + c))).toBe(DEFAULT_PLAY_STORE_URL);
+    }
+    expect(validateStoreUrl("  " + ok + "  ")).toBe(ok);
+    expect(validateStoreUrl("HTTPS://play.google.com/store/apps/details?id=ai.prismplus.technician")).toBe(ok);
+    expect(validateStoreUrl("https://play.google.com/store/apps/details?id=ai.prismplus.technician&x=a b")).toBe(ok + "&x=a%20b");
   });
 
   test("/v1/health is requested on the configured API base URL", async () => {
@@ -302,6 +362,46 @@ describe("vc15 app update: tabs banner + Settings badge + Settings card", () => 
     expect(hosts(settings, "settings-app-update-update")).toHaveLength(0);
   });
 
+  test('QA H-1 UI: Application.nativeBuildVersion "15" with latestVersionCode 15 -> up to date, no banner, no badge', async () => {
+    mockApplication.nativeBuildVersion = "15";
+    globalThis.fetch = jest.fn(async () => health(15));
+    const tabs = mountTabs();
+    await flush();
+    expect(hosts(tabs, "app-update-banner")).toHaveLength(0);
+    expect(hosts(tabs, "settings-tab-update-badge")).toHaveLength(0);
+    const settings = mountSettings();
+    await flush();
+    expect(allText(settings)).toContain("Installed: 1.0.0 (Build 15)");
+    expect(allText(settings)).toContain("Up to date");
+    expect(allText(settings)).not.toContain("Update available");
+  });
+
+  test('QA H-1 UI: Application.nativeBuildVersion "14" with latestVersionCode 15 -> update available', async () => {
+    mockApplication.nativeBuildVersion = "14";
+    globalThis.fetch = jest.fn(async () => health(15));
+    const tabs = mountTabs();
+    await flush();
+    expect(hosts(tabs, "app-update-banner")).toHaveLength(1);
+    expect(hosts(tabs, "settings-tab-update-badge")).toHaveLength(1);
+    const settings = mountSettings();
+    await flush();
+    expect(allText(settings)).toContain("Installed: 1.0.0 (Build 14)");
+    expect(allText(settings)).toContain("Update available: v1.0.0 (Build 15)");
+  });
+
+  test.each([null, undefined, ""])("QA H-1 UI: Application.nativeBuildVersion %p (unknown) -> no false banner even with latest 15 and config versionCode 1", async (v) => {
+    mockApplication.nativeBuildVersion = v;
+    globalThis.fetch = jest.fn(async () => health(15));
+    const tabs = mountTabs();
+    await flush();
+    expect(hosts(tabs, "app-update-banner")).toHaveLength(0);
+    expect(hosts(tabs, "settings-tab-update-badge")).toHaveLength(0);
+    const settings = mountSettings();
+    await flush();
+    expect(allText(settings)).not.toContain("Update available");
+    expect(allText(settings)).not.toContain("Build 1)");
+  });
+
   test("older server version (latest 13 < installed 14) is up to date", async () => {
     globalThis.fetch = jest.fn(async () => health(13));
     const tabs = mountTabs();
@@ -336,7 +436,7 @@ describe("vc15 app update: tabs banner + Settings badge + Settings card", () => 
   });
 
   test("unreadable installed version: never reports an update", async () => {
-    mockConstants.expoConfig = { version: "1.0.0" };
+    mockApplication.nativeBuildVersion = null;
     globalThis.fetch = jest.fn(async () => health(99));
     const tabs = mountTabs();
     await flush();
