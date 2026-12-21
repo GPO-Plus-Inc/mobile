@@ -292,6 +292,7 @@ export default function JobDetailScreen() {
     hasMore: hasMoreActivities,
     loadMore: loadMoreActivities,
     refreshActivities,
+    recordJobNote,
     formatActivityTime,
     getActivityDisplay,
     logPhoto,
@@ -685,7 +686,7 @@ export default function JobDetailScreen() {
         />
 
         {/* vc14: per-job driver notes with live-camera photo / video attachments */}
-        <JobNotesSection jobId={job?.id ?? job?._id ?? id} />
+        <JobNotesSection jobId={job?.id ?? job?._id ?? id} onNoteSaved={recordJobNote} />
 
         {SEND_DOCUMENT_ENABLED && (
           <SendDocumentSection

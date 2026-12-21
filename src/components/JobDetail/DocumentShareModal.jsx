@@ -61,7 +61,7 @@ export function DocumentShareModal({
       name: "Service Report",
       number: document?.report_number,
       icon: FileText,
-      color: "#10B981",
+      color: BLEND.primary,
     },
     invoice: {
       name: "Invoice",
@@ -352,12 +352,12 @@ export function DocumentShareModal({
                       width: 40,
                       height: 40,
                       borderRadius: 20,
-                      backgroundColor: "#D1FAE5",
+                      backgroundColor: BLEND.primaryTint,
                       justifyContent: "center",
                       alignItems: "center",
                     }}
                   >
-                    <MessageSquare size={20} color="#059669" />
+                    <MessageSquare size={20} color={BLEND.primary} />
                   </View>
                   <View style={{ marginLeft: 12, flex: 1 }}>
                     <Text

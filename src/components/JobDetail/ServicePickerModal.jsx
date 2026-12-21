@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { X, Search, Plus } from "lucide-react-native";
 import { StatusBar } from "expo-status-bar";
+import { BLEND } from "@/constants/brand";
 
 // GET /v1/services items carry {id, name, price} (contract 1.2.11+): the field is
 // `price`, not `unit_price`. A missing or non-numeric price shows 0.00.
@@ -152,7 +153,7 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
         <View style={{ flex: 1, paddingHorizontal: 20, marginTop: 12 }}>
           {loading ? (
             <View style={{ alignItems: "center", marginTop: 40 }}>
-              <ActivityIndicator size="large" color="#8B5CF6" />
+              <ActivityIndicator size="large" color={BLEND.alert} />
               <Text style={{ marginTop: 12, color: "#6B7280" }}>
                 Loading services…
               </Text>
@@ -203,7 +204,7 @@ export default function ServicePickerModal({ visible, onClose, onSelect }) {
                     </Text>
                     <View
                       style={{
-                        backgroundColor: "#8B5CF6",
+                        backgroundColor: BLEND.alert,
                         borderRadius: 8,
                         paddingVertical: 6,
                         paddingHorizontal: 10,

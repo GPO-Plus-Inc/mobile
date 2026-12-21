@@ -10,6 +10,7 @@ import { Camera, Upload, X } from "lucide-react-native";
 import MissingImage, { hasImageUrl } from "@/components/MissingImage";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
 import { BEFORE_PHOTO_START_REQUIRED } from "@/hooks/usePhotoCapture";
+import { BLEND } from "@/constants/brand";
 
 function PhotoGallery({ photos, emptyMessage }) {
   if (photos.length === 0) {
@@ -285,7 +286,7 @@ function PhotoCategory({
                 ? "#B91C1C"
                 : status.kind === "offline"
                   ? "#B45309"
-                  : "#047857",
+                  : BLEND.primary,
           }}
         >
           {status.message}
@@ -410,7 +411,7 @@ export function PhotoSection({
           }
           status={uploadStatus?.after || null}
           uploadingPhoto={uploadingPhoto}
-          buttonColor="#10B981"
+          buttonColor={BLEND.primary}
           buttonLabel="Take After"
           canCapture={effectiveCanCaptureAfter}
           showPendingBatch={canCapture && !isClosed}

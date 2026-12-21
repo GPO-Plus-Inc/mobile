@@ -72,7 +72,7 @@ export function buildGrid(cells) {
 }
 
 const STATUS_STYLE = {
-  done: { bg: "#ECFDF5", mark: "Done", color: "#059669" },
+  done: { bg: BLEND.primaryTint, mark: "Done", color: BLEND.primary },
   issue: { bg: "#FEF2F2", mark: "Issue", color: "#DC2626" },
   pending: { bg: "#fff", mark: "", color: "#6B7280" },
 };

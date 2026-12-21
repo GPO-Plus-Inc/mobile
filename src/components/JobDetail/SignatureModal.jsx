@@ -17,6 +17,7 @@ import {
   CUSTOMER_RATING_VALUES,
   CUSTOMER_FEEDBACK_MAX_LENGTH,
 } from "@/utils/customerReview";
+import { BLEND } from "@/constants/brand";
 
 export function SignatureModal({
   visible,
@@ -50,7 +51,7 @@ export function SignatureModal({
       <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
         <View
           style={{
-            backgroundColor: "#7C3AED",
+            backgroundColor: BLEND.alert,
             paddingTop: insets.top,
             paddingBottom: 16,
             paddingHorizontal: 20,
@@ -70,7 +71,7 @@ export function SignatureModal({
               <Text style={{ fontSize: 18, fontWeight: "bold", color: "#fff" }}>
                 Customer Signature
               </Text>
-              <Text style={{ fontSize: 14, color: "#DDD6FE", marginTop: 2 }}>
+              <Text style={{ fontSize: 14, color: "#FECACA", marginTop: 2 }}>
                 Get customer approval and sign-off
               </Text>
             </View>
@@ -281,7 +282,7 @@ export function SignatureModal({
                   alignItems: "center",
                 }}
               >
-                <ActivityIndicator size="small" color="#7C3AED" />
+                <ActivityIndicator size="small" color={BLEND.alert} />
                 <Text
                   style={{
                     fontSize: 14,

@@ -138,7 +138,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
               marginLeft: 12,
               paddingHorizontal: 8,
               paddingVertical: 4,
-              backgroundColor: isTimerActive ? "#10B981" : "#6B7280",
+              backgroundColor: isTimerActive ? BLEND.primary : "#6B7280",
               borderRadius: 12,
             }}
           >
@@ -169,7 +169,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
                 width: 6,
                 height: 6,
                 borderRadius: 3,
-                backgroundColor: "#10B981",
+                backgroundColor: BLEND.primary,
                 marginRight: 6,
               }}
             />

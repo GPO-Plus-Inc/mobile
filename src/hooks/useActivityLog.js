@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { v1 } from "@/api/v1";
-import { toTimelineItem } from "@/utils/jobTimeline";
+import { toTimelineItem, timelineNoteIdOf, jobNoteTimelineEntry } from "@/utils/jobTimeline";
 import { BLEND } from "@/constants/brand";
 
 // PM-39 (QA #211 L-1): posted technician notes are stored by the API but hidden from the job detail
@@ -80,9 +80,19 @@ export function useActivityLog(
   // Entries posted from this screen go on top, unless the activity log (or detail) already has them.
   const logged = Array.isArray(log) ? log : [];
   const known = new Set([...logged, ...detail].map((a) => (a && a.id != null ? String(a.id) : null)));
+  // vc16: a job note saved on this screen shows at once as a local "Note added" entry. Once the server
+  // lists that same note (same id, "note_<id>" / "job_note_<id>", or a note id in metadata/data), the
+  // local copy is dropped so the note appears exactly once.
+  const serverNoteIds = new Set(
+    [...logged, ...detail].map((a) => timelineNoteIdOf(a)).filter((v) => v != null),
+  );
   const localPosted = posted
     .map((a, i) => toTimelineItem(a, i))
-    .filter((a) => a && !(a.id != null && known.has(String(a.id))));
+    .filter((a) => a && !(a.id != null && known.has(String(a.id))))
+    .filter((a) => {
+      const noteId = timelineNoteIdOf(a);
+      return !(noteId != null && serverNoteIds.has(noteId));
+    });
   // The activity log wins when it has entries; an empty log keeps the detail timeline (for example
   // an older server), so nothing that showed before disappears.
   let base;
@@ -153,6 +163,21 @@ export function useActivityLog(
     }
   };
 
+  // vc16: a job note (Notes section, POST /v1/jobs/:jobId/notes) was saved. Show it in the timeline now
+  // and re-read the activity log so a server-emitted entry for it takes over (deduplicated by note id).
+  const recordJobNote = useCallback(
+    (note) => {
+      const entry = jobNoteTimelineEntry(note);
+      if (!entry) {
+        loadActivityLog();
+        return;
+      }
+      setPosted((prev) => [entry, ...prev.filter((a) => !(a && String(a.id) === entry.id))]);
+      loadActivityLog();
+    },
+    [loadActivityLog],
+  );
+
   // Helper function to format activity timestamps
   const formatActivityTime = (timestamp) => {
     const date = new Date(timestamp);
@@ -185,7 +210,7 @@ export function useActivityLog(
       },
       time_tracking_start: {
         icon: "Play",
-        color: "#10B981",
+        color: BLEND.primary,
         label: "Timer Started",
       },
       time_tracking_stop: {
@@ -230,7 +255,7 @@ export function useActivityLog(
       },
       service_report_created: {
         icon: "FileText",
-        color: "#10B981",
+        color: BLEND.primary,
         label: "Service Report Created",
       },
       invoice_created: {
@@ -338,6 +363,7 @@ export function useActivityLog(
     logActivity,
     loadMore,
     refreshActivities,
+    recordJobNote,
 
     // Helper functions
     formatActivityTime,

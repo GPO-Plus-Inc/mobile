@@ -524,15 +524,15 @@ export function OnTheWayModal({
                   </Text>
                   <View
                     style={{
-                      backgroundColor: "#F0FDF4",
+                      backgroundColor: BLEND.primaryTint,
                       padding: 12,
                       borderRadius: 8,
                       borderWidth: 1,
-                      borderColor: "#BBF7D0",
+                      borderColor: BLEND.primaryTintBorder,
                     }}
                   >
                     <Text
-                      style={{ fontSize: 14, color: "#166534", lineHeight: 20 }}
+                      style={{ fontSize: 14, color: BLEND.primaryPressed, lineHeight: 20 }}
                     >
                       {previewMessage}
                     </Text>

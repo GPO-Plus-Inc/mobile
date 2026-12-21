@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import MissingImage, { hasImageUrl } from "@/components/MissingImage";
+import { BLEND } from "@/constants/brand";
 
 export function InvoiceViewer({ visible, onClose, invoice, companyInfo }) {
   const insets = useSafeAreaInsets();
@@ -300,7 +301,7 @@ export function InvoiceViewer({ visible, onClose, invoice, companyInfo }) {
                   fontWeight: "600",
                   color:
                     invoice.status === "paid"
-                      ? "#047857"
+                      ? BLEND.primary
                       : invoice.status === "sent"
                         ? "#92400E"
                         : "#6B7280",
@@ -508,9 +509,9 @@ export function InvoiceViewer({ visible, onClose, invoice, companyInfo }) {
                 Total:
               </Text>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
-                <DollarSign size={18} color="#059669" />
+                <DollarSign size={18} color={BLEND.primary} />
                 <Text
-                  style={{ fontSize: 18, fontWeight: "700", color: "#059669" }}
+                  style={{ fontSize: 18, fontWeight: "700", color: BLEND.primary }}
                 >
                   {formatCurrency(invoice.total)}
                 </Text>

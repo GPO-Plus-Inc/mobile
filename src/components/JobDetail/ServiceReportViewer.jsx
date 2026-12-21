@@ -11,6 +11,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
 import MissingImage, { hasImageUrl } from "@/components/MissingImage";
+import { BLEND } from "@/constants/brand";
 
 export function ServiceReportViewer({
   visible,
@@ -69,7 +70,7 @@ export function ServiceReportViewer({
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <FileText size={24} color="#059669" />
+            <FileText size={24} color={BLEND.primary} />
             <Text
               style={{
                 fontSize: 18,
@@ -126,7 +127,7 @@ export function ServiceReportViewer({
             <Text
               style={{
                 fontSize: 16,
-                color: "#059669",
+                color: BLEND.primary,
                 textAlign: "center",
                 fontWeight: "600",
               }}
@@ -407,11 +408,11 @@ export function ServiceReportViewer({
                 {/* Signature Details */}
                 <View
                   style={{
-                    backgroundColor: "#F0FDF4",
+                    backgroundColor: BLEND.primaryTint,
                     borderRadius: 8,
                     padding: 16,
                     borderWidth: 1,
-                    borderColor: "#BBF7D0",
+                    borderColor: BLEND.primaryTintBorder,
                   }}
                 >
                   <View
@@ -421,12 +422,12 @@ export function ServiceReportViewer({
                       marginBottom: 8,
                     }}
                   >
-                    <Check size={16} color="#059669" />
+                    <Check size={16} color={BLEND.primary} />
                     <Text
                       style={{
                         fontSize: 14,
                         fontWeight: "600",
-                        color: "#059669",
+                        color: BLEND.primary,
                         marginLeft: 6,
                       }}
                     >

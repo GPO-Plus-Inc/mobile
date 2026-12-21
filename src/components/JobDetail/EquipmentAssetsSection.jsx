@@ -368,7 +368,7 @@ export default function EquipmentAssetsSection({ job }) {
         <TouchableOpacity
           onPress={() => setShowAsModal(true)}
           style={{
-            backgroundColor: "#16A34A",
+            backgroundColor: BLEND.primary,
             borderRadius: 8,
             paddingHorizontal: 10,
             paddingVertical: 6,
@@ -663,14 +663,14 @@ export default function EquipmentAssetsSection({ job }) {
                 disabled={aiBusy || uploading}
                 style={{
                   borderWidth: 1,
-                  borderColor: "#16A34A",
+                  borderColor: BLEND.primary,
                   borderRadius: 8,
                   paddingHorizontal: 12,
                   paddingVertical: 10,
                   alignSelf: "flex-start",
                 }}
               >
-                <Text style={{ color: "#16A34A", fontWeight: "700" }}>
+                <Text style={{ color: BLEND.primary, fontWeight: "700" }}>
                   {aiBusy ? "Scanning…" : "Take Photo (AI)"}
                 </Text>
               </TouchableOpacity>
@@ -687,7 +687,7 @@ export default function EquipmentAssetsSection({ job }) {
               <GuessedNote
                 guessMake={asGuessMake}
                 guessModel={asGuessModel}
-                color="#16A34A"
+                color={BLEND.primary}
                 onAccept={() => {
                   if (asGuessMake) setAsMake(asGuessMake);
                   if (asGuessModel) setAsModel(asGuessModel);
@@ -726,7 +726,7 @@ export default function EquipmentAssetsSection({ job }) {
                 onPress={createAsset}
                 disabled={savingAs}
                 style={{
-                  backgroundColor: "#16A34A",
+                  backgroundColor: BLEND.primary,
                   borderRadius: 8,
                   paddingHorizontal: 12,
                   paddingVertical: 10,

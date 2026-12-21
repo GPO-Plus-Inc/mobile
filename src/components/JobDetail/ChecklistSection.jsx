@@ -1,6 +1,7 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { CheckSquare, Square } from "lucide-react-native";
 import { checklistItemServerId } from "@/api/v1";
+import { BLEND } from "@/constants/brand";
 
 // readOnly: the role cannot edit (API would 403), so rows are plain, non-pressable.
 // locked: the server refused checklist writes for this job (409 JOB_CLOSED, or the job is
@@ -51,7 +52,7 @@ export function ChecklistSection({ checklist, onToggleItem, readOnly: roleReadOn
           }}
         >
           {isSection ? null : item.completed ? (
-            <CheckSquare size={20} color="#10B981" />
+            <CheckSquare size={20} color={BLEND.primary} />
           ) : (
             <Square size={20} color="#9CA3AF" />
           )}
@@ -63,7 +64,7 @@ export function ChecklistSection({ checklist, onToggleItem, readOnly: roleReadOn
                 color: isSection
                   ? "#374151"
                   : item.completed
-                    ? "#10B981"
+                    ? BLEND.primary
                     : "#374151",
                 textDecorationLine:
                   !isSection && item.completed ? "line-through" : "none",

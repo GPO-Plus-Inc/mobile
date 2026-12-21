@@ -2,6 +2,7 @@ import { View, Text, TouchableOpacity } from "react-native";
 import { PenTool } from "lucide-react-native";
 import { hasImageUrl } from "@/components/MissingImage";
 import { readCustomerReview, CUSTOMER_RATING_MAX } from "@/utils/customerReview";
+import { BLEND } from "@/constants/brand";
 
 export function SignatureSection({ signatures, onGetSignature, canCapture = true }) {
   return (
@@ -12,7 +13,7 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
         padding: 16,
         marginBottom: 16,
         borderWidth: 2,
-        borderColor: "#7C3AED",
+        borderColor: BLEND.alert,
       }}
     >
       <View
@@ -39,7 +40,7 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
           style={{
             flexDirection: "row",
             alignItems: "center",
-            backgroundColor: "#7C3AED",
+            backgroundColor: BLEND.alert,
             paddingHorizontal: 12,
             paddingVertical: 8,
             borderRadius: 8,
@@ -72,7 +73,7 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
               borderBottomColor: "#F3F4F6",
             }}
           >
-            <PenTool size={16} color="#10B981" />
+            <PenTool size={16} color={BLEND.primary} />
             <View style={{ marginLeft: 12, flex: 1 }}>
               <Text
                 style={{
@@ -131,7 +132,7 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
             </View>
             <View
               style={{
-                backgroundColor: "#10B981",
+                backgroundColor: BLEND.primary,
                 paddingHorizontal: 8,
                 paddingVertical: 4,
                 borderRadius: 4,
@@ -153,11 +154,11 @@ export function SignatureSection({ signatures, onGetSignature, canCapture = true
             marginBottom: 8,
           }}
         >
-          <PenTool size={32} color="#7C3AED" />
+          <PenTool size={32} color={BLEND.alert} />
           <Text
             style={{
               fontSize: 16,
-              color: "#7C3AED",
+              color: BLEND.alert,
               fontWeight: "600",
               marginTop: 12,
               textAlign: "center",

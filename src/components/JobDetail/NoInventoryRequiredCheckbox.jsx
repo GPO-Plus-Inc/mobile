@@ -1,5 +1,6 @@
 import { View, Text, TouchableOpacity } from "react-native";
 import { CheckSquare, Square } from "lucide-react-native";
+import { BLEND } from "@/constants/brand";
 
 // "No inventory required" (PM-41). Same checkbox look as the Checklist rows (CheckSquare / Square).
 // disabled: read-only, e.g. a closed job showing the saved value.
@@ -21,7 +22,7 @@ export function NoInventoryRequiredCheckbox({ checked, onChange, disabled = fals
         accessibilityState={{ checked: on, disabled }}
         style={{ flexDirection: "row", alignItems: "center", paddingVertical: 4 }}
       >
-        {on ? <CheckSquare size={20} color="#10B981" /> : <Square size={20} color="#9CA3AF" />}
+        {on ? <CheckSquare size={20} color={BLEND.primary} /> : <Square size={20} color="#9CA3AF" />}
         <Text style={{ flex: 1, marginLeft: 12, fontSize: 14, fontWeight: "600", color: "#374151" }}>
           No inventory required
         </Text>

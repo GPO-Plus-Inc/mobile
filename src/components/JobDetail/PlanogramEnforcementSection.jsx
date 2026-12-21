@@ -84,7 +84,7 @@ function RestockDirective({ row, id }) {
   const tone = !row.isCounted
     ? { bg: "#F3F4F6", border: BLEND.border, fg: BLEND.textMuted }
     : row.isFull
-      ? { bg: "#DCFCE7", border: "#86EFAC", fg: "#15803D" }
+      ? { bg: BLEND.primaryTint, border: BLEND.primaryTintBorder, fg: BLEND.primary }
       : { bg: "#FEF2F2", border: BLEND.alert, fg: BLEND.alert };
   const state = !row.isCounted ? "uncounted" : row.isFull ? "full" : "add";
   return (
@@ -234,9 +234,9 @@ export function PlanogramEnforcementSection({
           <Text style={{ fontSize: 11, fontWeight: "700", color: BLEND.onPrimary }}>Planogram Required</Text>
         </View>
         {p.hasSaved ? (
-          <View testID="planogram-saved-badge" style={{ marginLeft: 6, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, backgroundColor: "#DCFCE7" }}>
-            <CheckCircle2 size={12} color="#15803D" />
-            <Text style={{ fontSize: 11, fontWeight: "700", color: "#15803D", marginLeft: 3 }}>Saved</Text>
+          <View testID="planogram-saved-badge" style={{ marginLeft: 6, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, backgroundColor: BLEND.primaryTint }}>
+            <CheckCircle2 size={12} color={BLEND.primary} />
+            <Text style={{ fontSize: 11, fontWeight: "700", color: BLEND.primary, marginLeft: 3 }}>Saved</Text>
           </View>
         ) : null}
       </View>
