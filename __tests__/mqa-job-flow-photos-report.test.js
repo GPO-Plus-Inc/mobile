@@ -3,6 +3,12 @@ import fs from "fs";
 import path from "path";
 import renderer, { act } from "react-test-renderer";
 import { Alert } from "react-native";
+import { subscribeToast } from "../src/utils/toast";
+
+const toastLog = [];
+subscribeToast((t) => toastLog.push(t.message));
+const toastMessages = () => toastLog;
+beforeEach(() => { toastLog.length = 0; });
 
 jest.mock("expo-image", () => ({
   Image: (props) => require("react").createElement("Image", props),
@@ -235,7 +241,7 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
     h.unmount();
   });
 
-  test("rapid multi-capture stages photos, allows removal, and batch-uploads with zero Alert popups", async () => {
+  test("vc16: rapid multi-capture uploads each photo in the background right away (no Upload step, no Alert popups)", async () => {
     const fetchJobDetail = jest.fn(async () => {});
     const uploadSpy = jest.spyOn(v1, "uploadJobFile").mockResolvedValue({
       ok: true,
@@ -254,26 +260,11 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
       await h.ref.current.stageCameraPhoto("before");
       await h.ref.current.stageCameraPhoto("before");
     });
-    expect(h.ref.current.pendingPhotos.before).toHaveLength(3);
-
-    const dropId = h.ref.current.pendingPhotos.before[0].id;
-    act(() => {
-      h.ref.current.removePendingPhoto("before", dropId);
-    });
-    expect(h.ref.current.pendingPhotos.before).toHaveLength(2);
-
-    await act(async () => {
-      await h.ref.current.uploadPendingPhotos("before");
-    });
-
-    expect(uploadSpy).toHaveBeenCalledTimes(2);
-    expect(attachSpy).toHaveBeenCalledTimes(2);
-    expect(fetchJobDetail).toHaveBeenCalledTimes(1);
+    // No queue passed: each capture uploads in the background without any Upload tap.
+    expect(uploadSpy).toHaveBeenCalledTimes(3);
+    expect(attachSpy).toHaveBeenCalledTimes(3);
+    expect(fetchJobDetail).toHaveBeenCalled();
     expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
-    expect(h.ref.current.uploadStatus.before).toEqual({
-      kind: "success",
-      message: "2 photos uploaded.",
-    });
     expect(Alert.alert).not.toHaveBeenCalled();
 
     uploadSpy.mockRestore();
@@ -301,17 +292,17 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
       expect.objectContaining({ allowsEditing: false }),
     );
     expect(Alert.alert).not.toHaveBeenCalled();
-    expect(h.ref.current.uploadStatus.after).toEqual({
-      kind: "success",
-      message: "1 photo uploaded.",
-    });
+    // vc16: no blocking upload; the photo went up in the background and the job was refreshed.
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(fetchJobDetail).toHaveBeenCalled();
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
 
     uploadSpy.mockRestore();
     attachSpy.mockRestore();
     h.unmount();
   });
 
-  test("batch upload queues photos offline on network failure without throwing", async () => {
+  test("vc16: captured photos are queued for background upload right away (flaky signal never blocks)", async () => {
     const queuePhotoUpload = jest.fn(async () => "op-1");
     const uploadSpy = jest
       .spyOn(v1, "uploadJobFile")
@@ -331,20 +322,18 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
     });
     expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
 
-    await act(async () => {
-      await h.ref.current.uploadPendingPhotos("after");
-    });
-
+    // Queued on capture; they stay visible as "Syncing..." thumbnails until the queue uploads them.
     expect(queuePhotoUpload).toHaveBeenCalledTimes(2);
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
-    expect(h.ref.current.uploadStatus.after.kind).toBe("offline");
+    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
+    expect(h.ref.current.pendingPhotos.after.every((p) => p.status === "syncing")).toBe(true);
     expect(Alert.alert).not.toHaveBeenCalled();
 
     uploadSpy.mockRestore();
     h.unmount();
   });
 
-  test("PhotoSection renders staged batch strip and Upload N Photos button", () => {
+  test("vc16: PhotoSection shows Syncing... thumbnails and NO Upload N Photos button", () => {
     const onUpload = jest.fn();
     const tree = renderEl(
       React.createElement(PhotoSection, {
@@ -366,9 +355,10 @@ describe("MQA-13 + MQA-14: No forced crop, no per-photo success popup, rapid mul
         jobStatus: "in_progress",
       }),
     );
-    const btn = tree.root.findByProps({ testID: "photo-batch-upload-after" });
-    act(() => btn.props.onPress());
-    expect(onUpload).toHaveBeenCalledWith("after");
+    expect(tree.root.findAllByProps({ testID: "photo-batch-upload-after" })).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: "photo-sync-badge-p1" }).length).toBeGreaterThan(0);
+    expect(tree.root.findAllByProps({ testID: "photo-sync-badge-p2" }).length).toBeGreaterThan(0);
+    expect(onUpload).not.toHaveBeenCalled();
     act(() => tree.unmount());
   });
 });
@@ -528,12 +518,9 @@ describe("MQA-16: Restart Job for assigned drivers & technicians", () => {
     expect(spy).toHaveBeenCalledWith("j1", expect.objectContaining({ status: "in_progress" }));
     expect(fetchJobDetail).toHaveBeenCalledTimes(1);
     expect(startTimer).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledTimes(1);
-    expect(Alert.alert).toHaveBeenCalledWith(
-      "Job Restarted",
-      "The job has been restarted. Timer can be started manually if needed.",
-      [{ text: "OK" }],
-    );
+    // vc16: routine success confirmations are non-blocking toasts, not Alert popups.
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(toastMessages()).toContain("Job restarted.");
 
     spy.mockRestore();
     h.unmount();

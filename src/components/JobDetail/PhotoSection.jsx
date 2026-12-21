@@ -6,7 +6,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Image } from "expo-image";
-import { Camera, Upload, X } from "lucide-react-native";
+import { Camera, X } from "lucide-react-native";
 import MissingImage, { hasImageUrl } from "@/components/MissingImage";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
 import { BEFORE_PHOTO_START_REQUIRED } from "@/hooks/usePhotoCapture";
@@ -58,111 +58,92 @@ function PhotoGallery({ photos, emptyMessage }) {
   );
 }
 
-function PendingBatchStrip({
-  purpose,
-  pending,
-  onRemove,
-  onUpload,
-  uploadingPhoto,
-  buttonColor,
-}) {
+// vc16: locally captured photos that are uploading in the background (or waiting in the offline
+// queue). Each shows its thumbnail with a subtle "Syncing..." badge; a photo whose preparation
+// failed shows "Tap to retry" and can be removed.
+function SyncingStrip({ purpose, pending, onRemove, onRetry }) {
   if (!Array.isArray(pending) || pending.length === 0) return null;
-  const label =
-    pending.length === 1 ? "Upload 1 Photo" : `Upload ${pending.length} Photos`;
-
+  const syncingCount = pending.filter((p) => p && p.status !== "failed").length;
   return (
-    <View
-      testID={`photo-pending-${purpose}`}
-      style={{
-        marginTop: 12,
-        padding: 10,
-        borderRadius: 8,
-        backgroundColor: "#F9FAFB",
-        borderWidth: 1,
-        borderColor: "#E5E7EB",
-      }}
-    >
-      <Text
-        style={{
-          fontSize: 12,
-          fontWeight: "600",
-          color: "#374151",
-          marginBottom: 8,
-        }}
-      >
-        Ready to upload ({pending.length})
-      </Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ marginBottom: 10 }}
-      >
-        {pending.map((item) => (
-          <View key={item.id} style={{ marginRight: 8, position: "relative" }}>
-            <Image
-              source={{ uri: item.uri }}
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 8,
-              }}
-              contentFit="cover"
-            />
-            {onRemove && !uploadingPhoto && (
-              <TouchableOpacity
-                testID={`photo-pending-remove-${item.id}`}
-                onPress={() => onRemove(item.id)}
-                accessibilityLabel="Remove staged photo"
-                style={{
-                  position: "absolute",
-                  top: -6,
-                  right: -6,
-                  width: 20,
-                  height: 20,
-                  borderRadius: 10,
-                  backgroundColor: "#111827",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <X size={12} color="#fff" />
-              </TouchableOpacity>
-            )}
-          </View>
-        ))}
-      </ScrollView>
-
-      <TouchableOpacity
-        testID={`photo-batch-upload-${purpose}`}
-        onPress={onUpload}
-        disabled={uploadingPhoto}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          backgroundColor: uploadingPhoto ? "#9CA3AF" : buttonColor,
-          paddingVertical: 10,
-          borderRadius: 8,
-        }}
-      >
-        {uploadingPhoto ? (
-          <ActivityIndicator size="small" color="#fff" />
-        ) : (
-          <>
-            <Upload size={16} color="#fff" />
-            <Text
-              style={{
-                fontSize: 14,
-                color: "#fff",
-                fontWeight: "600",
-                marginLeft: 6,
-              }}
+    <View testID={`photo-pending-${purpose}`} style={{ marginTop: 12 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        {pending.map((item) => {
+          const failed = item.status === "failed";
+          return (
+            <View
+              key={item.id}
+              testID={`photo-syncing-${item.id}`}
+              style={{ marginRight: 8, position: "relative" }}
             >
-              {label}
-            </Text>
-          </>
-        )}
-      </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={failed ? 0.7 : 1}
+                disabled={!failed || typeof onRetry !== "function"}
+                onPress={() => onRetry && onRetry(item.id)}
+                accessibilityLabel={failed ? "Retry photo upload" : "Photo syncing"}
+              >
+                <Image
+                  source={{ uri: item.uri }}
+                  style={{
+                    width: 80,
+                    height: 80,
+                    borderRadius: 8,
+                    opacity: failed ? 0.6 : 0.85,
+                  }}
+                  contentFit="cover"
+                />
+                <View
+                  testID={`photo-sync-badge-${item.id}`}
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    paddingVertical: 2,
+                    borderBottomLeftRadius: 8,
+                    borderBottomRightRadius: 8,
+                    alignItems: "center",
+                    backgroundColor: failed ? "rgba(185, 28, 28, 0.85)" : "rgba(31, 41, 55, 0.72)",
+                  }}
+                >
+                  <Text style={{ fontSize: 10, color: "#fff", fontWeight: "600" }}>
+                    {failed ? "Tap to retry" : "Syncing..."}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+              {failed && onRemove && !item.queueId && (
+                <TouchableOpacity
+                  testID={`photo-pending-remove-${item.id}`}
+                  onPress={() => onRemove(item.id)}
+                  accessibilityLabel="Remove photo"
+                  style={{
+                    position: "absolute",
+                    top: -6,
+                    right: -6,
+                    width: 20,
+                    height: 20,
+                    borderRadius: 10,
+                    backgroundColor: "#111827",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <X size={12} color="#fff" />
+                </TouchableOpacity>
+              )}
+            </View>
+          );
+        })}
+      </ScrollView>
+      {syncingCount > 0 ? (
+        <Text
+          testID={`photo-syncing-note-${purpose}`}
+          style={{ fontSize: 12, color: "#6B7280", marginTop: 6 }}
+        >
+          {syncingCount === 1 ? "1 photo is" : `${syncingCount} photos are`} uploading in the
+          background. You can keep working.
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -175,7 +156,7 @@ function PhotoCategory({
   onTakePhoto,
   pending = [],
   onRemovePending,
-  onUploadPending,
+  onRetryPending,
   status,
   uploadingPhoto,
   buttonColor,
@@ -184,8 +165,7 @@ function PhotoCategory({
   gatedMessage = null,
   showPendingBatch = true,
 }) {
-  const effectiveLabel =
-    pending.length > 0 ? "Take Another" : buttonLabel;
+  const effectiveLabel = buttonLabel;
 
   return (
     <View style={{ marginBottom: 4 }}>
@@ -265,13 +245,11 @@ function PhotoCategory({
       {/* Security L-3 (PR #75): no staged-batch strip / Upload button on a closed job or when the
           user cannot capture photos. */}
       {showPendingBatch ? (
-        <PendingBatchStrip
+        <SyncingStrip
           purpose={purpose}
           pending={pending}
           onRemove={onRemovePending}
-          onUpload={onUploadPending}
-          uploadingPhoto={uploadingPhoto}
-          buttonColor={buttonColor}
+          onRetry={onRetryPending}
         />
       ) : null}
 
@@ -305,6 +283,7 @@ export function PhotoSection({
   pendingPhotos,
   removePendingPhoto,
   uploadPendingPhotos,
+  retryPendingPhoto,
   uploadStatus,
   uploadingPhoto,
   canCapture = true,
@@ -366,7 +345,7 @@ export function PhotoSection({
           <PhotoCategory
             purpose="before"
             title="Before Photos"
-            count={beforePhotos.length}
+            count={beforePhotos.length + (pendingPhotos?.before?.length || 0)}
             photos={beforePhotos}
             onTakePhoto={() => handleCamera("before")}
             pending={pendingPhotos?.before || []}
@@ -375,9 +354,9 @@ export function PhotoSection({
                 ? (id) => removePendingPhoto("before", id)
                 : undefined
             }
-            onUploadPending={
-              typeof uploadPendingPhotos === "function"
-                ? () => uploadPendingPhotos("before")
+            onRetryPending={
+              typeof retryPendingPhoto === "function"
+                ? (id) => retryPendingPhoto("before", id)
                 : undefined
             }
             status={uploadStatus?.before || null}
@@ -395,7 +374,7 @@ export function PhotoSection({
         <PhotoCategory
           purpose="after"
           title="After Photos"
-          count={afterPhotos.length}
+          count={afterPhotos.length + (pendingPhotos?.after?.length || 0)}
           photos={afterPhotos}
           onTakePhoto={() => handleCamera("after")}
           pending={pendingPhotos?.after || []}
@@ -404,9 +383,9 @@ export function PhotoSection({
               ? (id) => removePendingPhoto("after", id)
               : undefined
           }
-          onUploadPending={
-            typeof uploadPendingPhotos === "function"
-              ? () => uploadPendingPhotos("after")
+          onRetryPending={
+            typeof retryPendingPhoto === "function"
+              ? (id) => retryPendingPhoto("after", id)
               : undefined
           }
           status={uploadStatus?.after || null}

@@ -46,6 +46,9 @@ const React = require("react");
 const renderer = require("react-test-renderer");
 const { act } = renderer;
 const { Alert } = require("react-native");
+const { subscribeToast } = require("../src/utils/toast");
+const toastLog = [];
+subscribeToast((t) => toastLog.push(t.message));
 
 const baseJob = (extra = {}) => ({
   id: "job-1",
@@ -87,6 +90,7 @@ const completes = () => mockRequests.filter((r) => r.path === "/v1/jobs/job-1/co
 const writes = () => mockRequests.filter((r) => r.method !== "GET" && r.method !== "HEAD");
 
 beforeEach(() => {
+  toastLog.length = 0;
   mockRequests.length = 0;
   mockState.job = baseJob();
   mockState.lines = [];
@@ -166,7 +170,9 @@ describe("completion with the box checked", () => {
     await press(button(tree, "Complete Job"));
     expect(completes()).toHaveLength(1);
     expect(completes()[0].body).toEqual({ no_inventory_required: true });
-    expect(Alert.alert.mock.calls.some((c) => c[0] === "Job Completed")).toBe(true);
+    // vc16: "Job completed" is a non-blocking toast, not an Alert popup.
+    expect(Alert.alert.mock.calls.some((c) => c[0] === "Job Completed")).toBe(false);
+    expect(toastLog).toContain("Job completed.");
   });
   test("a saved no_inventory_required: true is kept across refresh and sent on Complete without re-checking", async () => {
     mockState.job = baseJob({ no_inventory_required: true });

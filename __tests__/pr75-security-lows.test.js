@@ -211,27 +211,34 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
   });
 
   test("changing job.id clears the staged batch and deletes its cached files", async () => {
+    jest.spyOn(v1, "uploadJobFile").mockResolvedValue({ ok: true, storageKey: "k", url: "https://cdn.example/p.jpg" });
+    jest.spyOn(v1, "createAttachment").mockResolvedValue({ ok: true, data: {} });
     const h = mount({ id: "jobA", status: "in_progress" });
     await act(async () => {
       await h.ref.current.stageCameraPhoto("before");
       await stageTwoAfterViaCamera(h);
     });
-    expect(h.ref.current.pendingPhotos.before).toHaveLength(1);
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
+    // vc16: each capture uploads in the background right away (no queue passed here), so nothing
+    // stays staged; the uploaded photos' cached files are cleaned up as they finish.
+    expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
 
     h.setJob({ id: "jobB", status: "in_progress" });
     await flush();
     expect(h.ref.current.pendingPhotos).toEqual({ before: [], after: [] });
-    expect(deleted().sort()).toEqual([cam, lib1, lib2].sort());
+    // vc16: uploaded photos also release their compressed JPEG copies.
+    expect([...new Set(deleted())].sort()).toEqual([
+      cam, lib1, lib2,
+      ...[cam, lib1, lib2].map((u) => u.replace("/ImagePicker/", "/ImageManipulator/").replace(/\.jpg$/, ".jpeg")),
+    ].sort());
 
     // Photos staged afterwards belong to job B and upload to job B only.
     const uploadSpy = jest.spyOn(v1, "uploadJobFile").mockResolvedValue({ ok: true, storageKey: "k", url: "https://cdn.example/p.jpg" });
     jest.spyOn(v1, "createAttachment").mockResolvedValue({ ok: true, data: {} });
     await act(async () => { await h.ref.current.stageCameraPhoto("after"); });
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(1);
-    await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
-    expect(uploadSpy).toHaveBeenCalledTimes(1);
-    expect(uploadSpy.mock.calls[0][0]).toBe("jobB");
+    await flush();
+    expect(uploadSpy.mock.calls[uploadSpy.mock.calls.length - 1][0]).toBe("jobB");
+    expect(uploadSpy.mock.calls.filter((c) => c[0] === "jobB")).toHaveLength(1);
     h.unmount();
   });
 
@@ -240,10 +247,14 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
     const h = mount({ id: "jobA", status: "in_progress" });
     await act(async () => { await h.ref.current.stageCameraPhoto("after"); });
     const staleUpload = h.ref.current.uploadPendingPhotos;
+    // vc16: the capture already uploaded in the background, to job A only.
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(uploadSpy.mock.calls[0][0]).toBe("jobA");
     h.setJob({ id: "jobB", status: "in_progress" });
     expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
     await act(async () => { await staleUpload("after"); });
-    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(uploadSpy.mock.calls.every((c) => c[0] === "jobA")).toBe(true);
     h.unmount();
   });
 
@@ -266,6 +277,9 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
   });
 
   test("removing a staged photo deletes its cached file", async () => {
+    // vc16: photos upload in the background on capture; only a photo whose upload failed stays
+    // local (Tap to retry) and can be removed.
+    jest.spyOn(v1, "uploadJobFile").mockResolvedValue({ ok: false, status: 500 });
     const h = mount({ id: "jobA", status: "in_progress" });
     await act(async () => { await stageTwoAfterViaCamera(h); });
     const id = h.ref.current.pendingPhotos.after[0].id;
@@ -315,7 +329,8 @@ describe("L-2: staged photo batch is bound to its job and cached files are clean
     await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
     await flush();
     expect(queuePhotoUpload).toHaveBeenCalledTimes(2);
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
+    // vc16: queued photos stay visible as "Syncing..." thumbnails until the queue uploads them.
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(2);
     // Picker copies are removed; the compressed files referenced by the queue are kept.
     expect([...new Set(deleted())].sort()).toEqual([lib1, lib2].sort());
     expect(deleted()).not.toContain(`${CACHE}ImageManipulator/lib-1.jpeg`);
@@ -384,15 +399,17 @@ describe("L-3: staged batch upload is hidden and blocked on a closed job", () =>
     const h = harness((p) => usePhotoCapture(p.job, p.fetch, { isOnline: true }));
     h.rerender({ job: { id: "j1", status: "in_progress" }, fetch: jest.fn(async () => {}) });
     await act(async () => { await h.ref.current.stageCameraPhoto("after"); });
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(1);
+    await flush();
+    // vc16: the capture uploaded in the background while the job was open.
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
     h.rerender({ job: { id: "j1", status }, fetch: jest.fn(async () => {}) });
     await act(async () => { await h.ref.current.uploadPendingPhotos("after"); });
-    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
     await act(async () => {
       await h.ref.current.stageCameraPhoto("after");
       await h.ref.current.stageCameraPhoto("before");
     });
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(1);
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
     expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
     h.unmount();
   });
@@ -416,7 +433,8 @@ describe("QA PR #78 M-1: unmount cleanup leaves no timer and keeps StrictMode sa
     timeoutSpy.mockRestore();
     expect(zeroTimers).toBe(0);
     await flush();
-    expect(deleted()).toEqual([cam]);
+    // vc16: the photo uploaded in the background, so its cached files were already cleaned up.
+    expect([...new Set(deleted())].sort()).toEqual([cam, cam.replace("/ImagePicker/", "/ImageManipulator/").replace(/\.jpg$/, ".jpeg")].sort());
   });
 
   test("StrictMode simulated remount keeps staged files; real unmount deletes them", async () => {
@@ -431,10 +449,10 @@ describe("QA PR #78 M-1: unmount cleanup leaves no timer and keeps StrictMode sa
     });
     await act(async () => { await ref.current.stageCameraPhoto("before"); });
     await flush();
-    expect(ref.current.pendingPhotos.before).toHaveLength(1);
-    expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
+    // vc16: uploaded in the background right after capture.
+    expect(ref.current.pendingPhotos.before).toHaveLength(0);
     act(() => tree.unmount());
     await flush();
-    expect(deleted()).toEqual([cam]);
+    expect([...new Set(deleted())].sort()).toEqual([cam, cam.replace("/ImagePicker/", "/ImageManipulator/").replace(/\.jpg$/, ".jpeg")].sort());
   });
 });

@@ -11,6 +11,7 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import useUpload from "@/utils/useUpload";
 import { BLEND } from "@/constants/brand";
+import { showToast } from "@/utils/toast";
 
 export default function EquipmentAssetsSection({ job }) {
   const clientId = job?.client_id || job?.client?.id || null;
@@ -72,7 +73,7 @@ export default function EquipmentAssetsSection({ job }) {
       setEqGuessMake(null);
       setEqGuessModel(null);
       setShowEqModal(false);
-      Alert.alert("Saved", "Equipment created and assigned.");
+      showToast("Equipment created and assigned.");
     } catch (e) {
       console.error(e);
       Alert.alert("Error", e.message || "Failed to create equipment");
@@ -110,7 +111,7 @@ export default function EquipmentAssetsSection({ job }) {
       setAsGuessMake(null);
       setAsGuessModel(null);
       setShowAsModal(false);
-      Alert.alert("Saved", "Asset created and assigned.");
+      showToast("Asset created and assigned.");
     } catch (e) {
       console.error(e);
       Alert.alert("Error", e.message || "Failed to create asset");

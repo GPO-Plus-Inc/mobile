@@ -19,6 +19,8 @@ import { errorCodeOf } from "@/api/errorCode";
 import { notifyOnWayEnabled } from "@/utils/featureLocks";
 import { useQuery } from "@tanstack/react-query";
 import { BLEND } from "@/constants/brand";
+import { showToast } from "@/utils/toast";
+import { ToastHost } from "@/components/Toast";
 
 export const TEMPLATES = [
   {
@@ -240,11 +242,8 @@ export function OnTheWayModal({
           clientPhone,
         );
 
-        Alert.alert(
-          "Notification Sent!",
-          `${clientName || "The customer"} will be notified.`,
-          [{ text: "OK", onPress: onClose }],
-        );
+        showToast("Notification sent. " + `${clientName || "The customer"} will be notified.`);
+        onClose?.();
       } else {
         // Never queued for offline replay and never auto-retried: the technician decides.
         const f = describeNotifyFailure(result);
@@ -610,6 +609,7 @@ export function OnTheWayModal({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+      <ToastHost bottomOffset={32} />
     </Modal>
   );
 }

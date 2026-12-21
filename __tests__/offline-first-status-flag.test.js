@@ -67,7 +67,8 @@ test("flag on: offline Start / Pause / Complete (the real button statuses) are q
     expect(queueJobStatus).toHaveBeenCalledWith({ jobId: "j1", status });
   }
   expect(v1.updateJobStatus).not.toHaveBeenCalled();
-  expect(Alert.alert).toHaveBeenCalledWith("Saved offline", SAVED_OFFLINE_MESSAGE);
+  // vc16: non-blocking toast instead of an Alert popup.
+  expect(Alert.alert).not.toHaveBeenCalledWith("Saved offline", SAVED_OFFLINE_MESSAGE);
 });
 
 test("flag on: a network error while online queues; a server refusal does not", async () => {

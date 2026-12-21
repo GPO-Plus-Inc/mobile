@@ -142,8 +142,10 @@ describe("offline capture", () => {
     const queuePhotoUpload = jest.fn(async () => "op1");
     const ref = harness(() => usePhotoCapture({ id: "j1" }, jest.fn(), { isOnline: false, queuePhotoUpload }));
     await act(async () => { await ref.current.takePicture("Before"); });
-    expect(queuePhotoUpload).toHaveBeenCalledWith({ jobId: "j1", uri: "file:///cam.jpg", contentType: "image/jpeg", caption: "Before photo", purpose: "before" });
-    expect(Alert.alert).toHaveBeenCalledWith("Photo saved", expect.stringMatching(/back online/));
+    expect(queuePhotoUpload).toHaveBeenCalledWith({ jobId: "j1", uri: "file:///cam.jpg", contentType: "image/jpeg", caption: "before photo", purpose: "before" });
+    // vc16: no blocking popup; the queued photo shows as a "Syncing..." thumbnail.
+    expect(Alert.alert).not.toHaveBeenCalledWith("Photo saved", expect.stringMatching(/back online/));
+    expect(ref.current.pendingPhotos.before).toHaveLength(1);
     expect(global.fetch).toHaveBeenCalledTimes(1); // only the local blob read, no API call
   });
   it("a network failure while online also queues the photo", async () => {
@@ -162,7 +164,7 @@ describe("offline capture", () => {
     act(() => ref.current.setCustomerName("Pat"));
     await act(async () => { await ref.current.handleSignature(dataUrl); });
     expect(queueSignatureUpload).toHaveBeenCalledWith({ jobId: "j1", dataUrl, signer_name: "Pat" });
-    expect(Alert.alert).toHaveBeenCalledWith("Signature saved", expect.stringMatching(/back online/));
+    expect(Alert.alert).not.toHaveBeenCalledWith("Signature saved", expect.stringMatching(/back online/));
   });
   it("an SVG or oversize signature is refused and never queued", async () => {
     const queue = jest.fn();

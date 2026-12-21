@@ -10,17 +10,14 @@ import {
   processQueue,
   coalesceChecklistOps,
   ownerFromProfile,
-  apiOrigin,
   dropRetiredOps,
   isRetiredOp,
   OWNER_MISMATCH,
   RETIRED_ROUTE,
   MAX_RETRY_AFTER_MS,
 } from "@/api/offlineQueue";
-import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
 import { apiClient } from "@/api";
-import { getApiBaseUrl } from "@/api/config";
 import {
   OFFLINE_STORAGE_KEYS,
   clearOfflineStorage,
@@ -53,17 +50,13 @@ import {
   LocalFileError,
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
+import { recordPhotoQueueOutcomes } from "@/utils/photoQueueOutcomes";
+import { currentOwner } from "@/utils/sessionOwner";
+import { deleteStagedPhotoFiles } from "@/hooks/usePhotoCapture";
 
 
 
-// F2: identity of the signed-in user, from the session profile (/v1/me).
-// The API origin is part of the identity (F6): the same user id on stage and prod is not the same session.
-function currentOwner() {
-  const owner = ownerFromProfile(useAuthStore.getState().user);
-  if (!owner) return null;
-  const origin = apiOrigin(getApiBaseUrl);
-  return origin ? { ...owner, origin } : owner;
-}
+// F2/F6: signed-in owner including the API origin. Shared helper (QA PR #85 M-3).
 
 // Local files of ops dropped for belonging to another user. App-owned files only.
 async function discardFiles(ops) {
@@ -451,12 +444,34 @@ export function useOfflineSync() {
           await deleteSignatureFile(op.data.uri);
         }
       }
+      // vc16: remember which queued photos uploaded / were refused, for the job screen thumbnails.
+      recordPhotoQueueOutcomes(done, dropped);
+      // QA PR #85 M-2: vc16 sends every photo through the queue, so once a queued photo uploaded
+      // (done) or was dropped for good (refused, gave up, signed out, owner mismatch) its staged
+      // JPEG is no longer needed. Delete it after the queue below no longer references it.
+      // Owner-mismatch drops (another user's or legacy owner-less ops) are excluded: their files are
+      // already discarded once by discardFiles(foreign) below.
+      const finishedPhotoUris = [
+        ...done,
+        ...dropped.filter((entry) => !(entry && entry.reason === OWNER_MISMATCH)),
+      ]
+        .map((entry) => (entry && entry.op ? entry.op : entry))
+        .filter((op) => op && op.type === "photo_upload" && op.data && typeof op.data.uri === "string")
+        .map((op) => op.data.uri);
       if (done.some(({ op }) => op?.type === "signature_upload" || op?.type === "photo_upload")) {
         notifyServerRefresh({ reason: "replay" });
       }
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       // signedOut discards the queue (as before); otherwise merge: ops queued during the replay stay.
       await mutateOps((cur) => (signedOut ? [] : mergeAfterReplay(cur, snapshot, remaining)));
+      if (finishedPhotoUris.length > 0) {
+        // Only app-owned files inside the cache / document directory, and never a file another
+        // stored op still references (deleteStagedPhotoFiles). Photos still queued (retryable
+        // failures) are in `remaining`, not here, so their files stay. Best-effort: never breaks sync.
+        try {
+          await deleteStagedPhotoFiles(finishedPhotoUris);
+        } catch {}
+      }
       // QA #61 L-1: a parked activity note is reported once, when it is given up (ACTIVITY_NOTE_NOT_SENT in dropped).
       void parked;
       const issues = issuesFromDropped(dropped, session);
@@ -516,9 +531,17 @@ export function useOfflineSync() {
         await replayStatusQueueNow(new Set(remaining.map((op) => op.data?.jobId).filter(Boolean).map(String)));
       }
 
-      if (remaining.length > 0 && !signedOut) {
+      // vc16: photos captured while this replay was running were not in its snapshot (and queueing
+      // them could not start a replay while one was in flight). Include them in the next wake-up so
+      // they upload right away instead of waiting for the 30 s connectivity check.
+      const snapshotIds = new Set(snapshot.map((op) => op && op.id));
+      const arrivedDuringReplay = signedOut
+        ? []
+        : (opsRef.current || []).filter((op) => op && !snapshotIds.has(op.id));
+      if ((remaining.length > 0 || arrivedDuringReplay.length > 0) && !signedOut) {
         const nextAt = Math.min(
           ...remaining.map((op) => op.nextAttemptAt || 0),
+          ...arrivedDuringReplay.map((op) => op.nextAttemptAt || 0),
         );
         // Security #58 L-1: never schedule past the Retry-After cap (and keep the delay finite).
         const delay = Math.min(Math.max(1000, nextAt - Date.now()), MAX_RETRY_AFTER_MS);

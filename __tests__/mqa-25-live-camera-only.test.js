@@ -302,8 +302,9 @@ describe("MQA-25: MQA-14 rapid multi-capture + single batch upload and PR #78 Se
       await h.ref.current.stageCameraPhoto("before");
       await h.ref.current.stageCameraPhoto("before");
     });
-    expect(h.ref.current.pendingPhotos.before).toHaveLength(3);
-    expect(uploadSpy).not.toHaveBeenCalled();
+    // vc16: no Upload step; each capture uploads in the background right away.
+    expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
+    expect(uploadSpy).toHaveBeenCalledTimes(3);
 
     const tree = renderEl(
       React.createElement(PhotoSection, {
@@ -316,16 +317,17 @@ describe("MQA-25: MQA-14 rapid multi-capture + single batch upload and PR #78 Se
         jobStatus: "in_progress",
       }),
     );
-    expect(texts(tree)).toContain("Upload 3 Photos");
+    expect(texts(tree).join(" ")).not.toContain("Upload 3 Photos");
+    expect(byTestId(tree, "photo-batch-upload-before")).toHaveLength(0);
     expect(byTestId(tree, "photo-library-before")).toHaveLength(0);
     act(() => tree.unmount());
 
     await act(async () => { await h.ref.current.uploadPendingPhotos("before"); });
     expect(uploadSpy).toHaveBeenCalledTimes(3);
     expect(attachSpy).toHaveBeenCalledTimes(3);
-    expect(fetchJobDetail).toHaveBeenCalledTimes(1);
+    expect(fetchJobDetail).toHaveBeenCalledTimes(3);
     expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
-    expect(h.ref.current.uploadStatus.before).toEqual({ kind: "success", message: "3 photos uploaded." });
+    expect(h.ref.current.uploadStatus.before).toBeNull();
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(ImagePicker.launchImageLibraryAsync).not.toHaveBeenCalled();
     h.unmount();
@@ -338,8 +340,9 @@ describe("MQA-25: MQA-14 rapid multi-capture + single batch upload and PR #78 Se
       await h.ref.current.stageCameraPhoto("before");
       await h.ref.current.stageCameraPhoto("after");
     });
-    expect(h.ref.current.pendingPhotos.before).toHaveLength(1);
-    expect(h.ref.current.pendingPhotos.after).toHaveLength(1);
+    // vc16: both captures uploaded in the background right away.
+    expect(h.ref.current.pendingPhotos.before).toHaveLength(0);
+    expect(h.ref.current.pendingPhotos.after).toHaveLength(0);
     h.rerender({ job: { id: "jobB", status: "in_progress" }, fetch: jest.fn(async () => {}), offline: { isOnline: true } });
     await flush();
     expect(h.ref.current.pendingPhotos).toEqual({ before: [], after: [] });

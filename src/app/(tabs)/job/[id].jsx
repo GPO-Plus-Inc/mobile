@@ -9,6 +9,7 @@ import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
 import { usePhotoCapture } from "@/hooks/usePhotoCapture";
+import { ToastHost } from "@/components/Toast";
 import { useSignatureCapture } from "@/hooks/useSignatureCapture";
 import { useJobInventory } from "@/hooks/useJobInventory";
 import { useJobReports } from "@/hooks/useJobReports";
@@ -229,6 +230,7 @@ export default function JobDetailScreen() {
     uploadStatus: photoUploadStatus,
     stageCameraPhoto,
     removePendingPhoto,
+    retryPendingPhoto,
     uploadPendingPhotos,
   } = usePhotoCapture(job, fetchJobDetail, {
     isOnline,
@@ -608,6 +610,7 @@ export default function JobDetailScreen() {
           stageCameraPhoto={stageCameraPhoto}
           pendingPhotos={pendingPhotos}
           removePendingPhoto={removePendingPhoto}
+          retryPendingPhoto={retryPendingPhoto}
           uploadPendingPhotos={uploadPendingPhotos}
           uploadStatus={photoUploadStatus}
           uploadingPhoto={uploadingPhoto}
@@ -667,6 +670,7 @@ export default function JobDetailScreen() {
           stageCameraPhoto={stageCameraPhoto}
           pendingPhotos={pendingPhotos}
           removePendingPhoto={removePendingPhoto}
+          retryPendingPhoto={retryPendingPhoto}
           uploadPendingPhotos={uploadPendingPhotos}
           uploadStatus={photoUploadStatus}
           uploadingPhoto={uploadingPhoto}
@@ -793,6 +797,7 @@ export default function JobDetailScreen() {
         clientName={job?.client_name}
         onNotificationSent={handleNotificationSent}
       />
+      <ToastHost />
     </View>
   );
 }
