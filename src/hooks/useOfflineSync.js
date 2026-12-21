@@ -10,17 +10,14 @@ import {
   processQueue,
   coalesceChecklistOps,
   ownerFromProfile,
-  apiOrigin,
   dropRetiredOps,
   isRetiredOp,
   OWNER_MISMATCH,
   RETIRED_ROUTE,
   MAX_RETRY_AFTER_MS,
 } from "@/api/offlineQueue";
-import { useAuthStore } from "@/utils/auth/store";
 import { getSessionEpoch, onSessionReset } from "@/utils/sessionReset";
 import { apiClient } from "@/api";
-import { getApiBaseUrl } from "@/api/config";
 import {
   OFFLINE_STORAGE_KEYS,
   clearOfflineStorage,
@@ -54,18 +51,12 @@ import {
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
 import { recordPhotoQueueOutcomes } from "@/utils/photoQueueOutcomes";
+import { currentOwner } from "@/utils/sessionOwner";
 import { deleteStagedPhotoFiles } from "@/hooks/usePhotoCapture";
 
 
 
-// F2: identity of the signed-in user, from the session profile (/v1/me).
-// The API origin is part of the identity (F6): the same user id on stage and prod is not the same session.
-function currentOwner() {
-  const owner = ownerFromProfile(useAuthStore.getState().user);
-  if (!owner) return null;
-  const origin = apiOrigin(getApiBaseUrl);
-  return origin ? { ...owner, origin } : owner;
-}
+// F2/F6: signed-in owner including the API origin. Shared helper (QA PR #85 M-3).
 
 // Local files of ops dropped for belonging to another user. App-owned files only.
 async function discardFiles(ops) {

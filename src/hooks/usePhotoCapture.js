@@ -38,21 +38,23 @@ try {
 }
 // QA PR #85 L-1: restored queued thumbnails are filtered by owner too. Loaded at module load.
 let photoQueueOwners = null;
-let photoAuthStore = null;
+let photoSessionOwner = null;
 try {
   photoQueueOwners = require("@/api/offlineQueue");
-  photoAuthStore = require("@/utils/auth/store").useAuthStore;
+  // QA PR #85 M-3: the same helper useOfflineSync uses to stamp queued ops, so the API origin
+  // (stage / prod builds) is part of the session owner here too.
+  photoSessionOwner = require("@/utils/sessionOwner").currentOwner;
 } catch {
   photoQueueOwners = null;
-  photoAuthStore = null;
+  photoSessionOwner = null;
 }
 
 // Same owner rule as replay: an op is shown only when its owner matches the signed-in user (user,
 // org and origin). If the owner modules are unavailable, nothing is restored (fail closed).
 function queuedPhotoOwnedByCurrentUser(op) {
   try {
-    if (!photoQueueOwners || !photoAuthStore || typeof photoQueueOwners.ownerMatches !== "function") return false;
-    const session = photoQueueOwners.ownerFromProfile(photoAuthStore.getState()?.user);
+    if (!photoQueueOwners || typeof photoSessionOwner !== "function" || typeof photoQueueOwners.ownerMatches !== "function") return false;
+    const session = photoSessionOwner();
     if (!session) return false;
     return photoQueueOwners.ownerMatches(op && op.owner, session);
   } catch {

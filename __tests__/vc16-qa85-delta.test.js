@@ -213,6 +213,89 @@ describe("L-1: restored queued thumbnails are filtered by owner and job", () => 
   });
 });
 
+describe("M-3: restored queued thumbnails use the session owner including the API origin", () => {
+  const STAGE = "https://stage-api.prismplus.ai";
+  const PROD = "https://api.prismplus.ai";
+  const savedEnv = process.env.EXPO_PUBLIC_API_ENV;
+  const savedBase = process.env.EXPO_PUBLIC_API_BASE_URL;
+  const setEnv = (env) => {
+    if (env) process.env.EXPO_PUBLIC_API_ENV = env; else delete process.env.EXPO_PUBLIC_API_ENV;
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+  };
+  afterEach(() => {
+    if (savedEnv === undefined) delete process.env.EXPO_PUBLIC_API_ENV; else process.env.EXPO_PUBLIC_API_ENV = savedEnv;
+    if (savedBase === undefined) delete process.env.EXPO_PUBLIC_API_BASE_URL; else process.env.EXPO_PUBLIC_API_BASE_URL = savedBase;
+  });
+  const mountPhotos = () => mountHook(() =>
+    usePhotoCapture({ id: "j1", status: "in_progress" }, jest.fn(async () => {}), { isOnline: false, queuePhotoUpload: jest.fn() }),
+  );
+  const seedOwned = async (owner) => {
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([photoOp("mine", "file:///cache/mine.jpg", owner)]));
+  };
+  const restoredBefore = (h) => h.current.pendingPhotos.before.map((p) => p.uri);
+  const gate = (h) => [].length > 0 || (Array.isArray(h.current.pendingPhotos?.before) && h.current.pendingPhotos.before.length > 0);
+
+  test("stage build: the user's own origin-stamped queued before photo is restored and satisfies the before-photo gate", async () => {
+    setEnv("stage");
+    const { currentOwner } = require("../src/utils/sessionOwner");
+    expect(currentOwner()).toEqual({ user_id: "uA", org_id: "org1", origin: STAGE });
+    await seedOwned({ ...OWNER_A, origin: STAGE });
+    const h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual(["file:///cache/mine.jpg"]);
+    expect(gate(h)).toBe(true);
+  });
+
+  test("production build: the user's own origin-stamped queued photo is restored", async () => {
+    setEnv("production");
+    await seedOwned({ ...OWNER_A, origin: PROD });
+    const h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual(["file:///cache/mine.jpg"]);
+  });
+
+  test("stage build: the same user's photo queued against production (different origin) is not restored", async () => {
+    setEnv("stage");
+    await seedOwned({ ...OWNER_A, origin: PROD });
+    const h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual([]);
+    expect(gate(h)).toBe(false);
+  });
+
+  test("stage build: the same user's photo queued without an origin is not restored", async () => {
+    setEnv("stage");
+    await seedOwned(OWNER_A);
+    const h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual([]);
+  });
+
+  test("stage build: another user's or another org's origin-stamped photo is not restored", async () => {
+    setEnv("stage");
+    await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([
+      photoOp("theirs", "file:///cache/theirs.jpg", { ...OWNER_B, origin: STAGE }),
+      photoOp("otherorg", "file:///cache/otherorg.jpg", { user_id: "uA", org_id: "org2", origin: STAGE }),
+    ]));
+    const h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual([]);
+  });
+
+  test("no API origin configured: origin-less own photo still restored, origin-stamped one not", async () => {
+    setEnv(null);
+    await seedOwned(OWNER_A);
+    let h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual(["file:///cache/mine.jpg"]);
+    h.unmount();
+    await seedOwned({ ...OWNER_A, origin: STAGE });
+    h = mountPhotos();
+    await flush();
+    expect(restoredBefore(h)).toEqual([]);
+  });
+});
+
 describe("M-1: toast dismiss timers never fire after a test and never keep the process alive", () => {
   test("dismiss timer is unref()'d and is cancelled by cancelPendingToastTimers without unmounting", () => {
     jest.useFakeTimers();
