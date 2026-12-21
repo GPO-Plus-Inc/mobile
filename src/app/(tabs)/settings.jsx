@@ -20,6 +20,7 @@ import { useAnyLocationTracking } from "@/utils/locationTrackingStatus";
 import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { headerColor, primaryColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
+import { AppUpdateCard } from "@/components/AppUpdate";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -360,6 +361,9 @@ export default function SettingsScreen() {
           )}
         </View>
         <CrashTestPanel />
+
+        {/* vc15: Android App Update card, above the tucked MQA-24 Manage Account section (which stays last). */}
+        <AppUpdateCard />
 
         {/* MQA-24: low-visibility account management, last item on the screen, below the app version.
             Collapsed by default. Shown to every role (Apple 5.1.1(v) / Google Play: deletion stays reachable

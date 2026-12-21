@@ -7,7 +7,6 @@ import {
   Briefcase,
   Calendar,
   Camera,
-  Settings,
   Home as HomeIcon,
   ScanLine,
   Handshake,
@@ -26,6 +25,8 @@ import { useJobBreadcrumb } from "@/utils/jobBreadcrumb";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
+import { AppUpdateProvider } from "@/hooks/useAppUpdateCheck";
+import { AppUpdateScreenLayout, SettingsTabIcon } from "@/components/AppUpdate";
 
 // MQA-9: content height of the bottom tab bar (icon + full label), excluding the bottom inset.
 export const TAB_BAR_CONTENT_HEIGHT = 64;
@@ -128,7 +129,10 @@ export default function TabLayout() {
   );
 
   return (
+    // vc15: shared Android update state (banner + Settings tab badge + Settings App Update card).
+    <AppUpdateProvider>
     <Tabs
+      screenLayout={AppUpdateScreenLayout}
       screenOptions={{
         headerShown: true,
         headerRight: caps.gpsTracking ? () => <GPSBadge /> : undefined,
@@ -221,7 +225,7 @@ export default function TabLayout() {
         options={{
           title: "Settings",
           href: getTabHrefOption(visible, "settings"),
-          tabBarIcon: ({ color, size }) => <Settings color={color} size={24} />,
+          tabBarIcon: ({ color }) => <SettingsTabIcon color={color} />,
         }}
       />
       <Tabs.Screen
@@ -242,5 +246,6 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    </AppUpdateProvider>
   );
 }
