@@ -259,8 +259,10 @@ describe("font bundling and fail-safe fallback", () => {
     expect(layout).toMatch(/^loadBrandFonts\(\);$/m);
     expect(layout).not.toMatch(/await loadBrandFonts/);
     expect(layout).not.toMatch(/useFonts/);
-    // Splash still hides as soon as auth is ready (unchanged).
-    expect(layout).toMatch(/if \(isReady\) \{\s*SplashScreen\.hideAsync\(\);/);
+    // vc16: the splash hides as soon as the startup loading screen mounts / lays out (never gated on
+    // fonts), and the root layout makes sure it is hidden once auth is ready (safely, never throws).
+    expect(layout).toMatch(/if \(isReady\) \{\s*hideNativeSplashSafely\(\);/);
+    expect(read("src/components/StartupLoadingScreen.jsx")).toMatch(/SplashScreen\.hideAsync\(\)/);
   });
 
   test("BrandMark uses the system font until fonts load, then Poppins Bold", async () => {

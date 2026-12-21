@@ -98,6 +98,8 @@ export default function MobileHome() {
         clockMutation={clockMutation}
         lunchMutation={lunchMutation}
         breakMutation={breakMutation}
+        workSession={workStatusQuery.data}
+        workSessionFetchedAt={workStatusQuery.dataUpdatedAt}
         loading={workStatusQuery.isLoading}
       />
       ) : (

@@ -7,8 +7,9 @@ export function JobInfo({ job }) {
       style={{
         backgroundColor: "#fff",
         borderRadius: 12,
-        padding: 16,
-        marginBottom: 16,
+        // vc16: slightly tighter card padding and gap.
+        padding: 12,
+        marginBottom: 12,
       }}
     >
       <View

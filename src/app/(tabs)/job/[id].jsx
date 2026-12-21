@@ -566,7 +566,8 @@ export default function JobDetailScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={{
           padding: 16,
-          paddingBottom: insets.bottom + 80,
+          // vc16: matches the shorter action bar (safe-area bottom inset kept).
+          paddingBottom: insets.bottom + 64,
         }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />

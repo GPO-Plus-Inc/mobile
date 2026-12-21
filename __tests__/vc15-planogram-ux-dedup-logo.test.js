@@ -300,7 +300,8 @@ describe("vc15 duplicate PRISM+ logo removed", () => {
     walk(path.join(ROOT, "src/app"));
     walk(path.join(ROOT, "src/components"));
     const users = files.filter((p) => /<BrandMark/.test(fs.readFileSync(p, "utf8"))).map((p) => path.relative(ROOT, p)).sort();
-    expect(users).toEqual(["src/app/(tabs)/_layout.jsx", "src/app/sign-in.jsx"]);
+    // vc16: the startup loading screen also shows the PRISM+ mark on the same dark background.
+    expect(users).toEqual(["src/app/(tabs)/_layout.jsx", "src/app/sign-in.jsx", "src/components/StartupLoadingScreen.jsx"]);
   });
   test("Login screen mark and splash image stay intact", () => {
     expect(read("src/app/sign-in.jsx")).toContain("<BrandMark size={32} />");

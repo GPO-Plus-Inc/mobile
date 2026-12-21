@@ -27,12 +27,13 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
       style={{
         backgroundColor: headerColor(header),
         paddingTop: insets.top,
-        paddingBottom: 16,
+        // vc16: tighter header (safe-area top inset unchanged).
+        paddingBottom: 8,
         paddingHorizontal: 20,
       }}
     >
       <View
-        style={{ flexDirection: "row", alignItems: "center", marginTop: 16 }}
+        style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}
       >
         <TouchableOpacity
           onPress={() => router.back()}
@@ -53,10 +54,12 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
       {/* Persistent Timer Display */}
       <View
         style={{
-          marginTop: 16,
+          // vc16: compact current-time / job-time panel.
+          marginTop: 8,
           backgroundColor: BLEND.headerRaised,
-          borderRadius: 12,
-          padding: 16,
+          borderRadius: 10,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
           borderWidth: 1,
           borderColor: isTimerActive ? BLEND.primary : BLEND.headerBorder,
         }}
@@ -67,12 +70,12 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
             flexDirection: "row",
             justifyContent: "space-between",
             alignItems: "center",
-            marginBottom: 12,
+            marginBottom: 6,
           }}
         >
           <Text
             style={{
-              fontSize: 14,
+              fontSize: 13,
               color: BLEND.onHeaderMuted,
               fontWeight: "500",
             }}
@@ -99,8 +102,8 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
             justifyContent: "center",
             backgroundColor: isTimerActive ? BLEND.header : BLEND.primary,
             borderRadius: 8,
-            paddingVertical: 12,
-            paddingHorizontal: 16,
+            paddingVertical: 6,
+            paddingHorizontal: 12,
           }}
         >
           {isTimerActive ? (
@@ -123,7 +126,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
 
           <Text
             style={{
-              fontSize: 24,
+              fontSize: 20,
               fontWeight: "800",
               color: "#FFFFFF",
               fontVariant: ["tabular-nums"],
@@ -161,7 +164,7 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
               flexDirection: "row",
               alignItems: "center",
               justifyContent: "center",
-              marginTop: 8,
+              marginTop: 4,
             }}
           >
             <View

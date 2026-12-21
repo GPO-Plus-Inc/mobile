@@ -1,34 +1,17 @@
 import { Redirect } from "expo-router";
-import { View, ActivityIndicator } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { StatusBar } from "expo-status-bar";
+import StartupLoadingScreen from "@/components/StartupLoadingScreen";
 import { useAuth } from "@/utils/auth/useAuth";
-import useBranding from "@/utils/useBranding";
-import { headerColor } from "@/theme/brand";
 import { getDefaultStaffHref, isStaffRole } from "@/utils/staffAccess";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
 
 export default function HomeScreen() {
-  const insets = useSafeAreaInsets();
   const { isReady, isAuthenticated, user } = useAuth();
-  const { header } = useBranding();
   const visible = useVisibleStaffTabs();
 
   if (!isReady) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: headerColor(header),
-          paddingTop: insets.top,
-          justifyContent: "center",
-          alignItems: "center",
-        }}
-      >
-        <StatusBar style="light" />
-        <ActivityIndicator size="large" color="#fff" />
-      </View>
-    );
+    // vc16: same branded startup loading screen as the root layout (normally not reached, because the
+    // root layout holds this route until the session is ready).
+    return <StartupLoadingScreen />;
   }
 
   if (!isAuthenticated) {

@@ -136,13 +136,14 @@ describe("QA 0031 role gate: root layout redirect (deep link / restored navigati
     await mount(React.createElement(RootLayout));
     expect(replaced()).toEqual(["/sign-in"]);
   });
-  test("not ready yet: no redirect decisions are made (and nothing is rendered)", async () => {
+  test("not ready yet: no redirect decisions are made (vc16: the startup loading screen is shown instead of a blank view)", async () => {
     mockSegments = ["(tabs)", "settings"];
     signIn("Inactive");
     useAuthStore.setState({ isReady: false });
     await mount(React.createElement(RootLayout));
     expect(mockRouter.replace).not.toHaveBeenCalled();
-    expect(tree.toJSON()).toBeNull();
+    expect(tree.root.findAll((n) => n.props?.testID === "startup-loading-screen" && typeof n.type === "string").length).toBeGreaterThan(0);
+    expect(mockRendered.filter((r) => r.startsWith("stack:"))).toEqual([]);
   });
 });
 

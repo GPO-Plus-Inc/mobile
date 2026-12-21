@@ -15,6 +15,7 @@ import { wipeLocalData } from "@/utils/wipeLocalData";
 import { markWipeComplete } from "@/utils/wipeComplete";
 import { onForcedSignOut } from "@/utils/onForcedSignOut";
 import { loadBrandFonts } from "@/theme/fonts";
+import StartupLoadingScreen, { hideNativeSplashSafely } from "@/components/StartupLoadingScreen";
 
 // GRO-58 Blend: start loading the bundled Poppins / Open Sans fonts in the background. Never awaited,
 // so the splash screen and first render never wait for fonts; on failure the system font is used.
@@ -71,9 +72,12 @@ function RootLayout() {
     setCrashUser(isAuthenticated ? user : null);
   }, [isAuthenticated, user]);
 
+  // vc16: the native splash is dismissed by the startup loading screen as soon as it lays out (see
+  // StartupLoadingScreen), not after the session bootstrap finishes. Once the session is ready, make
+  // sure it is hidden as well (no-op if it already is).
   useEffect(() => {
     if (isReady) {
-      SplashScreen.hideAsync();
+      hideNativeSplashSafely();
     }
   }, [isReady]);
 
@@ -101,7 +105,9 @@ function RootLayout() {
   }, [isReady, isAuthenticated, user, segments]);
 
   if (!isReady) {
-    return null;
+    // vc16: show a moving, branded loading screen while the session is checked, so launch never looks
+    // frozen on the static splash. Nothing below mounts until the session is ready (unchanged).
+    return <StartupLoadingScreen />;
   }
 
   return (
