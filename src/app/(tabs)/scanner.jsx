@@ -32,7 +32,6 @@ import { BLEND } from "@/constants/brand";
 import { accentColor, headerColor, primaryColor } from "@/theme/brand";
 import { FONT_FAMILY } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
-import { BrandMark } from "@/components/BrandMark";
 
 // v1.1: quantity_on_hand is an int for the caller's vehicle, or null with no vehicle.
 function formatStock(quantity) {
@@ -174,7 +173,6 @@ export default function ScannerScreen() {
             paddingHorizontal: 16,
           }}
         >
-          <BrandMark size={14} style={{ marginBottom: 4 }} />
           <Text style={[{ fontSize: 20, fontWeight: "bold", color: BLEND.onHeader }, heading]}>
             {dsdView === "stock" ? "Truck stock" : DSD_FLOW_TEXT[dsdView].title}
           </Text>
@@ -225,7 +223,6 @@ export default function ScannerScreen() {
               <Scan size={24} color={BLEND.primary} />
             </View>
             <View>
-              <BrandMark size={13} style={{ marginBottom: 2 }} />
               <Text
                 style={[{ fontSize: 20, fontWeight: "bold", color: BLEND.onHeader }, heading]}
               >

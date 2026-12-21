@@ -6,7 +6,6 @@ import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import useBranding from "@/utils/useBranding";
 import { headerColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
-import { BrandMark } from "@/components/BrandMark";
 
 export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
   const insets = useSafeAreaInsets();
@@ -42,7 +41,6 @@ export function JobHeader({ job, formattedTime, isTimerActive, currentTime }) {
           <ArrowLeft size={24} color="#fff" />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <BrandMark size={14} style={{ marginBottom: 4 }} />
           <Text style={[{ fontSize: 18, fontWeight: "bold", color: "#fff" }, heading]}>
             {job.title}
           </Text>

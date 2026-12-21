@@ -286,38 +286,39 @@ describe("API helpers (real createV1Api over a fake transport)", () => {
 
 describe("PlanogramEnforcementSection UX", () => {
   const C = ITEMS[0].itemId, L = ITEMS[1].itemId, W = ITEMS[2].itemId;
-  test("renders header, required badge, rows with name/SKU/Need, 'Tap to count', summary", async () => {
+  test("renders header, required badge, rows with name/SKU/'Set point: M', 'Enter arrival count above', summary", async () => {
     const tree = await renderNode(section(enforcedJob()));
     const t = texts(tree);
     expect(t).toContain("Location Shelf");
     expect(t).toContain("Planogram Required");
     expect(t).toContain("SKU CO-12");
     expect(byId(tree, "planogram-sku-" + L)).toHaveLength(0);
-    expect(texts({ toJSON: () => one(tree, "planogram-need-" + C) })).toBe("Need 5");
+    expect(texts({ toJSON: () => one(tree, "planogram-need-" + C) })).toBe("Set point: 5");
     expect(byId(tree, "planogram-badge-uncounted-" + C)).toHaveLength(1);
-    expect(t).toContain("Tap to count");
+    expect(t).toContain("Enter arrival count above");
+    expect(t).not.toContain("Tap to count");
     expect(texts({ toJSON: () => one(tree, "planogram-summary") })).toBe("0 of 3 items counted · Total to add: 0");
     expect(one(tree, "planogram-count-" + C).props.keyboardType).toBe("number-pad");
     expect(disabledOf(tree, "planogram-save")).toBe(true);
   });
-  test("+ / - steppers, 0 and Full pills, direct input, live Add N / Full · Add 0 badges, summary", async () => {
+  test("+ / - steppers, None (0) and Already full (M) pills, direct input, live restock directives, summary", async () => {
     const tree = await renderNode(section(enforcedJob()));
     await press(tree, "planogram-plus-" + C); // uncounted -> 1
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 4");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 4 more to reach set point of 5");
     await press(tree, "planogram-plus-" + C);
-    expect(texts({ toJSON: () => one(tree, "planogram-need-" + C) })).toBe("Need 5 · On shelf: 2");
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 3");
+    expect(texts({ toJSON: () => one(tree, "planogram-need-" + C) })).toBe("Set point: 5");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 3 more to reach set point of 5");
     await press(tree, "planogram-minus-" + C);
     expect(one(tree, "planogram-count-" + C).props.value).toBe("1");
     await press(tree, "planogram-zero-" + L);
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + L) })).toBe("Add 3");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + L) })).toBe("Add 3 more to reach set point of 3");
     await press(tree, "planogram-full-" + W);
     expect(one(tree, "planogram-count-" + W).props.value).toBe("2");
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-full-" + W) })).toBe("Full · Add 0");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-full-" + W) })).toBe("At set point (2) \u2014 Add 0");
     await type(tree, "planogram-count-" + C, "5");
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-full-" + C) })).toBe("Full · Add 0");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-full-" + C) })).toBe("At set point (5) \u2014 Add 0");
     await type(tree, "planogram-count-" + C, "1");
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 4");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 4 more to reach set point of 5");
     await type(tree, "planogram-count-" + C, "99999999"); // clamped to 1000000
     expect(one(tree, "planogram-count-" + C).props.value).toBe("1000000");
     await type(tree, "planogram-count-" + C, "");
@@ -352,7 +353,7 @@ describe("PlanogramEnforcementSection UX", () => {
     const compliance = { planogramId: "pg-1", items: [{ itemId: C, onShelfCount: 2 }, { itemId: L, onShelfCount: 3 }, { itemId: W, onShelfCount: 2 }] };
     const tree = await renderNode(section(enforcedJob({ planogramCompliance: compliance })));
     expect(one(tree, "planogram-count-" + C).props.value).toBe("2");
-    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 3");
+    expect(texts({ toJSON: () => one(tree, "planogram-badge-add-" + C) })).toBe("Add 3 more to reach set point of 5");
     expect(byId(tree, "planogram-saved-badge")).toHaveLength(1);
     expect(texts({ toJSON: () => one(tree, "planogram-summary") })).toBe("3 of 3 items counted · Total to add: 3");
   });

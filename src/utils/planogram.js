@@ -70,6 +70,28 @@ export function isValidOnShelfCount(v) {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_ON_SHELF_COUNT;
 }
 
+// vc15: shelf/column position label from planogram.items. Trimmed string, or null when null/empty/absent.
+export function positionLabelOf(item) {
+  const v = item?.positionLabel ?? item?.position_label;
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
+// vc15 copy: arrival count -> set point restock instruction.
+export const PLANOGRAM_STEPS_COPY =
+  "Step 1: Count what's on the shelf upon arrival. Step 2: Restock the exact amount shown below to reach the set point.";
+export const ARRIVAL_COUNT_LABEL = "On shelf upon arrival";
+
+export function setPointText(requiredQty) {
+  return "Set point: " + requiredQty;
+}
+
+// Prominent per-row restock directive.
+export function restockDirective(row) {
+  if (!row || !row.isCounted) return "Enter arrival count above";
+  if (row.toAddQty > 0) return "Add " + row.toAddQty + " more to reach set point of " + row.requiredQty;
+  return "At set point (" + row.requiredQty + ") — Add 0";
+}
+
 export function computePlanogramRow(item, onShelfCount) {
   const requiredQty = requiredQtyOf(item);
   const counted = isValidOnShelfCount(onShelfCount);
@@ -78,6 +100,8 @@ export function computePlanogramRow(item, onShelfCount) {
     itemId: item?.itemId !== undefined && item?.itemId !== null ? String(item.itemId) : "",
     name: typeof item?.name === "string" ? item.name : "",
     sku: typeof item?.sku === "string" && item.sku.trim() !== "" ? item.sku : null,
+    // vc15: additive API field (e.g. "Shelf 1, Col A"); null when absent, empty or not a string.
+    positionLabel: positionLabelOf(item),
     requiredQty,
     onShelfCount: counted ? onShelfCount : null,
     toAddQty,

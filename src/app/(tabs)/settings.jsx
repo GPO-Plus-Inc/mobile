@@ -20,7 +20,6 @@ import { useAnyLocationTracking } from "@/utils/locationTrackingStatus";
 import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { headerColor, primaryColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
-import { BrandMark } from "@/components/BrandMark";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -106,7 +105,6 @@ export default function SettingsScreen() {
         }}
       >
         <View style={{ marginTop: 16 }}>
-          <BrandMark size={16} style={{ marginBottom: 6 }} />
           <Text style={[{ fontSize: 24, fontWeight: "bold", color: "#fff" }, heading]}>
             Settings
           </Text>

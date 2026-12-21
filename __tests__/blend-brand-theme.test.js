@@ -162,15 +162,17 @@ describe("PRISM+ brand mark", () => {
     act(() => tree.unmount());
   });
 
-  test("dark headers and the login header show the mark", () => {
+  // vc15: the PRISM+ mark shows once, in the top tab header (src/app/(tabs)/_layout.jsx). The in-screen
+  // subheaders below it (Jobs/Home header, Job header, Settings, Scanner) no longer repeat the mark.
+  test("top tab header and the login header show the mark; in-screen subheaders do not repeat it", () => {
+    expect(read("src/app/(tabs)/_layout.jsx")).toMatch(/<BrandMark/);
     for (const f of [
       "src/components/JobsScreen/Header.jsx",
       "src/components/JobDetail/JobHeader.jsx",
       "src/app/(tabs)/settings.jsx",
       "src/app/(tabs)/scanner.jsx",
-      "src/app/(tabs)/_layout.jsx",
     ]) {
-      expect(read(f)).toMatch(/<BrandMark/);
+      expect(read(f)).not.toMatch(/<BrandMark/);
     }
     const login = read("src/app/sign-in.jsx");
     expect(login).toMatch(/testID="sign-in-header"/);
