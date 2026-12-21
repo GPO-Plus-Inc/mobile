@@ -1,5 +1,4 @@
 import { View, Text, TouchableOpacity } from "react-native";
-import { useState, useEffect } from "react";
 import {
   Clock as ClockIcon,
   Power,
@@ -8,6 +7,16 @@ import {
 } from "lucide-react-native";
 import { FONT_FAMILY } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
+import { useLiveTicker } from "@/hooks/useLiveTicker";
+import {
+  liveHoursWorkedSeconds,
+  liveBreakSeconds,
+  liveLunchSeconds,
+  formatLiveDuration,
+} from "@/utils/liveWorkTimers";
+
+// vc16: steady-width digits so the per-second counters do not jitter horizontally.
+const TIMER_TEXT = { fontVariant: ["tabular-nums"] };
 
 export function DashboardCard({
   isClockedIn,
@@ -20,15 +29,25 @@ export function DashboardCard({
   clockMutation,
   lunchMutation,
   breakMutation,
+  workSession,
+  workSessionFetchedAt,
 }) {
   const heading = useBrandFont(FONT_FAMILY.heading);
   const buttonFont = useBrandFont(FONT_FAMILY.button);
-  const [now, setNow] = useState(new Date());
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  // vc16: one shared 1 s ticker drives the wall clock, Hours Today, Lunch and Break, so they stay in sync.
+  // It pauses while the screen is blurred or the app is in the background and re-syncs on return.
+  const { now: nowMs } = useLiveTicker();
+  const now = new Date(nowMs);
+  const sessionReady = !!workSession && Number(workSessionFetchedAt) > 0;
+  const hoursText = sessionReady
+    ? formatLiveDuration(liveHoursWorkedSeconds(workSession, workSessionFetchedAt, nowMs))
+    : timeToday;
+  const lunchText = sessionReady
+    ? formatLiveDuration(liveLunchSeconds(workSession, workSessionFetchedAt, nowMs))
+    : lunchToday;
+  const breakText = sessionReady
+    ? formatLiveDuration(liveBreakSeconds(workSession, workSessionFetchedAt, nowMs))
+    : restToday;
 
   return (
     // Move card down below the header instead of overlapping it
@@ -106,40 +125,40 @@ export function DashboardCard({
           <View>
             <Text style={{ fontSize: 12, color: "#6B7280" }}>Hours Today</Text>
             <Text
-              style={{
+              style={[{
                 fontSize: 18,
                 fontWeight: "800",
                 color: "#111827",
                 marginTop: 2,
-              }}
+              }, TIMER_TEXT]}
             >
-              {timeToday}
+              {hoursText}
             </Text>
           </View>
           <View>
             <Text style={{ fontSize: 12, color: "#6B7280" }}>Lunch</Text>
             <Text
-              style={{
+              style={[{
                 fontSize: 18,
                 fontWeight: "800",
                 color: "#111827",
                 marginTop: 2,
-              }}
+              }, TIMER_TEXT]}
             >
-              {lunchToday}
+              {lunchText}
             </Text>
           </View>
           <View>
             <Text style={{ fontSize: 12, color: "#6B7280" }}>Break</Text>
             <Text
-              style={{
+              style={[{
                 fontSize: 18,
                 fontWeight: "800",
                 color: "#111827",
                 marginTop: 2,
-              }}
+              }, TIMER_TEXT]}
             >
-              {restToday}
+              {breakText}
             </Text>
           </View>
           <View>

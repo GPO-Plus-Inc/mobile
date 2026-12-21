@@ -36,8 +36,10 @@ export function ActionButtons({
         left: 0,
         right: 0,
         backgroundColor: "#fff",
-        paddingTop: 16,
-        paddingBottom: insets.bottom + 16,
+        // vc16: tighter action bar; the safe-area bottom inset is kept so nothing sits under the
+        // Android navigation bar.
+        paddingTop: 8,
+        paddingBottom: insets.bottom + 8,
         paddingHorizontal: 16,
         borderTopWidth: 1,
         borderTopColor: "#E5E7EB",
