@@ -415,11 +415,12 @@ describe("item 1: Blend brand and PRISM+ mark intact", () => {
     expect(BLEND.teal).toBe("#38A69A");
   });
 
-  test("dark tab header, login header and job header carry the PRISM+ mark", () => {
+  // vc15: job header no longer repeats the mark; the top tab header (breadcrumb title) carries it once.
+  test("dark tab header and login header carry the PRISM+ mark; job subheader does not repeat it", () => {
     const layout = read("src/app/(tabs)/_layout.jsx");
     expect(layout).toContain("<BrandMark size={20} />");
     expect(read("src/app/sign-in.jsx")).toContain("<BrandMark size={32} />");
-    expect(read("src/components/JobDetail/JobHeader.jsx")).toMatch(/<BrandMark/);
+    expect(read("src/components/JobDetail/JobHeader.jsx")).not.toMatch(/<BrandMark/);
     const app = JSON.parse(read("app.json")).expo;
     expect(JSON.stringify(app.plugins)).toContain("splash-icon.png");
   });

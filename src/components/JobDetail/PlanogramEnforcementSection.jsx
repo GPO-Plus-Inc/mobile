@@ -2,6 +2,9 @@
 // Shown on Job Detail right after the Before Photos when the job's planogramEnforcement.enforced is true
 // and the planogram has items (data-driven, no role check). One row per planogram item: - / + steppers,
 // direct keypad entry, quick "0" and "Full" pills, and live "Add N" / "Full · Add 0" feedback.
+// vc15: reworded as an arrival count -> set point restock workflow: two-step helper copy, shelf/column
+// position (item.positionLabel), "Set point: M", a visible "On shelf upon arrival" input label, quick
+// buttons "None (0)" / "Already full (M)", and a bold restock directive banner on every row.
 import {
   View,
   Text,
@@ -12,20 +15,26 @@ import {
 import { ClipboardList, CheckCircle2 } from "lucide-react-native";
 import { BLEND, RADIUS } from "@/constants/brand";
 import { usePlanogramEnforcement } from "@/hooks/usePlanogramEnforcement";
-import { computePlanogramRow } from "@/utils/planogram";
+import {
+  ARRIVAL_COUNT_LABEL,
+  PLANOGRAM_STEPS_COPY,
+  computePlanogramRow,
+  restockDirective,
+  setPointText,
+} from "@/utils/planogram";
 
 export const BEFORE_PHOTO_REQUIRED_NOTICE = "Take the Before Photo above to begin counting shelf inventory";
 
 const STEP = 48;
 
-function Pill({ testID, label, onPress, disabled, active }) {
+function Pill({ testID, label, onPress, disabled, active, accessibilityLabel }) {
   return (
     <TouchableOpacity
       testID={testID}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={label === "Full" ? "Set shelf full" : "Set shelf count to 0"}
+      accessibilityLabel={accessibilityLabel || label}
       accessibilityState={{ disabled: !!disabled, selected: !!active }}
       style={{
         minWidth: STEP,
@@ -71,6 +80,36 @@ function StepButton({ testID, sign, onPress, disabled, label }) {
   );
 }
 
+function RestockDirective({ row, id }) {
+  const tone = !row.isCounted
+    ? { bg: "#F3F4F6", border: BLEND.border, fg: BLEND.textMuted }
+    : row.isFull
+      ? { bg: "#DCFCE7", border: "#86EFAC", fg: "#15803D" }
+      : { bg: "#FEF2F2", border: BLEND.alert, fg: BLEND.alert };
+  const state = !row.isCounted ? "uncounted" : row.isFull ? "full" : "add";
+  return (
+    <View
+      testID={"planogram-directive-" + id}
+      style={{
+        marginTop: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+        borderRadius: RADIUS.control,
+        borderWidth: 1,
+        borderColor: tone.border,
+        backgroundColor: tone.bg,
+      }}
+    >
+      <Text
+        testID={"planogram-badge-" + state + "-" + id}
+        style={{ fontSize: 16, fontWeight: "800", color: tone.fg }}
+      >
+        {restockDirective(row)}
+      </Text>
+    </View>
+  );
+}
+
 function PlanogramRow({ item, count, editable, actions }) {
   const row = computePlanogramRow(item, count);
   const id = row.itemId;
@@ -83,47 +122,30 @@ function PlanogramRow({ item, count, editable, actions }) {
         borderTopColor: BLEND.border,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between" }}>
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={{ fontSize: 15, fontWeight: "600", color: BLEND.text }} numberOfLines={2}>
-            {row.name || "Item"}
+      <Text style={{ fontSize: 15, fontWeight: "600", color: BLEND.text }} numberOfLines={2}>
+        {row.name || "Item"}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginTop: 2 }}>
+        {row.positionLabel ? (
+          <Text testID={"planogram-position-" + id} style={{ fontSize: 12, fontWeight: "600", color: BLEND.teal, marginRight: 10 }}>
+            {row.positionLabel}
           </Text>
-          {row.sku ? (
-            <Text testID={"planogram-sku-" + id} style={{ fontSize: 12, color: BLEND.textMuted, marginTop: 2 }}>
-              SKU {row.sku}
-            </Text>
-          ) : null}
-          <Text testID={"planogram-need-" + id} style={{ fontSize: 13, color: BLEND.textSecondary, marginTop: 2 }}>
-            {row.isCounted
-              ? "Need " + row.requiredQty + " · On shelf: " + row.onShelfCount
-              : "Need " + row.requiredQty}
+        ) : null}
+        {row.sku ? (
+          <Text testID={"planogram-sku-" + id} style={{ fontSize: 12, color: BLEND.textMuted, marginRight: 10 }}>
+            SKU {row.sku}
           </Text>
-        </View>
-        {!row.isCounted ? (
-          <View
-            testID={"planogram-badge-uncounted-" + id}
-            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: "#F3F4F6" }}
-          >
-            <Text style={{ fontSize: 12, fontWeight: "600", color: BLEND.textMuted }}>Tap to count</Text>
-          </View>
-        ) : row.isFull ? (
-          <View
-            testID={"planogram-badge-full-" + id}
-            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: "#DCFCE7" }}
-          >
-            <Text style={{ fontSize: 14, fontWeight: "700", color: "#15803D" }}>Full · Add 0</Text>
-          </View>
-        ) : (
-          <View
-            testID={"planogram-badge-add-" + id}
-            style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: BLEND.alert }}
-          >
-            <Text style={{ fontSize: 15, fontWeight: "800", color: "#FFFFFF" }}>{"Add " + row.toAddQty}</Text>
-          </View>
-        )}
+        ) : null}
+        <Text testID={"planogram-need-" + id} style={{ fontSize: 13, fontWeight: "600", color: BLEND.textSecondary }}>
+          {setPointText(row.requiredQty)}
+        </Text>
       </View>
 
-      <View style={{ flexDirection: "row", alignItems: "center", marginTop: 10 }}>
+      <Text testID={"planogram-arrival-label-" + id} style={{ fontSize: 13, fontWeight: "700", color: BLEND.text, marginTop: 10, marginBottom: 6 }}>
+        {ARRIVAL_COUNT_LABEL}
+      </Text>
+
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", rowGap: 8 }}>
         <StepButton
           testID={"planogram-minus-" + id}
           sign="−"
@@ -141,7 +163,7 @@ function PlanogramRow({ item, count, editable, actions }) {
           maxLength={7}
           placeholder="–"
           placeholderTextColor={BLEND.textMuted}
-          accessibilityLabel={"On shelf count for " + (row.name || "item")}
+          accessibilityLabel={ARRIVAL_COUNT_LABEL + " for " + (row.name || "item")}
           selectTextOnFocus
           style={{
             width: 72,
@@ -165,10 +187,12 @@ function PlanogramRow({ item, count, editable, actions }) {
           onPress={() => actions.increment(id)}
         />
         <View style={{ flex: 1 }} />
-        <Pill testID={"planogram-zero-" + id} label="0" disabled={!editable} active={row.isCounted && row.onShelfCount === 0} onPress={() => actions.setZero(id)} />
+        <Pill testID={"planogram-zero-" + id} label="None (0)" accessibilityLabel={"None, 0 on shelf upon arrival for " + (row.name || "item")} disabled={!editable} active={row.isCounted && row.onShelfCount === 0} onPress={() => actions.setZero(id)} />
         <View style={{ width: 8 }} />
-        <Pill testID={"planogram-full-" + id} label="Full" disabled={!editable} active={row.isFull} onPress={() => actions.setFull(id)} />
+        <Pill testID={"planogram-full-" + id} label={"Already full (" + row.requiredQty + ")"} accessibilityLabel={"Already full, " + row.requiredQty + " on shelf upon arrival for " + (row.name || "item")} disabled={!editable} active={row.isFull} onPress={() => actions.setFull(id)} />
       </View>
+
+      <RestockDirective row={row} id={id} />
     </View>
   );
 }
@@ -215,6 +239,10 @@ export function PlanogramEnforcementSection({
             <Text style={{ fontSize: 11, fontWeight: "700", color: "#15803D", marginLeft: 3 }}>Saved</Text>
           </View>
         ) : null}
+      </View>
+
+      <View testID="planogram-steps-copy" style={{ marginTop: 10, padding: 10, borderRadius: RADIUS.control, backgroundColor: BLEND.primaryTint, borderWidth: 1, borderColor: BLEND.primaryTintBorder }}>
+        <Text style={{ fontSize: 14, fontWeight: "600", color: BLEND.text, lineHeight: 20 }}>{PLANOGRAM_STEPS_COPY}</Text>
       </View>
 
       {waitingForBefore ? (

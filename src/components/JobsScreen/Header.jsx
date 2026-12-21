@@ -3,7 +3,6 @@ import useBranding from "@/utils/useBranding";
 import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { headerColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
-import { BrandMark } from "@/components/BrandMark";
 
 export function Header({ userName, insets }) {
   // GRO-58 Blend: dark #1F2937 header (org header_color still wins) with the PRISM+ mark.
@@ -20,7 +19,6 @@ export function Header({ userName, insets }) {
       }}
     >
       <View style={{ marginTop: 16 }}>
-        <BrandMark size={18} />
         <Text style={[{ fontSize: 12, color: BLEND.onHeaderMuted, marginTop: 10 }, body]}>Welcome back</Text>
         <Text
           style={[{
