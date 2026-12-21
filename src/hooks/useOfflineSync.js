@@ -54,6 +54,7 @@ import {
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
 import { recordPhotoQueueOutcomes } from "@/utils/photoQueueOutcomes";
+import { deleteStagedPhotoFiles } from "@/hooks/usePhotoCapture";
 
 
 
@@ -454,12 +455,27 @@ export function useOfflineSync() {
       }
       // vc16: remember which queued photos uploaded / were refused, for the job screen thumbnails.
       recordPhotoQueueOutcomes(done, dropped);
+      // QA PR #85 M-2: vc16 sends every photo through the queue, so once a queued photo uploaded
+      // (done) or was dropped for good (refused, gave up, signed out, owner mismatch) its staged
+      // JPEG is no longer needed. Delete it after the queue below no longer references it.
+      const finishedPhotoUris = [...done, ...dropped]
+        .map((entry) => (entry && entry.op ? entry.op : entry))
+        .filter((op) => op && op.type === "photo_upload" && op.data && typeof op.data.uri === "string")
+        .map((op) => op.data.uri);
       if (done.some(({ op }) => op?.type === "signature_upload" || op?.type === "photo_upload")) {
         notifyServerRefresh({ reason: "replay" });
       }
       if (isLocalWipeInProgress() || epoch !== getSessionEpoch()) return;
       // signedOut discards the queue (as before); otherwise merge: ops queued during the replay stay.
       await mutateOps((cur) => (signedOut ? [] : mergeAfterReplay(cur, snapshot, remaining)));
+      if (finishedPhotoUris.length > 0) {
+        // Only app-owned files inside the cache / document directory, and never a file another
+        // stored op still references (deleteStagedPhotoFiles). Photos still queued (retryable
+        // failures) are in `remaining`, not here, so their files stay. Best-effort: never breaks sync.
+        try {
+          await deleteStagedPhotoFiles(finishedPhotoUris);
+        } catch {}
+      }
       // QA #61 L-1: a parked activity note is reported once, when it is given up (ACTIVITY_NOTE_NOT_SENT in dropped).
       void parked;
       const issues = issuesFromDropped(dropped, session);

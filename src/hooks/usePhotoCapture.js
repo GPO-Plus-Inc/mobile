@@ -36,6 +36,29 @@ try {
 } catch {
   photoQueueStore = null;
 }
+// QA PR #85 L-1: restored queued thumbnails are filtered by owner too. Loaded at module load.
+let photoQueueOwners = null;
+let photoAuthStore = null;
+try {
+  photoQueueOwners = require("@/api/offlineQueue");
+  photoAuthStore = require("@/utils/auth/store").useAuthStore;
+} catch {
+  photoQueueOwners = null;
+  photoAuthStore = null;
+}
+
+// Same owner rule as replay: an op is shown only when its owner matches the signed-in user (user,
+// org and origin). If the owner modules are unavailable, nothing is restored (fail closed).
+function queuedPhotoOwnedByCurrentUser(op) {
+  try {
+    if (!photoQueueOwners || !photoAuthStore || typeof photoQueueOwners.ownerMatches !== "function") return false;
+    const session = photoQueueOwners.ownerFromProfile(photoAuthStore.getState()?.user);
+    if (!session) return false;
+    return photoQueueOwners.ownerMatches(op && op.owner, session);
+  } catch {
+    return false;
+  }
+}
 
 let stagedPhotoAsyncStorage = null;
 try {
@@ -247,7 +270,12 @@ export function usePhotoCapture(job, fetchJobDetail, offline = {}) {
     const reconcile = async (ops) => {
       const list = Array.isArray(ops) ? ops : [];
       const mine = list.filter(
-        (op) => op && op.type === "photo_upload" && op.data && String(op.data.jobId) === String(jobKey),
+        (op) =>
+          op &&
+          op.type === "photo_upload" &&
+          op.data &&
+          String(op.data.jobId) === String(jobKey) &&
+          queuedPhotoOwnedByCurrentUser(op),
       );
       const present = new Set(mine.map((op) => String(op.id)));
       const current = stagedRef.current.jobKey === jobKey ? stagedRef.current.items : [];

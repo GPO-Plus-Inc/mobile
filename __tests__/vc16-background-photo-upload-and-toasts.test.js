@@ -25,6 +25,7 @@ import { v1 } from "../src/api/v1";
 import { mutateStoredOps, __resetQueueStoreForTests } from "../src/api/offlineQueueStore";
 import { recordPhotoQueueOutcomes, __resetPhotoQueueOutcomesForTests } from "../src/utils/photoQueueOutcomes";
 import { usePhotoCapture } from "../src/hooks/usePhotoCapture";
+import { useAuthStore } from "../src/utils/auth/store";
 import { useSignatureCapture } from "../src/hooks/useSignatureCapture";
 import { PhotoSection } from "../src/components/JobDetail/PhotoSection";
 import { ToastHost } from "../src/components/Toast";
@@ -229,9 +230,11 @@ describe("vc16 Feature 1: local-first background photo upload", () => {
   });
 
   test("reopening a job restores queued photos of that job as Syncing... thumbnails", async () => {
+    // QA PR #85 L-1: restored thumbnails are also filtered by owner.
+    useAuthStore.setState({ isReady: true, isAuthenticated: true, user: { id: "uA", organizationId: "org1" } });
     await AsyncStorage.setItem(QUEUE_KEY, JSON.stringify([
-      { id: "old1", type: "photo_upload", data: { jobId: "j1", uri: "file:///q-before.jpg", purpose: "before" } },
-      { id: "old2", type: "photo_upload", data: { jobId: "other", uri: "file:///q-other.jpg", purpose: "after" } },
+      { id: "old1", type: "photo_upload", owner: { user_id: "uA", org_id: "org1" }, data: { jobId: "j1", uri: "file:///q-before.jpg", purpose: "before" } },
+      { id: "old2", type: "photo_upload", owner: { user_id: "uA", org_id: "org1" }, data: { jobId: "other", uri: "file:///q-other.jpg", purpose: "after" } },
     ]));
     const h = mountHook(() =>
       usePhotoCapture({ id: "j1", status: "in_progress" }, jest.fn(async () => {}), { isOnline: false, queuePhotoUpload: jest.fn() }),
