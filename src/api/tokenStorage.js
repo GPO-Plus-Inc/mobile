@@ -73,6 +73,16 @@ function createSecureStoreAdapter(store = SecureStore, { extraWipeKeys = [] } = 
           if (!firstError) firstError = error;
         }
       }
+      // vc19: the cached startup profile goes with the tokens (sign-out, forced sign-out, deletion).
+      // Best-effort; only for the real SecureStore (tests may inject a fake store).
+      if (store === SecureStore) {
+        try {
+          const { clearCachedProfile } = require("./profileCache");
+          await clearCachedProfile({ allEnvironments });
+        } catch {
+          // best-effort
+        }
+      }
       if (firstError) throw firstError;
     },
     async hasRefreshToken() {

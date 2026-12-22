@@ -132,6 +132,115 @@ function getRawFetch(fetchImpl) {
   return fetchImpl || defaultFetch;
 }
 
+// vc19 startup hang fix. request() used to call fetch with no timeout unless the caller passed an
+// AbortSignal. Calls made straight through apiClient.request (startup GET /v1/me) or straight through
+// fetch (POST /v1/auth/refresh) had none, so a stalled mobile socket could hold the
+// "Checking session..." screen for as long as the OS kept the connection open.
+// Default timeout for requests that carry no signal of their own. Callers that pass a signal
+// (v1.call, fetchWithAuth) keep their own timeout unchanged.
+export const DEFAULT_REQUEST_TIMEOUT_MS = 20000;
+// Per-request cap for the startup session check (/v1/me and the refresh it may trigger).
+export const STARTUP_REQUEST_TIMEOUT_MS = 10000;
+// Refresh the access token before /v1/me when it expires within this window.
+export const PROACTIVE_REFRESH_SKEW_MS = 30000;
+
+export class RequestTimeoutError extends Error {
+  constructor(timeoutMs) {
+    super(`Request timed out after ${timeoutMs}ms`);
+    this.name = "RequestTimeoutError";
+    this.code = "REQUEST_TIMEOUT";
+    this.timedOut = true;
+  }
+}
+
+// Runs fetchFn with a timeout. Resolves/rejects with the fetch result, or rejects with
+// RequestTimeoutError. Always clears its timer (and unrefs it where supported) so no handle leaks.
+function fetchWithTimeout(fetchFn, url, init, timeoutMs) {
+  if (!(timeoutMs > 0) || typeof AbortController !== "function") {
+    return fetchFn(url, init);
+  }
+  const controller = new AbortController();
+  const callerSignal = init && init.signal;
+  let onCallerAbort = null;
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else if (typeof callerSignal.addEventListener === "function") {
+      onCallerAbort = () => controller.abort();
+      callerSignal.addEventListener("abort", onCallerAbort);
+    }
+  }
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      reject(new RequestTimeoutError(timeoutMs));
+    }, timeoutMs);
+    timer?.unref?.();
+  });
+  const pending = Promise.resolve().then(() => fetchFn(url, { ...init, signal: controller.signal }));
+  // If the timeout wins, a later rejection from the aborted fetch must not be unhandled.
+  pending.catch(() => {});
+  return Promise.race([pending, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+    if (onCallerAbort && typeof callerSignal.removeEventListener === "function") {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  });
+}
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function decodeBase64UrlToString(input) {
+  const clean = String(input).replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  if (!/^[A-Za-z0-9+/]*$/.test(clean) || clean.length % 4 === 1) return null;
+  const bytes = [];
+  let buffer = 0;
+  let bits = 0;
+  for (const ch of clean) {
+    buffer = (buffer << 6) | B64.indexOf(ch);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >> bits) & 0xff);
+    }
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+  } catch {
+    return null;
+  }
+}
+
+// Reads the exp claim (seconds) of a JWT access token, in ms. Returns null for opaque or malformed
+// tokens, so callers fall back to the existing 401 -> refresh -> retry path. Never throws.
+export function readJwtExpiryMs(token) {
+  try {
+    if (typeof token !== "string") return null;
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+    const json = decodeBase64UrlToString(parts[1]);
+    if (!json) return null;
+    const payload = JSON.parse(json);
+    const exp = payload && typeof payload === "object" ? payload.exp : undefined;
+    if (typeof exp !== "number" || !Number.isFinite(exp)) return null;
+    return exp * 1000;
+  } catch {
+    return null;
+  }
+}
+
+function apiOriginOf(getBaseUrl) {
+  try {
+    const base = getBaseUrl();
+    return base ? new URL(String(base)).origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createApiClient({
   fetchImpl,
   storage = defaultTokenStorage,
@@ -140,9 +249,14 @@ export function createApiClient({
   // F2: clears cached jobs and the offline queue on sign-out. Defaults to the real
   // cleanup; tests inject a fake. Never allowed to block or fail a sign-out.
   clearUserData,
+  // vc19: the startup profile cache lives in SecureStore next to the tokens. Enabled for the real
+  // token storage; tests that inject a storage fake opt in explicitly.
+  profileCacheEnabled = storage === defaultTokenStorage,
 } = {}) {
   let refreshInFlight = null;
   let signedOut = false;
+  // Timeout applied to POST /v1/auth/refresh. Lowered only while a startup session check runs.
+  let refreshTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS;
   const forcedSignOutListeners = new Set();
 
   if (typeof onForcedSignOut === "function") {
@@ -328,11 +442,16 @@ export function createApiClient({
         "Content-Type": "application/json",
         "Idempotency-Key": newIdempotencyKey(),
       });
-      const response = await fetchFn(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
+      const response = await fetchWithTimeout(
+        fetchFn,
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        },
+        refreshTimeoutMs,
+      );
       if (response.status === 401) {
         // Reuse of a rotated refresh token revokes the session family.
         await forceSignOut();
@@ -403,17 +522,13 @@ export function createApiClient({
     };
   }
 
-  async function loadSession() {
-    const meResponse = await request("/v1/me", { method: "GET" });
-    if (!meResponse.ok) {
-      throw new Error(`Failed to load profile (${meResponse.status})`);
-    }
-    const mePayload = await meResponse.json();
-    const profile = parseProfile(mePayload);
-
+  async function fetchBootstrapFlags(timeoutMs) {
     let flags = {};
     try {
-      const bootstrapResponse = await request("/v1/bootstrap", { method: "GET" });
+      const bootstrapResponse = await request(
+        "/v1/bootstrap",
+        timeoutMs ? { method: "GET", timeoutMs } : { method: "GET" },
+      );
       if (bootstrapResponse.ok) {
         const bootstrapPayload = await bootstrapResponse.json();
         flags = parseFeatureFlags(bootstrapPayload);
@@ -425,7 +540,108 @@ export function createApiClient({
       // Flags default to off so DSD UI stays hidden until bootstrap succeeds.
       flags = {};
     }
+    return flags;
+  }
+
+  // vc19: if the stored access token is a JWT whose exp has passed (or is within the skew) and a
+  // refresh token exists, refresh once BEFORE /v1/me instead of paying a wasted 401 round trip.
+  // Opaque or malformed tokens skip this and keep the existing 401 path. A refresh rejected with
+  // 401 still forces sign-out inside refreshSession; any other refresh failure falls through to
+  // /v1/me, which handles it as before.
+  async function refreshIfAccessTokenExpired() {
+    let accessToken = null;
+    let refreshToken = null;
+    try {
+      accessToken = await storage.getAccessToken();
+      refreshToken = await storage.getRefreshToken();
+    } catch {
+      return;
+    }
+    if (!refreshToken) return;
+    const expMs = readJwtExpiryMs(accessToken);
+    if (accessToken && (expMs == null || expMs - PROACTIVE_REFRESH_SKEW_MS > Date.now())) return;
+    try {
+      await refreshSession();
+    } catch (error) {
+      if (error instanceof AuthRequiredError) throw error;
+      // Network / 5xx / timeout: continue to /v1/me.
+    }
+  }
+
+  async function cacheProfile(profile) {
+    try {
+      if (!profileCacheEnabled) return;
+      const { saveCachedProfile } = require("./profileCache");
+      const { isStaffRole } = require("@/utils/staffAccess");
+      await saveCachedProfile(profile, apiOriginOf(getBaseUrl), { isStaffRole });
+    } catch {
+      // cache is an optimization only
+    }
+  }
+
+  // options (all optional, used by startup):
+  //   deferBootstrap: start /v1/bootstrap without waiting for it; resolves with flags {} and
+  //     flagsPromise (never rejects; rejects-as-auth is delivered through forced sign-out).
+  //   startup: proactive refresh of an expired access token, the shorter startup request timeout,
+  //     and refresh the cached profile after /v1/me succeeds.
+  async function loadSession({ deferBootstrap = false, startup = false } = {}) {
+    const previousRefreshTimeout = refreshTimeoutMs;
+    if (startup) {
+      refreshTimeoutMs = STARTUP_REQUEST_TIMEOUT_MS;
+      try {
+        await refreshIfAccessTokenExpired();
+      } catch (error) {
+        refreshTimeoutMs = previousRefreshTimeout;
+        throw error;
+      }
+    }
+    let meResponse;
+    try {
+      meResponse = await request(
+        "/v1/me",
+        startup ? { method: "GET", timeoutMs: STARTUP_REQUEST_TIMEOUT_MS } : { method: "GET" },
+      );
+    } finally {
+      refreshTimeoutMs = previousRefreshTimeout;
+    }
+    if (!meResponse.ok) {
+      throw new Error(`Failed to load profile (${meResponse.status})`);
+    }
+    const mePayload = await meResponse.json();
+    const profile = parseProfile(mePayload);
+    // Remember the verified profile (staff only) for the startup fallback on the next launch.
+    await cacheProfile(profile);
+
+    if (deferBootstrap) {
+      const flagsPromise = fetchBootstrapFlags(startup ? STARTUP_REQUEST_TIMEOUT_MS : undefined).catch(
+        (error) => {
+          if (error instanceof AuthRequiredError) {
+            // request()/refresh already ran forceSignOut and notified listeners.
+            return {};
+          }
+          return {};
+        },
+      );
+      return { profile, flags: {}, flagsPromise };
+    }
+
+    const flags = await fetchBootstrapFlags();
     return { profile, flags };
+  }
+
+  // Startup helper: the cached staff profile for the active origin, only while a refresh token
+  // exists on this device. Returns null otherwise (never bypasses auth).
+  async function getCachedStartupProfile() {
+    try {
+      if (signedOut || !profileCacheEnabled) return null;
+      const refreshToken = await storage.getRefreshToken();
+      if (!refreshToken) return null;
+      const { readCachedProfile } = require("./profileCache");
+      const { isStaffRole } = require("@/utils/staffAccess");
+      return await readCachedProfile(apiOriginOf(getBaseUrl), { isStaffRole });
+    } catch {
+      return null;
+    }
   }
 
   async function logout() {
@@ -440,6 +656,19 @@ export function createApiClient({
 
   async function request(path, init = {}) {
     const fetchFn = getRawFetch(fetchImpl);
+    // timeoutMs is ours, not a fetch option. Default applies only when the caller passed no signal.
+    const { timeoutMs, ...restInit } = init;
+    init = restInit;
+    const effectiveTimeout =
+      timeoutMs === 0
+        ? 0
+        : typeof timeoutMs === "number" && timeoutMs > 0
+          ? timeoutMs
+          : init.signal
+            ? 0
+            : DEFAULT_REQUEST_TIMEOUT_MS;
+    const doFetch = (u, i) =>
+      effectiveTimeout > 0 ? fetchWithTimeout(fetchFn, u, i, effectiveTimeout) : fetchFn(u, i);
     const url = resolveApiUrl(path, getBaseUrl());
     const skipAuth = isAuthPath(url);
 
@@ -452,7 +681,7 @@ export function createApiClient({
         ? null
         : bearerForUrl(accessToken, url, getBaseUrl(), path);
       const headers = mergeHeaders(fetchInit.headers, token);
-      return fetchFn(url, { ...fetchInit, headers });
+      return doFetch(url, { ...fetchInit, headers });
     };
 
     if (skipAuth) {
@@ -492,6 +721,7 @@ export function createApiClient({
     logout,
     request,
     loadSession,
+    getCachedStartupProfile,
     refreshSession,
     forceSignOut,
     probeRefresh,
