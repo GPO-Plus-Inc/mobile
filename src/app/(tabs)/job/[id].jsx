@@ -390,6 +390,20 @@ export default function JobDetailScreen() {
     });
   }, [job, checklist, updateJobStatus, me?.id, me?.role, user?.id, caps.completeJob, caps.startPauseJob]);
 
+  // vc18 (Bryan): "Finish Job" on a completed job closes the job page and goes straight to the Home
+  // tab. "/(tabs)/home" is the app's Home route (the root index redirects staff there, and "index"
+  // is the Jobs tab). navigate switches the tab navigator to Home; the job screen blurs, which
+  // resets the vc17 working-job header flag and the job breadcrumb. No API call.
+  const handleFinishJob = useCallback(() => {
+    router.navigate("/(tabs)/home");
+  }, []);
+
+  // vc18: the sticky bar is taller (Finish Job above Restart Job) only in the completed state where
+  // Restart Job is offered; the scroll content then needs the larger bottom clearance.
+  const showFinishJobClearance =
+    normalizeJobStatus(job?.status) === "completed" &&
+    statusActions.some((a) => a.label === "Restart Job");
+
   const handleAddInventory = () => {
     // vc14: enforced planogram jobs have no freeform inventory selection.
     if (planogramEnforced) return;
@@ -600,6 +614,8 @@ export default function JobDetailScreen() {
           // vc17: clears the sticky action bar (8 + >=44 button + 8 + 1 border, ~61px). The bottom
           // safe-area inset is handled by the tab bar below, so it is not added here.
           paddingBottom: 72,
+          // vc18: the completed state stacks Finish Job above Restart Job (~113px bar); clear it.
+          ...(showFinishJobClearance ? { paddingBottom: 124 } : null),
         }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
@@ -755,6 +771,7 @@ export default function JobDetailScreen() {
       <ActionButtons
         statusActions={statusActions}
         updating={updating}
+        onFinishJob={handleFinishJob}
         onNotifyOnTheWay={
           caps.notifyOnWay && notifyOnWayEnabled()
             ? handleOpenOnTheWayModal
