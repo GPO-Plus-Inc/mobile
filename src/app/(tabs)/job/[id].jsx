@@ -49,6 +49,7 @@ import { usePendingStatusLabel } from "@/hooks/usePendingStatusActions";
 import { SendDocumentSection } from "@/components/JobDetail/SendDocumentSection";
 import { SendDocumentModal } from "@/components/JobDetail/SendDocumentModal";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { refreshJobsLists } from "@/utils/jobsListSync";
 import PlanogramSection, { canEditPlanogram } from "@/components/JobDetail/PlanogramSection";
 import PlanogramEnforcementSection from "@/components/JobDetail/PlanogramEnforcementSection";
 import { isPlanogramEnforced } from "@/utils/planogram";
@@ -423,9 +424,12 @@ export default function JobDetailScreen() {
   // tab. "/(tabs)/home" is the app's Home route (the root index redirects staff there, and "index"
   // is the Jobs tab). navigate switches the tab navigator to Home; the job screen blurs, which
   // resets the vc17 working-job header flag and the job breadcrumb. No API call.
+  // vc20: before leaving, refresh the jobs lists (a read only: GET /v1/jobs) so Home's "Next Job"
+  // card and the Jobs tab are current when Home appears. Still no status change or other write.
   const handleFinishJob = useCallback(() => {
+    refreshJobsLists(queryClient);
     router.navigate("/(tabs)/home");
-  }, []);
+  }, [queryClient]);
 
   // vc18: the sticky bar is taller (Finish Job above Restart Job) only in the completed state where
   // Restart Job is offered; the scroll content then needs the larger bottom clearance.

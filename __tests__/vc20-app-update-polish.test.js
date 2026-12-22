@@ -1,3 +1,4 @@
+jest.setTimeout(20000); // QA L-1: cold-cache runs of this suite can exceed the 5s default
 /**
  * @jest-environment jsdom
  */
