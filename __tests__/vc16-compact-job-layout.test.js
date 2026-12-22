@@ -41,13 +41,17 @@ afterEach(() => {
 const job = { title: "Restock cooler", client_name: "Northwind Foods" };
 
 describe("JobHeader compact layout", () => {
-  test("keeps the safe-area top inset and trims the extra space above the job title", () => {
+  // vc17: the top inset moved to "only while the top PRISM+ bar is hidden" (job being worked);
+  // see __tests__/vc17-job-detail-layout-gaps.test.js for both states.
+  test("adds no top inset while the top PRISM+ bar is visible and trims the extra space above the job title", () => {
     const root = mount(React.createElement(JobHeader, { job, formattedTime: "12:34", isTimerActive: true, currentTime: new Date() }));
     const s = flat(root.props.style);
-    expect(s.paddingTop).toBe(37);
+    expect(s.paddingTop).toBeLessThanOrEqual(8);
+    const hidden = mount(React.createElement(JobHeader, { job, formattedTime: "12:34", isTimerActive: true, currentTime: new Date(), topHeaderHidden: true }));
+    expect(flat(hidden.props.style).paddingTop).toBe(37 + 4);
     expect(s.paddingBottom).toBeLessThanOrEqual(8);
     const titleRow = root.children.find((c) => c.type === "View" && flat(c.props.style).flexDirection === "row");
-    expect(flat(titleRow.props.style).marginTop).toBeLessThanOrEqual(6);
+    expect(flat(titleRow.props.style).marginTop ?? 0).toBeLessThanOrEqual(6);
   });
 
   test("current-time / job-time panel is compact", () => {
@@ -56,11 +60,11 @@ describe("JobHeader compact layout", () => {
     const s = flat(panel.props.style);
     expect(s.marginTop).toBeLessThanOrEqual(8);
     expect(s.paddingVertical ?? s.padding).toBeLessThanOrEqual(8);
-    const rows = panel.children.filter((c) => c && c.type === "View");
-    const currentTimeRow = rows[0];
-    expect(flat(currentTimeRow.props.style).marginBottom).toBeLessThanOrEqual(6);
-    const jobTimeRow = rows[1];
-    expect(flat(jobTimeRow.props.style).paddingVertical).toBeLessThanOrEqual(6);
+    // vc17: the two-row Current Time / JOB TIME panel is now one horizontal strip.
+    expect(s.flexDirection).toBe("row");
+    expect(s.paddingVertical).toBeLessThanOrEqual(6);
+    const texts = tree.root.findAll((n) => n.type === "Text").map((n) => n.children.join(""));
+    expect(texts).not.toContain("Current Time");
     const timerText = tree.root.findAll((n) => n.type === "Text").find((n) => n.children.join("") === "12:34");
     const ts = flat(timerText.props.style);
     expect(ts.fontSize).toBeLessThanOrEqual(20);
@@ -83,11 +87,13 @@ describe("ActionButtons compact footer", () => {
     { label: "Complete Job", action: jest.fn(), color: "#287A71", icon: () => null },
   ];
 
-  test("trims padding above and below the buttons but keeps the safe-area bottom inset", () => {
+  // vc17: the bottom tab bar already includes the Android navigation inset, so the CTA bar no
+  // longer adds insets.bottom (it left a large white band above the tab bar).
+  test("trims padding above and below the buttons and does not repeat the tab bar's bottom inset", () => {
     const root = mount(React.createElement(ActionButtons, { statusActions: actions, updating: false, job: { status: "in_progress" } }));
     const s = flat(root.props.style);
     expect(s.paddingTop).toBeLessThanOrEqual(8);
-    expect(s.paddingBottom).toBe(24 + 8);
+    expect(s.paddingBottom).toBe(8);
     expect(s.bottom).toBe(0);
   });
 
@@ -104,10 +110,10 @@ describe("ActionButtons compact footer", () => {
     }
   });
 
-  test("scroll content bottom padding matches the shorter action bar and keeps the bottom inset", () => {
+  test("scroll content bottom padding matches the shorter action bar without the bottom inset", () => {
     const src = read("src/app/(tabs)/job/[id].jsx");
-    expect(src).toMatch(/paddingBottom: insets\.bottom \+ 64,/);
-    expect(src).not.toMatch(/paddingBottom: insets\.bottom \+ 80,/);
+    expect(src).toMatch(/paddingBottom: 72,/);
+    expect(src).not.toMatch(/paddingBottom: insets\.bottom/);
   });
 });
 

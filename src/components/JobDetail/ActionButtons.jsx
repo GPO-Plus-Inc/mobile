@@ -1,6 +1,5 @@
 import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
 import { Navigation } from "lucide-react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
 import { BLEND } from "@/constants/brand";
 
@@ -10,8 +9,6 @@ export function ActionButtons({
   onNotifyOnTheWay,
   job,
 }) {
-  const insets = useSafeAreaInsets();
-
   console.log(
     "ActionButtons received statusActions length:",
     statusActions.length,
@@ -36,10 +33,11 @@ export function ActionButtons({
         left: 0,
         right: 0,
         backgroundColor: "#fff",
-        // vc16: tighter action bar; the safe-area bottom inset is kept so nothing sits under the
-        // Android navigation bar.
+        // vc17: the sticky CTA sits directly above the bottom tab bar, and the tab bar already
+        // includes the Android system navigation inset. Adding insets.bottom here applied it twice
+        // and left a large empty white band under the buttons. Keep a slim, even 8px padding.
         paddingTop: 8,
-        paddingBottom: insets.bottom + 8,
+        paddingBottom: 8,
         paddingHorizontal: 16,
         borderTopWidth: 1,
         borderTopColor: "#E5E7EB",

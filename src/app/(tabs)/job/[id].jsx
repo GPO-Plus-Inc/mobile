@@ -1,10 +1,15 @@
 import { View, ScrollView, RefreshControl, Alert } from "react-native";
 import { v1, isJobClosedStatus } from "@/api/v1";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useLocalSearchParams, router } from "expo-router";
 import { jobBreadcrumbLabel, setJobBreadcrumb, resetJobBreadcrumb } from "@/utils/jobBreadcrumb";
-import { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import { useMemo, useState, useEffect, useCallback, useRef, useContext } from "react";
+import { NavigationContext } from "@react-navigation/core";
+import {
+  isWorkingJob,
+  setWorkingJobHeaderHidden,
+  resetWorkingJobHeaderHidden,
+} from "@/utils/workingJobHeader";
 import { useUser } from "@/utils/useUser";
 import { useJobDetail } from "@/hooks/useJobDetail";
 import { useJobActions } from "@/hooks/useJobActions";
@@ -64,7 +69,6 @@ export default function JobDetailScreen() {
   const { role } = useViewMode();
   const caps = useRoleCapabilities();
   const me = useAuthStore((s) => s.user);
-  const insets = useSafeAreaInsets();
   const { data: user, loading: userLoading } = useUser();
   const [showInventoryScanner, setShowInventoryScanner] = useState(false);
   const [showServicePicker, setShowServicePicker] = useState(false);
@@ -144,6 +148,29 @@ export default function JobDetailScreen() {
     setJobBreadcrumb(job ? jobBreadcrumbLabel(job) : "Job");
     return () => resetJobBreadcrumb();
   }, [job]);
+
+  // vc17 (Bryan): while this job is being worked (Start Job -> in progress / paused) hide the top
+  // PRISM+ tab bar so the job content gets maximum vertical room. Shown again before Start, once
+  // completed / cancelled, and whenever this screen blurs or unmounts (no stale hidden header).
+  const workingJob = isWorkingJob(job);
+  const navigation = useContext(NavigationContext);
+  const [screenFocused, setScreenFocused] = useState(() =>
+    navigation && typeof navigation.isFocused === "function" ? navigation.isFocused() : true,
+  );
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== "function") return undefined;
+    if (typeof navigation.isFocused === "function") setScreenFocused(navigation.isFocused());
+    const unsubFocus = navigation.addListener("focus", () => setScreenFocused(true));
+    const unsubBlur = navigation.addListener("blur", () => setScreenFocused(false));
+    return () => {
+      if (typeof unsubFocus === "function") unsubFocus();
+      if (typeof unsubBlur === "function") unsubBlur();
+    };
+  }, [navigation]);
+  useEffect(() => {
+    setWorkingJobHeaderHidden(workingJob && screenFocused);
+    return () => resetWorkingJobHeaderHidden();
+  }, [workingJob, screenFocused]);
   // Flag-gated offline status queue: "Start waiting to sync" on this job until it replays.
   const pendingStatus = usePendingStatusLabel(id);
 
@@ -547,6 +574,17 @@ export default function JobDetailScreen() {
     <View style={{ flex: 1, backgroundColor: "#F9FAFB" }}>
       <StatusBar style="light" />
 
+      <JobHeader
+        job={job}
+        formattedTime={formattedTime}
+        isTimerActive={timerActive}
+        currentTime={currentTime}
+        isOnline={isOnline}
+        topHeaderHidden={workingJob}
+      />
+
+      {/* vc17: below the dark job header, so with the tab header hidden the banner never sits
+          under the Android status bar. */}
       <OfflineBanner
         offline={isOnline === false}
         fromCache={detailFromCache}
@@ -554,20 +592,14 @@ export default function JobDetailScreen() {
         pendingCount={pendingSyncCount}
         pendingStatus={pendingStatus}
       />
-      <JobHeader
-        job={job}
-        formattedTime={formattedTime}
-        isTimerActive={timerActive}
-        currentTime={currentTime}
-        isOnline={isOnline}
-      />
 
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{
           padding: 16,
-          // vc16: matches the shorter action bar (safe-area bottom inset kept).
-          paddingBottom: insets.bottom + 64,
+          // vc17: clears the sticky action bar (8 + >=44 button + 8 + 1 border, ~61px). The bottom
+          // safe-area inset is handled by the tab bar below, so it is not added here.
+          paddingBottom: 72,
         }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />

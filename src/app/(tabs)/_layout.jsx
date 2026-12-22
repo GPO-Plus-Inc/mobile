@@ -22,6 +22,7 @@ import { headerColor, primaryColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
 import { BrandMark } from "@/components/BrandMark";
 import { useJobBreadcrumb } from "@/utils/jobBreadcrumb";
+import { useWorkingJobHeaderHidden } from "@/utils/workingJobHeader";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
 import { queryClockStatus, CLOCK_IN } from "@/utils/workSession";
@@ -75,6 +76,8 @@ export default function TabLayout() {
   const visible = useVisibleStaffTabs();
   const caps = useRoleCapabilities();
   const insets = useSafeAreaInsets();
+  // vc17: hidden only while the open job is being worked (in progress / paused after Start Job).
+  const workingJobHeaderHidden = useWorkingJobHeaderHidden();
 
   useEffect(() => {
     if (!isReady) return;
@@ -232,6 +235,10 @@ export default function TabLayout() {
         name="job/[id]"
         options={{
           href: null,
+          // vc17 (Bryan): hide the top PRISM+ bar while the job is being worked (Start Job ->
+          // in progress / paused) for maximum usable space; shown before Start and once completed.
+          // The job screen resets the flag on blur / unmount, so it never leaks to other screens.
+          headerShown: !workingJobHeaderHidden,
           // vc14 item 2: never fall back to the route name "job/[id]" as the title.
           title: "Job",
           headerTitle: () => <JobBreadcrumbTitle />,
