@@ -249,10 +249,10 @@ describe("role gating: only roles the API allows see DSD actions", () => {
       expect(getDsdCapabilities({ role: "Admin", permissions: DRIVER_KEYS, dsdEnabled }).any).toBe(false);
     }
   });
-  test("DSD Driver with its seeded keys gets load, deliver, return and stock", () => {
+  test("DSD Driver with its seeded keys gets load, deliver, remove, return and stock", () => {
     const caps = getDsdCapabilities({ role: "DSD Driver", permissions: DRIVER_KEYS, dsdEnabled: true });
-    expect(caps).toEqual({ load: true, deliver: true, return: true, stock: true, any: true });
-    expect(dsdModesFor(caps)).toEqual(["lookup", "load", "deliver", "return", "stock"]);
+    expect(caps).toEqual({ load: true, deliver: true, remove: true, return: true, stock: true, any: true });
+    expect(dsdModesFor(caps)).toEqual(["lookup", "load", "deliver", "remove", "return", "stock"]);
   });
   test("Technician never gets a DSD action, even holding the keys", () => {
     expect(getDsdCapabilities({ role: "Technician", permissions: ["job.view.assigned", "job.update.assigned"], dsdEnabled: true }).any).toBe(false);

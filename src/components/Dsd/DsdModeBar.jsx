@@ -5,6 +5,7 @@ export const DSD_MODE_LABELS = Object.freeze({
   lookup: "Lookup",
   load: "Load",
   deliver: "Deliver",
+  remove: "Remove",
   return: "Return",
   stock: "Truck stock",
 });
@@ -30,7 +31,9 @@ export default function DsdModeBar({ modes, mode, onChange }) {
                 backgroundColor: active ? C.blue : "#F3F4F6",
               }}
             >
-              <Text style={{ color: active ? "#FFFFFF" : C.text, fontWeight: "600", fontSize: 14 }}>{DSD_MODE_LABELS[m]}</Text>
+              <Text style={{ fontSize: 13, fontWeight: "600", color: active ? "#FFFFFF" : C.text }}>
+                {DSD_MODE_LABELS[m] || m}
+              </Text>
             </TouchableOpacity>
           );
         })}

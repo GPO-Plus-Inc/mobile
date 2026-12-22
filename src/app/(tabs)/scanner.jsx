@@ -28,6 +28,7 @@ import { dsdModesFor } from "@/utils/dsdAccess";
 import DsdModeBar from "@/components/Dsd/DsdModeBar";
 import DsdFlow, { DSD_FLOW_TEXT } from "@/components/Dsd/DsdFlow";
 import DsdStockView from "@/components/Dsd/DsdStockView";
+import { ToastHost } from "@/components/Toast";
 import { BLEND } from "@/constants/brand";
 import { accentColor, headerColor, primaryColor } from "@/theme/brand";
 import { FONT_FAMILY } from "@/constants/brand";
@@ -58,6 +59,7 @@ export default function ScannerScreen() {
   const visible = useVisibleStaffTabs();
   const dsd = useDsdCapabilities();
   const [dsdMode, setDsdMode] = useState("lookup");
+  const [selectedDsdJob, setSelectedDsdJob] = useState(null);
   if (!visible.scanner) {
     return <Redirect href="/(tabs)/home" />;
   }
@@ -185,9 +187,10 @@ export default function ScannerScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            {dsdView === "stock" ? <DsdStockView /> : <DsdFlow key={dsdView} mode={dsdView} />}
+            {dsdView === "stock" ? <DsdStockView /> : <DsdFlow key={dsdView} mode={dsdView} initialJob={selectedDsdJob} onSelectJob={setSelectedDsdJob} />}
           </ScrollView>
         </KeyboardAvoidingAnimatedView>
+        <ToastHost />
       </View>
     );
   }
