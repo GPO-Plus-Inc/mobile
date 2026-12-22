@@ -24,11 +24,14 @@ import {
   validateDsdLines,
 } from "@/api/dsd";
 import { useIsOffline } from "@/hooks/useNetworkState";
+import { findActiveStartedJob } from "@/utils/removals";
+import DsdRemoveFlow from "./DsdRemoveFlow";
 import { Button, C, Card, Notice, Stepper } from "./ui";
 
 export const DSD_FLOW_TEXT = Object.freeze({
   load: { title: "Load truck", hint: "Scan items as they go onto your truck from the warehouse.", submit: "Load truck", done: "Loaded onto your truck." },
   deliver: { title: "Deliver", hint: "Scan items as you deliver them to this stop.", submit: "Deliver", done: "Delivered. Finish the job (photo and signature) on the job screen." },
+  remove: { title: "Remove", hint: "Scan or pick any item to remove from this stop.", submit: "Record Removal", done: "Item removal recorded." },
   return: { title: "Return", hint: "Scan items you pick up from this stop.", submit: "Return to truck", done: "Returned to your truck." },
 });
 
@@ -41,7 +44,7 @@ function jobLabel(job) {
   return job?.title || job?.client_name || "Job";
 }
 
-function JobPicker({ api, mode, onPick }) {
+function JobPicker({ api, mode, onPick, autoSelectActive = true }) {
   const [showAll, setShowAll] = useState(false);
   const [jobs, setJobs] = useState(null);
   const [error, setError] = useState(null);
@@ -60,8 +63,17 @@ function JobPicker({ api, mode, onPick }) {
         }
         const list = (r.data.jobs || []).filter((j) => {
           const s = String(j?.status || "").toLowerCase();
-          return mode === "deliver" ? !isJobClosedStatus(s) : s !== "cancelled" && s !== "canceled";
+          return mode === "deliver" || mode === "remove"
+            ? !isJobClosedStatus(s)
+            : s !== "cancelled" && s !== "canceled";
         });
+        if (mode === "remove" && autoSelectActive && !showAll) {
+          const active = findActiveStartedJob(list);
+          if (active) {
+            onPick(active, { autoSelected: true });
+            return;
+          }
+        }
         setJobs(list);
       } catch {
         if (live) {
@@ -140,14 +152,15 @@ function LineRow({ line, onQty, onRemove }) {
   );
 }
 
-export default function DsdFlow({ mode, api = defaultApi }) {
+export default function DsdFlow({ mode, api = defaultApi, initialJob = null, onSelectJob }) {
   const text = DSD_FLOW_TEXT[mode];
-  const needsJob = mode === "deliver" || mode === "return";
+  const needsJob = mode === "deliver" || mode === "return" || mode === "remove";
   const offline = useIsOffline();
   const keys = useRef(createSubmissionKeys());
   const busy = useRef(false);
-  const [step, setStep] = useState(needsJob ? "job" : "lines");
-  const [job, setJob] = useState(null);
+  const [job, setJob] = useState(needsJob ? initialJob : null);
+  const [step, setStep] = useState(needsJob ? (initialJob ? "lines" : "job") : "lines");
+  const [manualJobPick, setManualJobPick] = useState(false);
   const [lines, setLines] = useState([]);
   const [scan, setScan] = useState("");
   const [search, setSearch] = useState("");
@@ -344,14 +357,32 @@ export default function DsdFlow({ mode, api = defaultApi }) {
         <JobPicker
           api={api}
           mode={mode}
+          autoSelectActive={!manualJobPick}
           onPick={(j) => {
             setJob(j);
+            setManualJobPick(false);
+            if (typeof onSelectJob === "function") onSelectJob(j);
             setLines([]);
             setNotice(null);
             setStep("lines");
           }}
         />
       </View>
+    );
+  }
+
+  if (mode === "remove" && job) {
+    return (
+      <DsdRemoveFlow
+        job={job}
+        api={api}
+        onChangeJob={() => {
+          setManualJobPick(true);
+          setJob(null);
+          if (typeof onSelectJob === "function") onSelectJob(null);
+          setStep("job");
+        }}
+      />
     );
   }
 
@@ -377,7 +408,16 @@ export default function DsdFlow({ mode, api = defaultApi }) {
       <Text style={{ fontSize: 12, color: C.muted }}>{mode === "deliver" ? "Delivering to" : "Returning from"}</Text>
       <Text testID="dsd-job-title" style={{ fontSize: 16, fontWeight: "600", color: C.text }}>{jobLabel(job)}</Text>
       {step === "lines" ? (
-        <TouchableOpacity testID="dsd-change-job" onPress={() => { setJob(null); setLines([]); setStep("job"); }}>
+        <TouchableOpacity
+          testID="dsd-change-job"
+          onPress={() => {
+            setManualJobPick(true);
+            setJob(null);
+            if (typeof onSelectJob === "function") onSelectJob(null);
+            setLines([]);
+            setStep("job");
+          }}
+        >
           <Text style={{ color: C.blue, marginTop: 6 }}>Change job</Text>
         </TouchableOpacity>
       ) : null}

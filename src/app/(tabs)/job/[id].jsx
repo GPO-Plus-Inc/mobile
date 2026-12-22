@@ -28,6 +28,8 @@ import { JobHeader } from "@/components/JobDetail/JobHeader";
 import { JobInfo } from "@/components/JobDetail/JobInfo";
 import { PhotoSection } from "@/components/JobDetail/PhotoSection";
 import { InventorySection } from "@/components/JobDetail/InventorySection";
+import { RemovedItemsSection } from "@/components/JobDetail/RemovedItemsSection";
+import { normalizeRemovalsList } from "@/utils/removals";
 import { InventoryScannerModal } from "@/components/JobDetail/InventoryScannerModal";
 import ServicePickerModal from "@/components/JobDetail/ServicePickerModal";
 import { SignatureSection } from "@/components/JobDetail/SignatureSection";
@@ -141,6 +143,33 @@ export default function JobDetailScreen() {
     fromCache: detailFromCache,
     lastUpdated: detailLastUpdated,
   } = useJobDetail(id);
+
+  // vc19: recorded item removals for this job (GET /v1/jobs/:jobId/removals; graceful 404/501 fallback).
+  const [jobRemovals, setJobRemovals] = useState([]);
+  useEffect(() => {
+    const targetId = job?.id ?? job?._id ?? id;
+    if (!targetId || typeof v1.listJobRemovals !== "function") {
+      setJobRemovals([]);
+      return undefined;
+    }
+    let live = true;
+    (async () => {
+      try {
+        const r = await v1.listJobRemovals(targetId);
+        if (!live) return;
+        if (r && r.ok) {
+          setJobRemovals(normalizeRemovalsList(r.data));
+        } else if (r && (r.status === 404 || r.status === 501)) {
+          setJobRemovals([]);
+        }
+      } catch {
+        // Graceful fallback before 1.2.13 deploys or while offline.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [job?.id, job?._id, id, detailLastUpdated]);
 
   // vc14 item 2: publish a clean top-bar label ("Job #<number>" or the job title, "Job" while
   // loading / not found) so the header never shows the route name "job/[id]".
@@ -696,6 +725,8 @@ export default function JobDetailScreen() {
           onShareServiceReport={mockOnlyRoutesEnabled() && caps.sendDocumentCustomAddress ? handleShareServiceReport : undefined}
         />
         )}
+
+        <RemovedItemsSection removals={jobRemovals} />
 
         {showNoInventory && (
           <NoInventoryRequiredCheckbox

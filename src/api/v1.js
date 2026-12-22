@@ -11,6 +11,7 @@ import { customerReviewFields } from "@/utils/customerReview";
 import { errorCodeOf } from "./errorCode";
 import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
 import { photosQueryString } from "@/utils/photosGallery";
+import { normalizeRemovalsList, removalRequestBody } from "@/utils/removals";
 
 export { errorCodeOf };
 import {
@@ -1188,6 +1189,25 @@ export function createV1Api(
       if (mode === "return") return api.dsdReturn(body, opts);
       throw new Error("Unknown DSD mode");
     },
+    // vc19 (Stage contract 1.2.13): Driver Item Removal & "Removed" Service Report Support.
+    // Online-only writes with Idempotency-Key; never queued offline.
+    async listJobRemovals(jobId) {
+      const r = await call(`/v1/jobs/${jid(jobId)}/removals`);
+      if (r.ok) {
+        const removals = normalizeRemovalsList(r.data);
+        r.data = { ...(r.data && typeof r.data === "object" ? r.data : {}), removals };
+      }
+      return r;
+    },
+    // Body is reduced to the strict 1.2.13 fields { inventoryItemId, lineItemId?, quantity, reason,
+    // reasonNote?, photoAttachmentId? } so no other key can ever reach the server.
+    createJobRemoval: (jobId, body, { idempotencyKey } = {}) =>
+      call(`/v1/jobs/${jid(jobId)}/removals`, {
+        method: "POST",
+        body: removalRequestBody(body),
+        idempotencyKey,
+        timeout: DSD_WRITE_TIMEOUT_MS,
+      }),
     // vc14 item 3: Photos gallery (GRO-50). Read-only. Query params per the API contract
     // (from, to, accountId, locationId, location, jobId, driverId, purpose, source, q, limit, cursor);
     // buildPhotosQuery (utils/photosGallery.js) leaves blank params out. GET /v1/photos/filters takes none.

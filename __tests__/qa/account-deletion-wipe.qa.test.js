@@ -115,6 +115,8 @@ describe("QA 0024 (4) wipeLocalData clears everything, observed at the OS level"
       [
         ACCESS_KEY, REFRESH_KEY, `${ACCESS_KEY}.stage`, `${REFRESH_KEY}.stage`, "prism.v1.locationDisclosureAck",
         "prism_status_queue_index", "prism_status_queue_index_bak",
+        // vc19 startup fix: the full wipe also deletes the cached startup profile of both environments.
+        "prism.v1.cachedProfile", "prism.v1.cachedProfile.stage",
       ].sort(),
     );
     expect(Location.stopLocationUpdatesAsync).toHaveBeenCalledWith("background-location-task");
