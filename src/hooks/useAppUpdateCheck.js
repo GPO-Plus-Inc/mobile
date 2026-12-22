@@ -42,6 +42,11 @@ export function useAppUpdateEngine({ enabled = true } = {}) {
   const [status, setStatus] = useState(UPDATE_STATUS.IDLE);
   const [latest, setLatest] = useState(null);
   const [dismissed, setDismissed] = useState(false);
+  // vc20: visible manual-check feedback. isChecking is true while ANY check (launch, foreground or manual) is in
+  // flight, even when the status already shows UP_TO_DATE / AVAILABLE. lastCheckedAt is the epoch ms of the last
+  // completed check that returned valid app info (null until then), so a failed check never claims "Checked".
+  const [pendingChecks, setPendingChecks] = useState(0);
+  const [lastCheckedAt, setLastCheckedAt] = useState(null);
   const mounted = useRef(true);
   const seq = useRef(0);
   const inFlight = useRef(null);
@@ -57,6 +62,7 @@ export function useAppUpdateEngine({ enabled = true } = {}) {
     if (!active) return null;
     if (inFlight.current) return inFlight.current;
     const mySeq = ++seq.current;
+    setPendingChecks((n) => n + 1);
     setStatus((s) => (s === UPDATE_STATUS.AVAILABLE || s === UPDATE_STATUS.UP_TO_DATE ? s : UPDATE_STATUS.CHECKING));
     const run = (async () => {
       let result;
@@ -68,6 +74,7 @@ export function useAppUpdateEngine({ enabled = true } = {}) {
       if (!mounted.current || mySeq !== seq.current) return result;
       if (result && result.ok && result.info) {
         setLatest(result.info);
+        setLastCheckedAt(Date.now());
         setStatus(
           isUpdateAvailable(result.info.latestVersionCode, currentVersionCode)
             ? UPDATE_STATUS.AVAILABLE
@@ -84,6 +91,7 @@ export function useAppUpdateEngine({ enabled = true } = {}) {
       return await run;
     } finally {
       if (inFlight.current === run) inFlight.current = null;
+      if (mounted.current) setPendingChecks((n) => Math.max(0, n - 1));
     }
   }, [active, currentVersionCode]);
 
@@ -128,11 +136,13 @@ export function useAppUpdateEngine({ enabled = true } = {}) {
       latestVersionCode: latest ? latest.latestVersionCode : null,
       latestVersionName: latest ? latest.latestVersionName : null,
       storeUrl,
+      isChecking: pendingChecks > 0,
+      lastCheckedAt,
       check,
       dismiss,
       openStore,
     }),
-    [active, status, updateAvailable, dismissed, currentVersionCode, currentVersionName, latest, storeUrl, check, dismiss, openStore],
+    [active, status, updateAvailable, dismissed, currentVersionCode, currentVersionName, latest, storeUrl, pendingChecks, lastCheckedAt, check, dismiss, openStore],
   );
 }
 
