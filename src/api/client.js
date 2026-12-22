@@ -2,7 +2,11 @@ import { getApiBaseUrl, isAuthPath, resolveApiUrl } from "./config";
 import { getApiEnvironment, isSameApiOrigin } from "./environments";
 import { AuthRequiredError } from "./errors";
 import { parseFeatureFlags, parseProfile } from "./session";
-import { tokenStorage as defaultTokenStorage } from "./tokenStorage";
+import {
+  tokenStorage as defaultTokenStorage,
+  getSessionGeneration,
+  bumpSessionGeneration,
+} from "./tokenStorage";
 import { secureRandomBytes } from "../utils/secureRandom";
 
 const AUTH_TOKEN_PATH = "/v1/auth/token";
@@ -341,11 +345,16 @@ export function createApiClient({
 
   async function wipeSession() {
     signedOut = true;
+    // M-1: invalidate in-flight startup work synchronously, before any await.
+    bumpSessionGeneration();
     refreshInFlight = null;
     await storage.wipe();
   }
 
   async function forceSignOut() {
+    // M-1: forced sign-out is a session boundary from its first moment (server logout and the
+    // deletion probe can take time before the tokens are wiped).
+    bumpSessionGeneration();
     let pending = { action: "none" };
     let hadSession = false;
     try {
@@ -417,6 +426,7 @@ export function createApiClient({
       const pair = parseTokenPair(payload);
       await storage.saveTokenPair(pair);
       signedOut = false;
+      await rebindProfileCacheAfterRotation(refreshToken, pair);
       return { ok: true, status: response.status };
     } catch {
       return { ok: false, status: 0 };
@@ -464,6 +474,7 @@ export function createApiClient({
       // Save the new pair before discarding the old values.
       await storage.saveTokenPair(pair);
       signedOut = false;
+      await rebindProfileCacheAfterRotation(refreshToken, pair);
       return pair;
     })().finally(() => {
       refreshInFlight = null;
@@ -472,7 +483,6 @@ export function createApiClient({
   }
 
   async function signIn({ email, username, password } = {}) {
-    signedOut = false;
     const fetchFn = getRawFetch(fetchImpl);
     const url = resolveApiUrl(AUTH_TOKEN_PATH, getBaseUrl());
     if (!isSameApiOrigin(url, getBaseUrl())) {
@@ -509,7 +519,13 @@ export function createApiClient({
     }
     const payload = await response.json();
     const pair = parseTokenPair(payload);
+    // M-1 / L-1: signing in is a session boundary. Bump the generation first (synchronously) so an
+    // earlier session's in-flight /v1/me can never write its profile back, then drop any cached
+    // profile left by a previous user before the new tokens are saved.
+    bumpSessionGeneration();
+    await clearProfileCache();
     await storage.saveTokenPair(pair);
+    signedOut = false;
     try {
       const { endLocalWipe } = require("@/utils/wipeGate");
       endLocalWipe();
@@ -568,12 +584,70 @@ export function createApiClient({
     }
   }
 
-  async function cacheProfile(profile) {
+  async function clearProfileCache() {
     try {
       if (!profileCacheEnabled) return;
+      const { clearCachedProfile } = require("./profileCache");
+      await clearCachedProfile();
+    } catch {
+      // best-effort
+    }
+  }
+
+  // Current session binding tag for the profile cache (null when no refresh token).
+  async function currentProfileBinding() {
+    try {
+      const [accessToken, refreshToken] = await Promise.all([
+        storage.getAccessToken().catch(() => null),
+        storage.getRefreshToken().catch(() => null),
+      ]);
+      if (!refreshToken) return null;
+      const { profileBindingFor } = require("./profileCache");
+      return profileBindingFor({ accessToken, refreshToken });
+    } catch {
+      return null;
+    }
+  }
+
+  // M-1: true only while the session that started the work is still the current one AND a refresh
+  // token is still stored.
+  async function sessionUnchanged(startGen) {
+    if (signedOut || getSessionGeneration() !== startGen) return false;
+    try {
+      if (!(await storage.getRefreshToken())) return false;
+    } catch {
+      return false;
+    }
+    return !signedOut && getSessionGeneration() === startGen;
+  }
+
+  async function rebindProfileCacheAfterRotation(oldRefreshToken, pair) {
+    try {
+      if (!profileCacheEnabled || !oldRefreshToken || !pair?.refreshToken) return;
+      const { profileBindingFor, rebindCachedProfile } = require("./profileCache");
+      const previous = profileBindingFor({ accessToken: null, refreshToken: oldRefreshToken });
+      const next = profileBindingFor({ accessToken: pair.accessToken, refreshToken: pair.refreshToken });
+      await rebindCachedProfile(previous, next);
+    } catch {
+      // cache is an optimization only
+    }
+  }
+
+  // startGen: session generation captured before the /v1/me that produced this profile. The profile
+  // is cached only if that session is still current and a refresh token is still stored.
+  async function cacheProfile(profile, startGen = getSessionGeneration()) {
+    try {
+      if (!profileCacheEnabled) return;
+      if (!(await sessionUnchanged(startGen))) return;
+      const binding = await currentProfileBinding();
+      if (!binding) return;
       const { saveCachedProfile } = require("./profileCache");
       const { isStaffRole } = require("@/utils/staffAccess");
-      await saveCachedProfile(profile, apiOriginOf(getBaseUrl), { isStaffRole });
+      await saveCachedProfile(profile, apiOriginOf(getBaseUrl), {
+        isStaffRole,
+        binding,
+        shouldWrite: () => sessionUnchanged(startGen),
+      });
     } catch {
       // cache is an optimization only
     }
@@ -585,6 +659,8 @@ export function createApiClient({
   //   startup: proactive refresh of an expired access token, the shorter startup request timeout,
   //     and refresh the cached profile after /v1/me succeeds.
   async function loadSession({ deferBootstrap = false, startup = false } = {}) {
+    // M-1: capture the session generation before any refresh or /v1/me call.
+    const startGen = getSessionGeneration();
     const previousRefreshTimeout = refreshTimeoutMs;
     if (startup) {
       refreshTimeoutMs = STARTUP_REQUEST_TIMEOUT_MS;
@@ -609,8 +685,16 @@ export function createApiClient({
     }
     const mePayload = await meResponse.json();
     const profile = parseProfile(mePayload);
+    // M-1: if the session was signed out, wiped, or replaced by another sign-in while /v1/me was in
+    // flight, drop the late result: never cache it, never start bootstrap, never report a session.
+    if (!(await sessionUnchanged(startGen))) {
+      return { profile: null, flags: {}, stale: true, authenticated: false };
+    }
     // Remember the verified profile (staff only) for the startup fallback on the next launch.
-    await cacheProfile(profile);
+    await cacheProfile(profile, startGen);
+    if (!(await sessionUnchanged(startGen))) {
+      return { profile: null, flags: {}, stale: true, authenticated: false };
+    }
 
     if (deferBootstrap) {
       const flagsPromise = fetchBootstrapFlags(startup ? STARTUP_REQUEST_TIMEOUT_MS : undefined).catch(
@@ -636,15 +720,19 @@ export function createApiClient({
       if (signedOut || !profileCacheEnabled) return null;
       const refreshToken = await storage.getRefreshToken();
       if (!refreshToken) return null;
+      const binding = await currentProfileBinding();
+      if (!binding || signedOut) return null;
       const { readCachedProfile } = require("./profileCache");
       const { isStaffRole } = require("@/utils/staffAccess");
-      return await readCachedProfile(apiOriginOf(getBaseUrl), { isStaffRole });
+      return await readCachedProfile(apiOriginOf(getBaseUrl), { isStaffRole, binding });
     } catch {
       return null;
     }
   }
 
   async function logout() {
+    // M-1: sign-out starts here; invalidate in-flight startup work before the server logout awaits.
+    bumpSessionGeneration();
     try {
       await logoutOnServer({ allowRefresh: true });
     } finally {
@@ -722,6 +810,8 @@ export function createApiClient({
     request,
     loadSession,
     getCachedStartupProfile,
+    getSessionGeneration,
+    bumpSessionGeneration,
     refreshSession,
     forceSignOut,
     probeRefresh,

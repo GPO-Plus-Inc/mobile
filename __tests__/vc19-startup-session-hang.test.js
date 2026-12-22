@@ -523,3 +523,348 @@ describe("useAuth.initiate startup", () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
 });
+
+// Security vc19 M-1 / L-1: a late /v1/me that resolves after sign-out, forced sign-out, account wipe or a
+// different user's sign-in must never re-write the profile cache or sign the UI back in, and a cached
+// profile is only ever returned to the session that verified it.
+describe("Security M-1: late /v1/me after a session boundary (client)", () => {
+  const { getSessionGeneration } = require("../src/api/tokenStorage");
+  const { wipeLocalData } = require("../src/utils/wipeLocalData");
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+  const realClient = (fetchImpl) =>
+    createApiClient({ fetchImpl, getBaseUrl: () => BASE, clearUserData: async () => {}, profileCacheEnabled: true });
+  const meFetch = (gate, me = ME) =>
+    jest.fn((url) => {
+      const u = String(url);
+      if (u.endsWith("/v1/me")) return gate ? gate.promise : Promise.resolve(jsonResponse(me));
+      if (u.endsWith("/v1/bootstrap")) return Promise.resolve(jsonResponse({}));
+      if (u.endsWith("/v1/auth/logout")) return Promise.resolve(jsonResponse({}));
+      return Promise.resolve(jsonResponse({}, 500));
+    });
+
+  beforeEach(async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+  });
+
+  for (const [label, end] of [
+    ["logout()", (client) => client.logout()],
+    ["wipeLocalData() (account deletion)", () => wipeLocalData()],
+    ["forceSignOut()", (client) => client.forceSignOut().catch(() => {})],
+    ["tokenStorage.wipe()", () => tokenStorage.wipe()],
+  ]) {
+    test(`${label} while /v1/me is in flight: the late 200 does not re-write prism.v1.cachedProfile`, async () => {
+      const gate = deferred();
+      const client = realClient(meFetch(gate));
+      const genBefore = getSessionGeneration();
+      const pending = client.loadSession({ deferBootstrap: true, startup: true });
+      await flush(40);
+      await end(client);
+      expect(getSessionGeneration()).toBeGreaterThan(genBefore);
+      expect(mockSecure.has(cachedProfileKey())).toBe(false);
+      expect(await tokenStorage.getRefreshToken()).toBeNull();
+      gate.resolve(jsonResponse(ME));
+      const result = await pending;
+      await flush(40);
+      expect(result.stale).toBe(true);
+      expect(result.authenticated).toBe(false);
+      expect(mockSecure.has(cachedProfileKey())).toBe(false);
+      expect(await client.getCachedStartupProfile()).toBeNull();
+    });
+  }
+
+  test("without a session boundary, the same late /v1/me DOES cache the profile (control)", async () => {
+    const gate = deferred();
+    const client = realClient(meFetch(gate));
+    const pending = client.loadSession({ deferBootstrap: true, startup: true });
+    await flush(40);
+    gate.resolve(jsonResponse(ME));
+    const result = await pending;
+    expect(result.stale).toBeUndefined();
+    expect(mockSecure.has(cachedProfileKey())).toBe(true);
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+  });
+});
+
+describe("Security M-1 / L-1: shared-device user switch", () => {
+  const { profileBindingFor } = require("../src/api/profileCache");
+  const ME_B = { user: { id: "u2", name: "Bo", organization_id: "org-2" }, role: { name: "Technician" }, permissions: [] };
+  const realClient = (fetchImpl) =>
+    createApiClient({ fetchImpl, getBaseUrl: () => BASE, clearUserData: async () => {}, profileCacheEnabled: true });
+  const fetchFor = ({ meGate, meBFails = false } = {}) =>
+    jest.fn((url, init) => {
+      const u = String(url);
+      if (u.endsWith("/v1/auth/token")) {
+        return Promise.resolve(jsonResponse({ accessToken: "access-b", refreshToken: "refresh-b" }));
+      }
+      if (u.endsWith("/v1/me")) {
+        const auth = new Headers(init.headers).get("Authorization");
+        if (auth === "Bearer access-b") {
+          return meBFails ? Promise.reject(new TypeError("Network request failed")) : Promise.resolve(jsonResponse(ME_B));
+        }
+        return meGate ? meGate.promise : Promise.resolve(jsonResponse(ME));
+      }
+      if (u.endsWith("/v1/bootstrap")) return Promise.resolve(jsonResponse({}));
+      if (u.endsWith("/v1/auth/logout")) return Promise.resolve(jsonResponse({}));
+      if (u.endsWith("/v1/auth/refresh")) {
+        return Promise.resolve(jsonResponse({ accessToken: "access-rot", refreshToken: "refresh-rot" }));
+      }
+      return Promise.resolve(jsonResponse({}, 500));
+    });
+
+  test("signIn clears user A's cached profile before saving user B's tokens", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    const client = realClient(fetchFor());
+    await client.loadSession({ deferBootstrap: true, startup: true });
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+    await client.signIn({ email: "b@example.test", password: "pw" });
+    // B's own /v1/me re-cached B's profile, bound to B.
+    const stored = JSON.parse(mockSecure.get(cachedProfileKey()));
+    expect(stored.profile.id).toBe("u2");
+    expect(stored.binding).toBe(profileBindingFor({ accessToken: "access-b", refreshToken: "refresh-b" }));
+  });
+
+  test("signIn whose own /v1/me fails leaves no trace of user A's cached profile", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    const client = realClient(fetchFor({ meBFails: true }));
+    await client.loadSession({ deferBootstrap: true, startup: true });
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+    await client.logout();
+    await expect(client.signIn({ email: "b@example.test", password: "pw" })).rejects.toThrow();
+    expect(mockSecure.has(cachedProfileKey())).toBe(false);
+    expect(await client.getCachedStartupProfile()).toBeNull();
+  });
+
+  test("user A's leftover cache is rejected (and dropped) for user B with a different refresh token", async () => {
+    const origin = apiOrigin(() => BASE);
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    await saveCachedProfile(STAFF_PROFILE, origin, {
+      isStaffRole,
+      binding: profileBindingFor({ accessToken: "access-1", refreshToken: "refresh-1" }),
+    });
+    const client = realClient(fetchFor({ meBFails: true }));
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+    // Simulate a leftover record surviving into B's session (failed delete / crash): B's tokens replace A's.
+    await tokenStorage.saveTokenPair({ accessToken: "access-b", refreshToken: "refresh-b" });
+    expect(await client.getCachedStartupProfile()).toBeNull();
+    expect(mockSecure.has(cachedProfileKey())).toBe(false);
+  });
+
+  test("user A's leftover cache is rejected for user B when both use JWTs with different sub", async () => {
+    const origin = apiOrigin(() => BASE);
+    const jwtSub = (sub) => b64url({ alg: "HS256" }) + "." + b64url({ sub, exp: 4102444800 }) + ".s";
+    await tokenStorage.saveTokenPair({ accessToken: jwtSub("u1"), refreshToken: "refresh-a" });
+    await saveCachedProfile(STAFF_PROFILE, origin, {
+      isStaffRole,
+      binding: profileBindingFor({ accessToken: jwtSub("u1"), refreshToken: "refresh-a" }),
+    });
+    const client = realClient(fetchFor());
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+    await tokenStorage.saveTokenPair({ accessToken: jwtSub("u2"), refreshToken: "refresh-b" });
+    expect(await client.getCachedStartupProfile()).toBeNull();
+  });
+
+  test("same user: a JWT-sub binding survives refresh-token rotation; an opaque binding is re-bound on refresh", async () => {
+    const origin = apiOrigin(() => BASE);
+    const jwtSub = (sub) => b64url({ alg: "HS256" }) + "." + b64url({ sub, exp: 4102444800 }) + ".s";
+    const client = realClient(fetchFor());
+    await tokenStorage.saveTokenPair({ accessToken: jwtSub("u1"), refreshToken: "refresh-a" });
+    await saveCachedProfile(STAFF_PROFILE, origin, {
+      isStaffRole,
+      binding: profileBindingFor({ accessToken: jwtSub("u1"), refreshToken: "refresh-a" }),
+    });
+    await tokenStorage.saveTokenPair({ accessToken: jwtSub("u1"), refreshToken: "refresh-a2" });
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+
+    await tokenStorage.saveTokenPair({ accessToken: "opaque-a", refreshToken: "refresh-opaque" });
+    await saveCachedProfile(STAFF_PROFILE, origin, {
+      isStaffRole,
+      binding: profileBindingFor({ accessToken: "opaque-a", refreshToken: "refresh-opaque" }),
+    });
+    await client.refreshSession();
+    expect(await tokenStorage.getRefreshToken()).toBe("refresh-rot");
+    expect(await client.getCachedStartupProfile()).toEqual(STAFF_PROFILE);
+  });
+
+  test("previous session's startup /v1/me resolving after user B signs in is dropped and never overwrites B's cache", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    let release;
+    const gate = { promise: new Promise((res) => { release = res; }) };
+    const client = realClient(fetchFor({ meGate: gate }));
+    const pending = client.loadSession({ deferBootstrap: true, startup: true });
+    await flush(40);
+    await client.logout();
+    await client.signIn({ email: "b@example.test", password: "pw" });
+    release(jsonResponse(ME));
+    const result = await pending;
+    await flush(40);
+    expect(result.stale).toBe(true);
+    const stored = JSON.parse(mockSecure.get(cachedProfileKey()));
+    expect(stored.profile.id).toBe("u2");
+  });
+});
+
+describe("Security M-1: late background /v1/me after sign-out (useAuth)", () => {
+  let hook;
+  function Probe() {
+    hook = useAuth();
+    return null;
+  }
+  const mount = () => {
+    act(() => {
+      renderer.create(<Probe />);
+    });
+  };
+  const deferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+  beforeEach(() => {
+    useAuthStore.setState({ isReady: false, isAuthenticated: false, user: null, auth: null, featureFlags: {} });
+  });
+  afterEach(async () => {
+    await tokenStorage.wipe().catch(() => {});
+    jest.restoreAllMocks();
+  });
+
+  const expectSignedOut = async () => {
+    const s = useAuthStore.getState();
+    expect(s.isAuthenticated).toBe(false);
+    expect(s.user).toBeNull();
+    expect(await tokenStorage.getRefreshToken()).toBeNull();
+    expect(mockSecure.has(cachedProfileKey())).toBe(false);
+  };
+
+  test("cached-profile fallback, then sign-out while background /v1/me is in flight: late 200 does not sign back in", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    jest.spyOn(apiClient, "getCachedStartupProfile").mockResolvedValue(STAFF_PROFILE);
+    const me = deferred();
+    jest.spyOn(apiClient, "loadSession").mockReturnValue(me.promise);
+    mount();
+    await act(async () => {
+      hook.initiate();
+      await flush(40);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(STARTUP_BUDGET_MS);
+      await flush(40);
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    await act(async () => {
+      expect(await hook.signOut()).toBe(true);
+    });
+    await expectSignedOut();
+    await act(async () => {
+      me.resolve({ profile: STAFF_PROFILE, flags: {}, flagsPromise: Promise.resolve({ dsd: true }) });
+      await flush(60);
+    });
+    await expectSignedOut();
+    expect(useAuthStore.getState().featureFlags).toEqual({});
+  });
+
+  test("cached-profile fallback, then forced sign-out while background /v1/me is in flight: late 200 does not sign back in", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    jest.spyOn(apiClient, "getCachedStartupProfile").mockResolvedValue(STAFF_PROFILE);
+    const me = deferred();
+    jest.spyOn(apiClient, "loadSession").mockReturnValue(me.promise);
+    mount();
+    await act(async () => {
+      hook.initiate();
+      await flush(40);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(STARTUP_BUDGET_MS);
+      await flush(40);
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    await act(async () => {
+      await apiClient.forceSignOut().catch(() => {});
+      useAuthStore.getState().clearAuth();
+      await flush(40);
+    });
+    await expectSignedOut();
+    await act(async () => {
+      me.resolve({ profile: STAFF_PROFILE, flags: {} });
+      await flush(60);
+    });
+    await expectSignedOut();
+  });
+
+  test("cached-profile fallback, then account wipe (wipeLocalData) while background /v1/me is in flight: late 200 does not sign back in", async () => {
+    const { wipeLocalData } = require("../src/utils/wipeLocalData");
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    jest.spyOn(apiClient, "getCachedStartupProfile").mockResolvedValue(STAFF_PROFILE);
+    const me = deferred();
+    jest.spyOn(apiClient, "loadSession").mockReturnValue(me.promise);
+    mount();
+    await act(async () => {
+      hook.initiate();
+      await flush(40);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(STARTUP_BUDGET_MS);
+      await flush(40);
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    await act(async () => {
+      await wipeLocalData();
+      useAuthStore.getState().clearAuth();
+      await flush(40);
+    });
+    await expectSignedOut();
+    await act(async () => {
+      me.resolve({ profile: STAFF_PROFILE, flags: {} });
+      await flush(60);
+    });
+    await expectSignedOut();
+  });
+
+  test("no cached profile: sign-out while startup /v1/me is in flight, late 200 does not sign back in", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    jest.spyOn(apiClient, "getCachedStartupProfile").mockResolvedValue(null);
+    const me = deferred();
+    jest.spyOn(apiClient, "loadSession").mockReturnValue(me.promise);
+    mount();
+    await act(async () => {
+      hook.initiate();
+      await flush(40);
+    });
+    await act(async () => {
+      expect(await hook.signOut()).toBe(true);
+    });
+    await expectSignedOut();
+    await act(async () => {
+      me.resolve({ profile: STAFF_PROFILE, flags: {} });
+      await flush(60);
+    });
+    await expectSignedOut();
+    expect(useAuthStore.getState().isReady).toBe(true);
+  });
+
+  test("a stale loadSession result ({ stale: true }) is never applied", async () => {
+    await tokenStorage.saveTokenPair({ accessToken: "access-1", refreshToken: "refresh-1" });
+    jest.spyOn(apiClient, "getCachedStartupProfile").mockResolvedValue(null);
+    jest.spyOn(apiClient, "loadSession").mockImplementation(async () => {
+      // The session ends while /v1/me is in flight; the client reports the stale result.
+      await tokenStorage.wipe();
+      return { profile: null, flags: {}, stale: true, authenticated: false };
+    });
+    mount();
+    await act(async () => {
+      await hook.initiate();
+    });
+    expect(useAuthStore.getState().isReady).toBe(true);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(useAuthStore.getState().user).toBeNull();
+  });
+});

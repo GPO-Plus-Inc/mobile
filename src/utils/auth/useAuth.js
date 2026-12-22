@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { apiClient, isAuthRequiredError, tokenStorage } from "@/api";
+import { getSessionGeneration, bumpSessionGeneration } from "@/api/tokenStorage";
 import { confirmDiscardUnsynced } from "@/utils/unsyncedChanges";
 import { useAuthModal, useAuthStore } from "./store";
 
@@ -20,6 +21,21 @@ export const useAuth = () => {
 
   const initiate = useCallback(async () => {
     let budgetTimer = null;
+    // M-1: the session this startup belongs to. Any sign-out, wipe, forced sign-out, deletion or
+    // new sign-in bumps the generation, so late results from this startup can be dropped.
+    const startGen = getSessionGeneration();
+    // True only while the session captured at start is still current, a refresh token is still
+    // stored, and the UI has not been signed out locally.
+    const startupSessionStillCurrent = async () => {
+      if (getSessionGeneration() !== startGen) return false;
+      let hasToken = false;
+      try {
+        hasToken = await tokenStorage.hasRefreshToken();
+      } catch {
+        hasToken = false;
+      }
+      return hasToken && getSessionGeneration() === startGen;
+    };
     try {
       const hasSession = await tokenStorage.hasRefreshToken();
       if (!hasSession) {
@@ -32,6 +48,8 @@ export const useAuth = () => {
       });
 
       const applySession = (session) => {
+        // M-1: a stale result (session ended while /v1/me was in flight) is never applied.
+        if (!session || session.stale) return;
         useAuthStore.getState().setAuth({
           isAuthenticated: true,
           user: session.profile,
@@ -105,16 +123,35 @@ export const useAuth = () => {
         } catch {
           stillHasSession = false;
         }
-        if (stillHasSession) {
+        const genUnchanged = getSessionGeneration() === startGen;
+        if (stillHasSession && genUnchanged) {
           useAuthStore.getState().setAuth({ isAuthenticated: true, user: cached });
-        } else {
+        } else if (!stillHasSession) {
           // The session was wiped while we waited (forced sign-out): stay signed out.
           useAuthStore.getState().clearAuth();
         }
-        settled.then((late) => {
+        // else: the session changed to a newer one (e.g. another sign-in); leave that state alone.
+        settled.then(async (late) => {
+          // M-1: if sign-out / wipe / a new sign-in happened while the background /v1/me was in
+          // flight, drop the late result. Never sign the UI back in without a session.
+          if (!(await startupSessionStillCurrent())) {
+            if (late.error) late.error = null;
+            return;
+          }
           if (late.error) handleError(late.error);
           else applySession(late.session);
         });
+        return;
+      }
+      if (!(await startupSessionStillCurrent())) {
+        // M-1: session ended or changed while /v1/me ran. Only clear when no session remains.
+        let hasToken = false;
+        try {
+          hasToken = await tokenStorage.hasRefreshToken();
+        } catch {
+          hasToken = false;
+        }
+        if (!hasToken) useAuthStore.getState().clearAuth();
         return;
       }
       if (outcome.error) handleError(outcome.error);
@@ -146,6 +183,9 @@ export const useAuth = () => {
   // Returns false when the user cancelled the "unsynced changes" warning and stayed signed in.
   const signOut = useCallback(async () => {
     if (!(await confirmDiscardUnsynced({ kind: "signOut" }))) return false;
+    // M-1: bump synchronously as soon as sign-out is confirmed, before any async cleanup, so an
+    // in-flight startup /v1/me that resolves mid-sign-out is rejected immediately.
+    bumpSessionGeneration();
     try {
       await apiClient.logout();
     } finally {

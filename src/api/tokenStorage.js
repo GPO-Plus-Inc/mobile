@@ -1,6 +1,18 @@
 import * as SecureStore from "expo-secure-store";
 import { getApiEnvironment, tokenKeySuffix } from "./environments";
 
+// Security vc19 M-1: monotonic session generation. Incremented on every session boundary (token wipe:
+// sign-out, forced sign-out, account deletion; and sign-in) so work started under an earlier session
+// (an in-flight /v1/me at startup) can detect that the session ended or changed before it writes back.
+let sessionGeneration = 0;
+export function getSessionGeneration() {
+  return sessionGeneration;
+}
+export function bumpSessionGeneration() {
+  sessionGeneration += 1;
+  return sessionGeneration;
+}
+
 const ACCESS_KEY = "prism.v1.accessToken";
 const REFRESH_KEY = "prism.v1.refreshToken";
 
@@ -55,6 +67,8 @@ function createSecureStoreAdapter(store = SecureStore, { extraWipeKeys = [] } = 
     // wipe({ allEnvironments: true }): full local wipe (account deletion), deletes WIPE_KEYS, i.e.
     // both environments' pairs, so no session of the other environment survives (Security F6).
     async wipe({ allEnvironments = false } = {}) {
+      // M-1: bump first, synchronously, before any delete awaits.
+      bumpSessionGeneration();
       // Delete each key independently (QA F3): a failure on the access token
       // must not leave the refresh token behind. Rethrow the first error after
       // every key has been attempted.
