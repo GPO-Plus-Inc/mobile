@@ -208,12 +208,23 @@ describe("QA #74 M-2: completed/canceled filter only for field roles", () => {
     expect(all).not.toContain("Done job B");
     expect(all).not.toContain("Canceled job C");
   });
-  test.each(["Dispatch Manager", "Admin", "Billing Manager"])("%s: completed and canceled jobs stay visible", (role) => {
+  // vc20 (Bryan): every role, office roles included, now gets the Open / Completed toggle (default
+  // Open), so completed and canceled jobs are one tap away under Completed instead of mixed in.
+  test.each(["Dispatch Manager", "Admin", "Billing Manager"])("%s: sees the Open / Completed toggle; completed and canceled jobs are under Completed", (role) => {
     signIn(role);
-    const all = renderList();
+    const t = render(React.createElement(JobsList, { jobs: mixed, refreshing: false, onRefresh: () => {}, insets: { bottom: 0 } }));
+    const all = textOf(t.toJSON());
+    expect(all).toContain("Open (1)");
+    expect(all).toContain("Completed (2)");
     expect(all).toContain("Open job A");
-    expect(all).toContain("Done job B");
-    expect(all).toContain("Canceled job C");
+    expect(all).not.toContain("Done job B");
+    const seg = t.root.findAll((n) => n.props?.testID === "jobs-segment-completed" && typeof n.props?.onPress === "function");
+    expect(seg.length).toBeGreaterThan(0);
+    act(() => seg[0].props.onPress());
+    const done = textOf(t.toJSON());
+    expect(done).toContain("Done job B");
+    expect(done).toContain("Canceled job C");
+    expect(done).not.toContain("Open job A");
   });
 });
 

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ScrollView,
   View,
@@ -19,9 +20,7 @@ import {
   getStatusLabel,
   getPriorityColor,
 } from "@/utils/jobHelpers";
-import { activeQueueJobs } from "@/utils/todaysQueue";
-import { useAuthStore } from "@/utils/auth/store";
-import { normalizeRole } from "@/utils/staffAccess";
+import { activeQueueJobs, isClosedJobStatus } from "@/utils/todaysQueue";
 
 // A badge only for a non-empty string that is not "normal" (case-insensitive). Missing / null / non-string -> none.
 export function hasPriorityBadge(priority) {
@@ -32,8 +31,65 @@ export function hasPriorityBadge(priority) {
   );
 }
 
-// QA #74 M-2: roles whose Today's Jobs is an active work queue.
-const FIELD_QUEUE_ROLES = new Set(["technician", "dsd driver"]);
+
+// vc20 (Bryan): every role gets an Open / Completed segmented toggle on the Jobs tab, default Open.
+// Open = jobs still to do (not completed, not canceled). Completed = closed jobs (completed, and
+// canceled / cancelled, which carry their own "Cancelled" badge so they are never mistaken for done
+// work). Office roles (Dispatch Manager, Admin, ...) still see completed / canceled jobs, now under
+// the Completed segment instead of mixed into one list.
+export const JOBS_SEGMENTS = Object.freeze({ OPEN: "open", COMPLETED: "completed" });
+
+export function closedJobs(jobs) {
+  if (!Array.isArray(jobs)) return [];
+  return jobs.filter((j) => j && isClosedJobStatus(j.status));
+}
+
+export function JobsSegmentToggle({ segment, onChange, openCount, completedCount }) {
+  const items = [
+    { key: JOBS_SEGMENTS.OPEN, label: `Open (${openCount})` },
+    { key: JOBS_SEGMENTS.COMPLETED, label: `Completed (${completedCount})` },
+  ];
+  return (
+    <View
+      testID="jobs-segment-toggle"
+      accessibilityRole="tablist"
+      style={{
+        flexDirection: "row",
+        backgroundColor: BLEND.primaryTint,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: BLEND.primaryTintBorder,
+        padding: 4,
+        marginBottom: 12,
+      }}
+    >
+      {items.map((item) => {
+        const selected = segment === item.key;
+        return (
+          <TouchableOpacity
+            key={item.key}
+            testID={`jobs-segment-${item.key}`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={item.label}
+            onPress={() => onChange(item.key)}
+            style={{
+              flex: 1,
+              alignItems: "center",
+              paddingVertical: 9,
+              borderRadius: 9,
+              backgroundColor: selected ? BLEND.primary : "transparent",
+            }}
+          >
+            <Text style={{ fontSize: 14, fontWeight: "700", color: selected ? BLEND.onPrimary : BLEND.primary }}>
+              {item.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
 
 export function JobsList({
   jobs,
@@ -48,9 +104,12 @@ export function JobsList({
   // MQA-17: for field roles (Technician, DSD Driver) completed and canceled jobs drop out of
   // Today's Jobs (the active queue). QA #74 M-2: office roles (Dispatch Manager, Admin, ...) keep
   // seeing every job, including completed and canceled ones, in their company / office view.
-  const userRole = useAuthStore((s) => s.user?.role);
-  const fieldRole = FIELD_QUEUE_ROLES.has(normalizeRole(userRole));
-  const queueJobs = fieldRole ? activeQueueJobs(jobs) : Array.isArray(jobs) ? jobs : [];
+  // vc20: defaults to Open every time the Jobs tab mounts.
+  const [segment, setSegment] = useState(JOBS_SEGMENTS.OPEN);
+  const showCompleted = segment === JOBS_SEGMENTS.COMPLETED;
+  const openJobs = activeQueueJobs(jobs);
+  const finishedJobs = closedJobs(jobs);
+  const queueJobs = showCompleted ? finishedJobs : openJobs;
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -73,6 +132,14 @@ export function JobsList({
       >
         Today's Jobs
       </Text>
+      {(
+        <JobsSegmentToggle
+          segment={segment}
+          onChange={setSegment}
+          openCount={openJobs.length}
+          completedCount={finishedJobs.length}
+        />
+      )}
       {queueJobs.length === 0 ? (
         <View
           style={{
@@ -93,7 +160,7 @@ export function JobsList({
               fontWeight: "500",
             }}
           >
-            No jobs assigned yet
+            {showCompleted ? "No completed jobs yet" : "No jobs assigned yet"}
           </Text>
           <Text
             style={{
@@ -103,7 +170,7 @@ export function JobsList({
               textAlign: "center",
             }}
           >
-            Check back later for new assignments
+            {showCompleted ? "Jobs you complete will show up here" : "Check back later for new assignments"}
           </Text>
         </View>
       ) : (

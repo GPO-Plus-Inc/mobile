@@ -1,4 +1,6 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useContext } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { queryClient as sharedQueryClient } from "@/utils/queryClient";
 import { Alert } from "react-native";
 import {
   v1,
@@ -17,6 +19,7 @@ import { SAVED_OFFLINE_MESSAGE } from "@/utils/offlineCapture";
 import { completionFailureMessage } from "@/utils/noInventoryRequired";
 import { normalizeJobStatus } from "@/utils/jobStatusActions";
 import { showToast } from "@/utils/toast";
+import { recordConfirmedJobStatus, refreshJobsLists } from "@/utils/jobsListSync";
 
 // Offline-first (item 64, flag-gated): the status changes that may be queued while offline.
 // QA #61 M-1: Pause is "scheduled" on the job screen (jobStatusActions); "assigned" kept for other callers.
@@ -65,6 +68,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
     // checkbox value is sent. Only a strict true adds no_inventory_required: true to the completion.
     getNoInventoryRequired,
   } = controls;
+  // vc20: the shared jobs lists (Home "Next Job", Jobs tab) learn about a confirmed status change.
+  // Read the provider client when there is one (the app always provides the shared client);
+  // hook-level tests that render useJobActions without a provider fall back to the shared client.
+  const queryClient = useContext(QueryClientContext) || sharedQueryClient;
   // Flag off (default): never queue a status change; behavior is exactly the online-only flow.
   const canQueueStatus = (s) => statusQueueEnabled === true && typeof queueJobStatus === "function" && QUEUEABLE.has(s);
   // PR #73 L-1: a completion queued offline carries the "No inventory required" choice read at tap time
@@ -225,6 +232,10 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
 
         if (response.ok) {
           console.log("Job status update successful, refreshing job detail");
+          // vc20: the server accepted this status change. Show it on the Home "Next Job" card and
+          // the Jobs tab right away, and refetch the jobs lists in the background.
+          recordConfirmedJobStatus(job.id ?? job._id, newStatus);
+          refreshJobsLists(queryClient);
           await fetchJobDetail();
 
           // Automatically start timer when job starts (not on restart: timer is manual on restart)
@@ -259,7 +270,7 @@ export function useJobActions(job, fetchJobDetail, controls = {}) {
         setUpdating(false);
       }
     },
-    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart, isOnline, queueJobStatus, statusQueueEnabled, getNoInventoryRequired],
+    [job, fetchJobDetail, startTimer, stopTimer, isClockedIn, clockStatus, refetchWorkStatus, markClockedOut, onClockInRequired, officeStart, isOnline, queueJobStatus, statusQueueEnabled, getNoInventoryRequired, queryClient],
   );
 
   // PM-7 (3): an offline tick that could not be queued (no signed-in identity, or storage failed) is rolled

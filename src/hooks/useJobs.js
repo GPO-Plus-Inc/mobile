@@ -1,4 +1,4 @@
-import { useMemo, useCallback, useEffect, useRef, useState } from "react";
+import { useMemo, useCallback, useEffect, useRef, useState, useContext } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useViewMode } from "@/utils/viewMode";
 import { v1 } from "@/api/v1";
@@ -10,6 +10,13 @@ import { apiOrigin } from "@/api/offlineQueue";
 import { getApiBaseUrl } from "@/api/config";
 import { getRoleCapabilities } from "@/utils/roleCapabilities";
 import { isClosedJobStatus } from "@/utils/todaysQueue";
+import { NavigationContext } from "@react-navigation/core";
+import {
+  applyConfirmedJobStatuses,
+  jobsListRequestMarker,
+  reconcileConfirmedJobStatuses,
+  subscribeJobStatusChanges,
+} from "@/utils/jobsListSync";
 
 // Roles that list EVERY company job (Dispatch Manager) use the company scope (Prism API #44 planned
 // contract: GET /v1/jobs?scope=company&date=all, same limit/offset/hasMore paging as today's list).
@@ -86,6 +93,9 @@ function intersect(a, b) {
 export function useJobs(user) {
   const queryClient = useQueryClient();
   const { role } = useViewMode(); // "technician" | "dsd" | ...
+  // vc20: re-render when a job's confirmed status changes on the job screen, so the overlay applies.
+  const [statusRevision, setStatusRevision] = useState(0);
+  useEffect(() => subscribeJobStatusChanges(() => setStatusRevision((n) => n + 1)), []);
   // QA Low: once the company scope fails on a later page, this hook stays assigned-only until a refresh,
   // and page 1 is refetched as assigned-only (no mixed list types, gaps or duplicates).
   const [companyFallback, setCompanyFallback] = useState(false);
@@ -163,6 +173,7 @@ export function useJobs(user) {
       : undefined,
     queryFn: async () => {
       const epoch = getSessionEpoch();
+      const startedAt = jobsListRequestMarker();
       const { ok, data, status, scope } = await fetchJobsPage({
         companyScope,
         role,
@@ -173,6 +184,8 @@ export function useJobs(user) {
         throw new Error(`Failed to load jobs [${status}]`);
       }
       const baseJobs = filterByType(data?.jobs || []);
+      // vc20: this request started after some confirmed status changes; its answer wins for those jobs.
+      reconcileConfirmedJobStatuses(baseJobs, startedAt);
       const hasMore = !!data?.hasMore;
       // persist
       try {
@@ -205,6 +218,7 @@ export function useJobs(user) {
         baseJobs.length + extraPages.reduce((n, p) => n + p.length, 0);
       // Page N uses the scope page 1 was SERVED with, so a page-1 fallback never pages the company list.
       const baseScope = query.data?.scope ?? requestedScope;
+      const startedAt = jobsListRequestMarker();
       const { ok, data, scope } = await fetchJobsPage({
         companyScope: baseScope === "company",
         role,
@@ -220,6 +234,7 @@ export function useJobs(user) {
         return;
       }
       const newPage = filterByType(data?.jobs || []);
+      reconcileConfirmedJobStatuses(newPage, startedAt);
       setExtraPages((prev) => [...prev, newPage]);
     } finally {
       setLoadingMore(false);
@@ -227,8 +242,10 @@ export function useJobs(user) {
   }, [loadingMore, baseJobs.length, extraPages, role, filterByType, query.data?.scope, requestedScope]);
 
   const jobs = useMemo(() => {
-    return dedupeJobsById([...(baseJobs || []), ...extraPages.flat()]);
-  }, [baseJobs, extraPages]);
+    // vc20: overlay the status the server confirmed on the job screen (covers the cached list, the
+    // saved offline copy and extra pages) until a newer list response replaces it.
+    return applyConfirmedJobStatuses(dedupeJobsById([...(baseJobs || []), ...extraPages.flat()]));
+  }, [baseJobs, extraPages, statusRevision]);
 
   // QA L-1: after a company-list fallback, leaving the fallback flips the query key to the company key. A
   // refetch fired in the same tick would still run the OLD (assigned) queryFn, and the company key would
@@ -241,6 +258,33 @@ export function useJobs(user) {
       query.refetch();
     }
   });
+
+  // vc20: Home and the Jobs tab stay mounted inside the tab navigator, so coming back to them never
+  // remounts or refetches. Refetch the list whenever this screen regains focus after being blurred
+  // (e.g. Finish Job -> Home). Read from NavigationContext directly so trees without a navigator
+  // (tests) are simply treated as focused. Listeners are removed on unmount.
+  const navigation = useContext(NavigationContext);
+  const refetchRef = useRef(null);
+  refetchRef.current = () => {
+    if (companyFallback) return;
+    query.refetch();
+  };
+  useEffect(() => {
+    if (!navigation || typeof navigation.addListener !== "function") return undefined;
+    let blurred = typeof navigation.isFocused === "function" ? !navigation.isFocused() : false;
+    const unsubBlur = navigation.addListener("blur", () => {
+      blurred = true;
+    });
+    const unsubFocus = navigation.addListener("focus", () => {
+      if (!blurred) return;
+      blurred = false;
+      if (typeof refetchRef.current === "function") refetchRef.current();
+    });
+    return () => {
+      if (typeof unsubBlur === "function") unsubBlur();
+      if (typeof unsubFocus === "function") unsubFocus();
+    };
+  }, [navigation]);
 
   const onRefresh = useCallback(() => {
     setExtraPages([]);

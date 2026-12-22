@@ -16,6 +16,7 @@ import { apiClient } from "@/api";
 import { tokenStorage } from "@/api/tokenStorage";
 import { OFFLINE_STORAGE_KEYS } from "@/api/offlineStorage";
 import { queryClient } from "@/utils/queryClient";
+import { resetConfirmedJobStatuses } from "@/utils/jobsListSync";
 import { useAuthStore } from "@/utils/auth/store";
 import { clearCrashBreadcrumbs, setCrashUser } from "@/utils/crashReporting";
 import { beginLocalWipe } from "@/utils/wipeGate";
@@ -152,7 +153,7 @@ export const WIPE_STEPS = [
   }],
   ["apiSession", () => apiClient.wipeSession()],
   ["asyncStorage", clearAsyncStorage],
-  ["queryCache", () => queryClient.clear()],
+  ["queryCache", () => { queryClient.clear(); resetConfirmedJobStatuses(); }],
   ["authStore", () => useAuthStore.getState().clearAuth()],
   ["sentryUser", () => setCrashUser(null)],
   ["sentryBreadcrumbs", () => clearCrashBreadcrumbs()],

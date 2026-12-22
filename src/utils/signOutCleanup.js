@@ -16,6 +16,7 @@ import { deleteQueuedFiles } from "@/utils/wipeLocalData";
 import { clearLocationBatches } from "@/utils/locationBatchBuffer";
 import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
 import { clearClockAttempt } from "@/utils/clockAttempt";
+import { resetConfirmedJobStatuses } from "@/utils/jobsListSync";
 
 export async function clearUserDataOnSignOut() {
   const result = { held: false, failed: [] };
@@ -32,6 +33,13 @@ export async function clearUserDataOnSignOut() {
     queryClient.clear();
   } catch {
     result.failed.push("queryCache");
+  }
+
+  // vc20: job statuses confirmed for the previous user never carry over to the next sign-in.
+  try {
+    resetConfirmedJobStatuses();
+  } catch {
+    result.failed.push("jobStatusOverlay");
   }
 
   // Security L-1 (mobile #51): the next user on this phone sees the location disclosure again. Always
