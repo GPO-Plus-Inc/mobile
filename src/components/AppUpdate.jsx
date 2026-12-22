@@ -1,6 +1,6 @@
 // vc15: Blend-styled Android update UI. AppUpdateBanner (non-blocking, above the tab content) and
 // AppUpdateCard (Settings). Copy is fixed; no server text is ever shown.
-import { View, Text, TouchableOpacity } from "react-native";
+import { View, Text, TouchableOpacity, ActivityIndicator } from "react-native";
 import { Download, Settings as SettingsGlyph, X } from "lucide-react-native";
 import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
@@ -104,14 +104,48 @@ export function SettingsTabIcon({ color }) {
 }
 
 
-export function appUpdateStatusText(u) {
-  if (u.updateAvailable) {
-    return "Update available: " + latestLabel(u.latestVersionName, u.latestVersionCode);
+/**
+ * vc20: "Checked just now" when the last successful check finished less than 60 s ago, otherwise
+ * "Checked " + the local time (plus a short date when it was on an earlier day). "" when never checked.
+ */
+export function formatLastChecked(lastCheckedAt, now = Date.now()) {
+  if (typeof lastCheckedAt !== "number" || !Number.isFinite(lastCheckedAt) || lastCheckedAt <= 0) return "";
+  const age = now - lastCheckedAt;
+  if (age < 60_000) return "Checked just now";
+  const d = new Date(lastCheckedAt);
+  if (Number.isNaN(d.getTime())) return "";
+  let time;
+  try {
+    time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  } catch {
+    time = d.toLocaleTimeString();
   }
-  if (u.status === UPDATE_STATUS.UP_TO_DATE) return "Up to date";
-  if (u.status === UPDATE_STATUS.CHECKING) return "Checking for updates\u2026";
-  if (u.status === UPDATE_STATUS.UNKNOWN) return "Couldn\u2019t check for updates";
-  return "";
+  const n = new Date(now);
+  const sameDay =
+    d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  if (!sameDay) {
+    let day;
+    try {
+      day = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    } catch {
+      day = d.toLocaleDateString();
+    }
+    return "Checked " + day + ", " + time;
+  }
+  return "Checked " + time;
+}
+
+export function appUpdateStatusText(u) {
+  let base = "";
+  if (u.updateAvailable) {
+    base = "Update available: " + latestLabel(u.latestVersionName, u.latestVersionCode);
+  } else if (u.status === UPDATE_STATUS.UP_TO_DATE) base = "Up to date";
+  else if (u.status === UPDATE_STATUS.CHECKING) return "Checking for updates\u2026";
+  else if (u.status === UPDATE_STATUS.UNKNOWN) return "Couldn\u2019t check for updates";
+  if (!base) return "";
+  // Append the last-checked time only to a confirmed result, never to failure / in-progress copy.
+  const checked = formatLastChecked(u.lastCheckedAt);
+  return checked ? base + " \u00b7 " + checked : base;
 }
 
 export function AppUpdateCard() {
@@ -159,6 +193,25 @@ export function AppUpdateCard() {
         </Text>
       ) : null}
       <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+        {/* vc20: "Check for Updates" on the left, Play Store / "Update App" on the right. */}
+        <TouchableOpacity
+          testID="settings-app-update-check"
+          onPress={() => u.check()}
+          disabled={Boolean(u.isChecking)}
+          accessibilityRole="button"
+          accessibilityLabel={u.isChecking ? "Checking for updates" : "Check for Updates"}
+          accessibilityState={{ disabled: Boolean(u.isChecking), busy: Boolean(u.isChecking) }}
+          style={[secondary, u.isChecking ? { opacity: 0.7 } : null]}
+        >
+          {u.isChecking ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <ActivityIndicator testID="settings-app-update-check-spinner" size="small" color={BLEND.primary} />
+              <Text style={secondaryText}>{"Checking\u2026"}</Text>
+            </View>
+          ) : (
+            <Text style={secondaryText}>Check for Updates</Text>
+          )}
+        </TouchableOpacity>
         {u.updateAvailable ? (
           <TouchableOpacity
             testID="settings-app-update-update"
@@ -180,15 +233,6 @@ export function AppUpdateCard() {
             <Text style={secondaryText}>Open Play Store</Text>
           </TouchableOpacity>
         )}
-        <TouchableOpacity
-          testID="settings-app-update-check"
-          onPress={() => u.check()}
-          accessibilityRole="button"
-          accessibilityLabel="Check for Updates"
-          style={secondary}
-        >
-          <Text style={secondaryText}>Check for Updates</Text>
-        </TouchableOpacity>
       </View>
     </View>
   );
