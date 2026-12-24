@@ -209,7 +209,7 @@ export function useJobInventory(jobId, offline = {}) {
       Alert.alert("Service Locked", HIDDEN_LINE_LOCKED_MESSAGE);
       return true;
     }
-    if (!line && roleHidesFlaggedServices(role) && serverLockedIds.has(String(lineItemId))) {
+    if (!line && roleHidesFlaggedServices(role) && serverLockedRef.current.has(String(lineItemId))) {
       Alert.alert("Service Locked", HIDDEN_LINE_LOCKED_MESSAGE);
       return true;
     }
