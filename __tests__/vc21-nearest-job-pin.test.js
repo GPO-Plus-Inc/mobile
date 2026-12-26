@@ -2,6 +2,15 @@
 // Location privacy: the Jobs tab never asks the OS for location permission.
 jest.setTimeout(30000);
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
+// Security PR #92 L-1: the Jobs tab reads location only for a clocked-in, GPS-capable user who
+// acknowledged the disclosure and is not in privacy mode. The ack lives in SecureStore.
+const mockSecure = { store: {} };
+jest.mock("expo-secure-store", () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
+  getItemAsync: jest.fn(async (k) => (k in mockSecure.store ? mockSecure.store[k] : null)),
+  setItemAsync: jest.fn(async (k, v) => { mockSecure.store[k] = v; }),
+  deleteItemAsync: jest.fn(async (k) => { delete mockSecure.store[k]; }),
+}));
 jest.mock("@sentry/react-native", () => ({ init: jest.fn(), wrap: jest.fn((C) => C), setUser: jest.fn(), nativeCrash: jest.fn() }));
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -37,7 +46,7 @@ jest.mock("expo-location", () => ({
   hasStartedLocationUpdatesAsync: jest.fn(async () => false),
 }));
 
-const mockState = { me: null, list: [] };
+const mockState = { me: null, list: [], clockedIn: true };
 jest.mock("../src/api/v1", () => {
   const actual = jest.requireActual("../src/api/v1");
   const request = async (p, init) => {
@@ -46,7 +55,7 @@ jest.mock("../src/api/v1", () => {
     let body;
     if (path === "/v1/me") body = mockState.me;
     else if (path === "/v1/jobs" && method === "GET") body = { jobs: mockState.list.map((j) => ({ ...j })), hasMore: false };
-    else if (path === "/v1/work-sessions") body = { isClockedIn: true, status: "clocked_in" };
+    else if (path === "/v1/work-sessions") body = { isClockedIn: mockState.clockedIn, status: mockState.clockedIn ? "clocked_in" : "clocked_out" };
     else body = { items: [], data: [], activities: [], total: 0 };
     const text = JSON.stringify(body);
     return { ok: true, status: 200, text: async () => text, json: async () => JSON.parse(text), headers: { get: () => null } };
@@ -124,7 +133,11 @@ afterEach(() => {
   mockLoc.lastKnown = null;
   mockLoc.current = null;
   mockLoc.hangCurrent = false;
+  mockState.clockedIn = true;
+  mockSecure.store = {};
   jest.clearAllMocks();
+  const AsyncStorage = require("@react-native-async-storage/async-storage");
+  return AsyncStorage.clear();
 });
 
 describe("nearestJob helpers", () => {
@@ -266,10 +279,13 @@ describe("JobsList nearest badge", () => {
 });
 
 describe("Jobs tab driver location (read-only, never prompts)", () => {
-  function signIn() {
+  function signIn(role = "Technician", id = "u-tech") {
     const { useAuthStore } = require("../src/utils/auth/store");
-    mockState.me = { id: "u-tech", role: "Technician", permissions: [] };
-    useAuthStore.setState({ isReady: true, isAuthenticated: true, featureFlags: { dsd: true }, user: { id: "u-tech", role: "Technician", organizationId: "o1", permissions: [] } });
+    mockState.me = { id, role, permissions: [] };
+    useAuthStore.setState({ isReady: true, isAuthenticated: true, featureFlags: { dsd: true }, user: { id, role, organizationId: "o1", permissions: [] } });
+  }
+  function ackDisclosure(id = "u-tech") {
+    mockSecure.store["prism.v1.locationDisclosureAck"] = JSON.stringify({ u: id });
   }
   async function renderJobsTab() {
     const QC = require("@tanstack/react-query");
@@ -286,6 +302,7 @@ describe("Jobs tab driver location (read-only, never prompts)", () => {
 
   beforeEach(() => {
     signIn();
+    ackDisclosure();
     mockState.list = [FAR, MID, NEAR].map((j) => ({ ...j }));
   });
 
@@ -369,5 +386,254 @@ describe("Jobs tab driver location (read-only, never prompts)", () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
     client.clear();
+  });
+});
+
+// Security PR #92 follow-up: L-1 privacy gates, L-2 maxAge, L-3 no overlapping reads, L-4 AppState.
+describe("Jobs tab driver location privacy gates (Security PR #92 L-1..L-4)", () => {
+  const AsyncStorage = require("@react-native-async-storage/async-storage");
+  const { RefreshControl } = require("react-native");
+  const pos = () => ({ coords: { latitude: DRIVER.latitude, longitude: DRIVER.longitude } });
+  let clients = [];
+  function signInAs(role = "Technician", id = "u-tech") {
+    const { useAuthStore } = require("../src/utils/auth/store");
+    mockState.me = { id, role, permissions: [] };
+    useAuthStore.setState({ isReady: true, isAuthenticated: true, featureFlags: { dsd: true }, user: { id, role, organizationId: "o1", permissions: [] } });
+  }
+  async function renderJobsTab() {
+    const QC = require("@tanstack/react-query");
+    const client = new QC.QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    clients.push(client);
+    const Screen = require("../src/app/(tabs)/index.jsx").default;
+    let t;
+    await act(async () => {
+      t = renderer.create(React.createElement(QC.QueryClientProvider, { client }, React.createElement(Screen)));
+    });
+    trees.push(t);
+    await settle(20);
+    return { t, client };
+  }
+  async function pullToRefresh(t) {
+    const rc = t.root.findAllByType(RefreshControl)[0];
+    await act(async () => { rc.props.onRefresh(); });
+    await settle(20);
+  }
+  function expectNoLocationRead() {
+    expect(Location.getForegroundPermissionsAsync).not.toHaveBeenCalled();
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+    expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+  }
+  function expectNormalOrder(t) {
+    expect(badges(t)).toHaveLength(0);
+    expect(cardTitles(t)).toEqual(["Job far", "Job mid", "Job near"]);
+  }
+
+  beforeEach(() => {
+    signInAs();
+    mockSecure.store["prism.v1.locationDisclosureAck"] = JSON.stringify({ u: "u-tech" });
+    mockState.clockedIn = true;
+    mockState.list = [FAR, MID, NEAR].map((j) => ({ ...j }));
+    mockLoc.lastKnown = pos();
+    mockLoc.current = pos();
+  });
+  afterEach(() => {
+    while (clients.length) clients.pop().clear();
+  });
+
+  it("all gates satisfied + permission granted: reads with maxAge 60s and pins the nearest open job", async () => {
+    const { t } = await renderJobsTab();
+    expect(Location.getLastKnownPositionAsync).toHaveBeenCalledWith({ maxAge: 60000 });
+    expect(badges(t)).toHaveLength(1);
+    expect(cardTitles(t)[0]).toBe("Job near");
+  });
+
+  it("clocked out: no location read, no Nearest badge, normal order", async () => {
+    mockState.clockedIn = false;
+    const { t } = await renderJobsTab();
+    expectNoLocationRead();
+    expectNormalOrder(t);
+    await pullToRefresh(t);
+    expectNoLocationRead();
+    expectNormalOrder(t);
+  });
+
+  it("privacy mode enabled: no location read, no Nearest badge", async () => {
+    await AsyncStorage.setItem("locationSettings", JSON.stringify({ privacyModeEnabled: true }));
+    const { t } = await renderJobsTab();
+    expectNoLocationRead();
+    expectNormalOrder(t);
+  });
+
+  it.each(["Dispatch Manager", "Billing Manager", "Sales Manager"])("view-only role %s: no location read, no Nearest badge", async (role) => {
+    signInAs(role);
+    const { t } = await renderJobsTab();
+    expectNoLocationRead();
+    expect(badges(t)).toHaveLength(0);
+  });
+
+  it("disclosure not acknowledged by this user: no location read, no Nearest badge", async () => {
+    mockSecure.store = {};
+    const { t } = await renderJobsTab();
+    expectNoLocationRead();
+    expectNormalOrder(t);
+  });
+
+  it("disclosure acknowledged by a different user on a shared phone: no location read", async () => {
+    mockSecure.store["prism.v1.locationDisclosureAck"] = JSON.stringify({ u: "someone-else" });
+    const { t } = await renderJobsTab();
+    expectNoLocationRead();
+    expectNormalOrder(t);
+  });
+
+  it("clocking out after a fix was loaded clears the position and removes the Nearest badge", async () => {
+    const { t, client } = await renderJobsTab();
+    expect(badges(t)).toHaveLength(1);
+    Location.getLastKnownPositionAsync.mockClear();
+    Location.getCurrentPositionAsync.mockClear();
+    mockState.clockedIn = false;
+    await act(async () => {
+      client.setQueryData(["work-status"], { isClockedIn: false, lunchActive: false, breakActive: false, totalSecondsToday: 0, lunchSecondsToday: 0, restSecondsToday: 0, breaksToday: [] });
+    });
+    await settle(10);
+    expect(badges(t)).toHaveLength(0);
+    expect(cardTitles(t)).toEqual(["Job far", "Job mid", "Job near"]);
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it("enabling privacy mode after a fix was loaded clears the badge on the next refresh", async () => {
+    const { t } = await renderJobsTab();
+    expect(badges(t)).toHaveLength(1);
+    await AsyncStorage.setItem("locationSettings", JSON.stringify({ privacyModeEnabled: true }));
+    Location.getLastKnownPositionAsync.mockClear();
+    Location.getCurrentPositionAsync.mockClear();
+    await pullToRefresh(t);
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+    expectNormalOrder(t);
+  });
+
+  it("switching to a user who has not acknowledged the disclosure clears the badge", async () => {
+    const { t } = await renderJobsTab();
+    expect(badges(t)).toHaveLength(1);
+    const { useAuthStore } = require("../src/utils/auth/store");
+    Location.getLastKnownPositionAsync.mockClear();
+    await act(async () => {
+      useAuthStore.setState({ user: { id: "u-second", role: "Technician", organizationId: "o1", permissions: [] } });
+    });
+    await settle(10);
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+    expectNormalOrder(t);
+  });
+
+  it("coalesces overlapping refreshes into one follow-up read (no concurrent reads)", async () => {
+    const { t } = await renderJobsTab();
+    let active = 0;
+    let maxActive = 0;
+    let calls = 0;
+    const resolvers = [];
+    Location.getCurrentPositionAsync.mockImplementation(() => {
+      calls += 1;
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise((r) => resolvers.push((v) => { active -= 1; r(v); }));
+    });
+    const rc = t.root.findAllByType(RefreshControl)[0];
+    await act(async () => { rc.props.onRefresh(); });
+    await settle(6);
+    expect(calls).toBe(1);
+    await act(async () => { rc.props.onRefresh(); rc.props.onRefresh(); rc.props.onRefresh(); });
+    await settle(6);
+    expect(calls).toBe(1); // still waiting on the first read
+    await act(async () => { resolvers.shift()(pos()); });
+    await settle(6);
+    expect(calls).toBe(2); // exactly one coalesced follow-up
+    await act(async () => { resolvers.shift()(pos()); });
+    await settle(6);
+    expect(calls).toBe(2);
+    expect(maxActive).toBe(1);
+    expect(badges(t)).toHaveLength(1);
+  });
+
+  it("unmount during a pending read clears the 10s timeout timer", async () => {
+    jest.useFakeTimers();
+    const timersAdded = new Set();
+    const delays = new Map();
+    const cleared = new Set();
+    const realSet = global.setTimeout;
+    const realClear = global.clearTimeout;
+    const hadSet = Object.prototype.hasOwnProperty.call(global, "setTimeout");
+    const hadClear = Object.prototype.hasOwnProperty.call(global, "clearTimeout");
+    const setSpy = jest.spyOn(global, "setTimeout").mockImplementation((fn, ms, ...a) => { const id = realSet(fn, ms, ...a); timersAdded.add(id); delays.set(id, ms); return id; });
+    const clearSpy = jest.spyOn(global, "clearTimeout").mockImplementation((id) => { cleared.add(id); return realClear(id); });
+    try {
+      mockLoc.hangCurrent = true;
+      const QC = require("@tanstack/react-query");
+      const client = new QC.QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+      clients.push(client);
+      const Screen = require("../src/app/(tabs)/index.jsx").default;
+      let t;
+      await act(async () => {
+        t = renderer.create(React.createElement(QC.QueryClientProvider, { client }, React.createElement(Screen)));
+      });
+      for (let i = 0; i < 10; i++) await act(async () => { await jest.advanceTimersByTimeAsync(20); });
+      expect(Location.getCurrentPositionAsync).toHaveBeenCalled();
+      const pendingTimeout = [...timersAdded].find((id) => delays.get(id) === 10000 && !cleared.has(id));
+      expect(pendingTimeout).toBeDefined();
+      act(() => t.unmount());
+      expect(cleared.has(pendingTimeout)).toBe(true);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+      jest.useRealTimers();
+      if (!hadSet || typeof global.setTimeout !== "function") global.setTimeout = realSet;
+      if (!hadClear || typeof global.clearTimeout !== "function") global.clearTimeout = realClear;
+    }
+  });
+
+  it("does not start the current-position read if unmounted during the permission check", async () => {
+    let resolvePerm;
+    Location.getForegroundPermissionsAsync.mockImplementationOnce(() => new Promise((r) => { resolvePerm = r; }));
+    const QC = require("@tanstack/react-query");
+    const client = new QC.QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    clients.push(client);
+    const Screen = require("../src/app/(tabs)/index.jsx").default;
+    let t;
+    await act(async () => {
+      t = renderer.create(React.createElement(QC.QueryClientProvider, { client }, React.createElement(Screen)));
+    });
+    await settle(10);
+    expect(typeof resolvePerm).toBe("function");
+    act(() => t.unmount());
+    await act(async () => { resolvePerm({ status: "granted" }); });
+    await settle(6);
+    expect(Location.getLastKnownPositionAsync).not.toHaveBeenCalled();
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled();
+  });
+
+  it("re-checks permission and refreshes when the app returns to the foreground; removes the listener on unmount", async () => {
+    const { AppState } = require("react-native");
+    const handlers = [];
+    const remove = jest.fn();
+    const spy = jest.spyOn(AppState, "addEventListener").mockImplementation((evt, cb) => {
+      if (evt === "change") handlers.push(cb);
+      return { remove };
+    });
+    try {
+      mockLoc.permission = "denied";
+      const { t } = await renderJobsTab();
+      expect(handlers.length).toBeGreaterThan(0);
+      expectNormalOrder(t);
+      mockLoc.permission = "granted";
+      await act(async () => { handlers.forEach((h) => h("active")); });
+      await settle(10);
+      expect(badges(t)).toHaveLength(1);
+      act(() => t.unmount());
+      trees.pop();
+      expect(remove).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
