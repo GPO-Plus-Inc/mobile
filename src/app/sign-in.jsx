@@ -25,6 +25,7 @@ import { StatusBar } from "expo-status-bar";
 import { BLEND, FONT_FAMILY, RADIUS } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
 import { BrandMark } from "@/components/BrandMark";
+import { BetaBadge } from "@/components/BetaBadge";
 
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
@@ -85,7 +86,11 @@ export default function SignInScreen() {
     >
       <StatusBar style="light" />
       <View style={[styles.header, { paddingTop: insets.top + 24 }]} testID="sign-in-header">
-        <BrandMark size={32} />
+        {/* vc21: BETA pill beside the PRISM+ mark. */}
+        <View style={styles.headerBrandRow} testID="sign-in-brand-row">
+          <BrandMark size={32} />
+          <BetaBadge testID="sign-in-beta-badge" style={{ marginLeft: 10 }} />
+        </View>
       </View>
       <View style={styles.content}>
       <Text style={[styles.title, heading]}>Sign in</Text>
@@ -172,6 +177,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingBottom: 24,
   },
+  headerBrandRow: { flexDirection: "row", alignItems: "center" },
   headerSubtitle: { color: BLEND.onHeaderMuted, fontSize: 14, marginTop: 4, letterSpacing: 0.5 },
   content: { flex: 1, paddingHorizontal: 24, paddingTop: 24 },
   title: { fontSize: 26, fontWeight: "700", color: BLEND.text, marginBottom: 8 },

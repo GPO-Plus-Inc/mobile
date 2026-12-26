@@ -21,6 +21,7 @@ import { BLEND, FONT_FAMILY } from "@/constants/brand";
 import { headerColor, primaryColor } from "@/theme/brand";
 import { useBrandFont } from "@/theme/fonts";
 import { BrandMark } from "@/components/BrandMark";
+import { BetaBadge } from "@/components/BetaBadge";
 import { useJobBreadcrumb } from "@/utils/jobBreadcrumb";
 import { useWorkingJobHeaderHidden } from "@/utils/workingJobHeader";
 import { getTabHrefOption, isStaffRole } from "@/utils/staffAccess";
@@ -60,6 +61,20 @@ export function JobBreadcrumbTitle() {
       >
         {label}
       </Text>
+    </View>
+  );
+}
+
+// vc21 (Bryan): the Home top bar shows the PRISM+ mark followed by the understated BETA pill.
+// Only the Home tab uses this title; the job screen keeps its own breadcrumb title unchanged.
+export function HomeHeaderTitle() {
+  return (
+    <View
+      testID="home-header-brand"
+      style={{ flexDirection: "row", alignItems: "center", maxWidth: "100%" }}
+    >
+      <BrandMark size={20} />
+      <BetaBadge testID="home-beta-badge" />
     </View>
   );
 }
@@ -175,6 +190,8 @@ export default function TabLayout() {
         name="home"
         options={{
           title: "Home",
+          // vc21: BETA pill beside the PRISM+ mark on Home only.
+          headerTitle: () => <HomeHeaderTitle />,
           href: getTabHrefOption(visible, "home"),
           tabBarIcon: ({ color, size }) => <HomeIcon color={color} size={24} />,
         }}
