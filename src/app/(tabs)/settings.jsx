@@ -350,8 +350,9 @@ export default function SettingsScreen() {
 
         {/* App Info */}
         <View style={{ alignItems: "center", marginTop: 20 }}>
-          <Text style={{ fontSize: 12, color: "#9CA3AF" }}>
-            Field Service Manager v1.0
+          {/* vc21 (Bryan): label this build as the beta version. */}
+          <Text testID="settings-app-version" style={{ fontSize: 12, color: "#9CA3AF" }}>
+            Field Service Manager v1.0 (Beta)
           </Text>
           {/* Show offline indicator in app info if needed */}
           {!isOnline && (
