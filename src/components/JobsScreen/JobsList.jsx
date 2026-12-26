@@ -21,6 +21,7 @@ import {
   getPriorityColor,
 } from "@/utils/jobHelpers";
 import { activeQueueJobs, isClosedJobStatus } from "@/utils/todaysQueue";
+import { pinNearestOpenJob, nearestBadgeLabel, isNearestJob } from "@/utils/nearestJob";
 
 // A badge only for a non-empty string that is not "normal" (case-insensitive). Missing / null / non-string -> none.
 export function hasPriorityBadge(priority) {
@@ -100,6 +101,8 @@ export function JobsList({
   hasMore = false,
   onLoadMore,
   loadingMore,
+  // vc21: driver's current position ({ latitude, longitude }) or null. Null -> normal order, no badge.
+  driverLocation = null,
 }) {
   // MQA-17: for field roles (Technician, DSD Driver) completed and canceled jobs drop out of
   // Today's Jobs (the active queue). QA #74 M-2: office roles (Dispatch Manager, Admin, ...) keep
@@ -109,7 +112,12 @@ export function JobsList({
   const showCompleted = segment === JOBS_SEGMENTS.COMPLETED;
   const openJobs = activeQueueJobs(jobs);
   const finishedJobs = closedJobs(jobs);
-  const queueJobs = showCompleted ? finishedJobs : openJobs;
+  // vc21 (Bryan): on the Open view only, pin the nearest open job to the top and mark it "Nearest".
+  // Completed keeps its normal order and never shows the badge. No position / no coordinates -> unchanged.
+  const pinned = showCompleted
+    ? { jobs: openJobs, nearestJobId: null, nearestDistanceMiles: null }
+    : pinNearestOpenJob(openJobs, driverLocation);
+  const queueJobs = showCompleted ? finishedJobs : pinned.jobs;
   return (
     <ScrollView
       style={{ flex: 1 }}
@@ -174,7 +182,9 @@ export function JobsList({
           </Text>
         </View>
       ) : (
-        queueJobs.map((job) => (
+        queueJobs.map((job) => {
+          const isNearest = !showCompleted && isNearestJob(job, pinned.nearestJobId);
+          return (
           <TouchableOpacity
             key={job.id}
             onPress={() => router.push(`/(tabs)/job/${job.id}`)}
@@ -199,6 +209,29 @@ export function JobsList({
               }}
             >
               <View style={{ flex: 1, marginRight: 12 }}>
+                {isNearest && (
+                  <View
+                    testID="nearest-job-badge"
+                    accessibilityLabel="Nearest open job"
+                    style={{
+                      alignSelf: "flex-start",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      backgroundColor: BLEND.primaryTint,
+                      borderWidth: 1,
+                      borderColor: BLEND.primaryTintBorder,
+                      borderRadius: 9999,
+                      paddingHorizontal: 8,
+                      paddingVertical: 2,
+                      marginBottom: 6,
+                    }}
+                  >
+                    <MapPin size={12} color={BLEND.primary} />
+                    <Text style={{ fontSize: 11, fontWeight: "700", color: BLEND.primary, marginLeft: 4 }}>
+                      {nearestBadgeLabel(pinned.nearestDistanceMiles)}
+                    </Text>
+                  </View>
+                )}
                 <Text
                   style={{
                     fontSize: 16,
@@ -331,7 +364,8 @@ export function JobsList({
               </View>
             )}
           </TouchableOpacity>
-        ))
+          );
+        })
       )}
 
       {hasMore && (
