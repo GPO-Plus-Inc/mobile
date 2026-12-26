@@ -3,7 +3,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { useUser } from "@/utils/useUser";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
+import { useCallback } from "react";
 import { useJobs } from "@/hooks/useJobs";
+import { useCurrentDriverLocation } from "@/hooks/useCurrentDriverLocation";
 import { Header } from "@/components/JobsScreen/Header";
 import { JobsList } from "@/components/JobsScreen/JobsList";
 import useBranding from "@/utils/useBranding";
@@ -30,6 +32,12 @@ export default function JobsScreen() {
     lastUpdated,
     fromCache,
   } = useJobs(user);
+  // vc21: read-only driver position for the "Nearest" pin. Never prompts for location permission.
+  const { driverLocation, refreshDriverLocation } = useCurrentDriverLocation();
+  const handleRefresh = useCallback(() => {
+    refreshDriverLocation();
+    return onRefresh();
+  }, [refreshDriverLocation, onRefresh]);
   const offline = useIsOffline();
   const pendingCount = usePendingSyncCount();
 
@@ -60,7 +68,8 @@ export default function JobsScreen() {
       <JobsList
         jobs={jobs}
         refreshing={refreshing || workStatusQuery.isFetching}
-        onRefresh={onRefresh}
+        onRefresh={handleRefresh}
+        driverLocation={driverLocation}
         insets={insets}
         accent={primaryColor(accent)}
         hasMore={hasMore}
