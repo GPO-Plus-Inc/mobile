@@ -61,8 +61,10 @@ export function stripCasePrefix(itemName, caseLabel) {
 export function groupPlanogramItemsByCase(planogram, items) {
   const list = (Array.isArray(items) ? items : []).filter(isObj);
   const rawCases = Array.isArray(planogram?.cases) ? planogram.cases.filter(isObj) : [];
+  // QA-1: API #344 returns cases: [{ id, name, label: "", caseId: null }] for locations without
+  // display cases. Group by case only when a real caseId is present.
   const hasCaseMetadata =
-    rawCases.length > 0 || list.some((item) => Boolean(caseIdOf(item) || trimmed(item?.caseLabel)));
+    rawCases.some((c) => Boolean(caseIdOf(c))) || list.some((item) => Boolean(caseIdOf(item)));
   const fallbackName = trimmed(planogram?.name) || "Display Case";
 
   if (!hasCaseMetadata) {

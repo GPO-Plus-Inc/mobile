@@ -412,3 +412,39 @@ describe("error mapping & standing constraints", () => {
     expect(contractSrc).not.toMatch(/completedAt|cancelledAt|zoho/i);
   });
 });
+
+describe("QA-1: legacy single-planogram response from API #344", () => {
+  test("cases entry without a real caseId keeps one ungrouped section with no case heading", () => {
+    const items = [
+      { itemId: "r1c1", name: "Cola", requiredQty: 5, caseId: null, caseLabel: null, planogramId: PG_SHARED },
+      { itemId: "r1c2", name: "Water", requiredQty: 3, caseId: null, caseLabel: "", planogramId: PG_SHARED },
+    ];
+    const pg = {
+      id: PG_SHARED,
+      name: "Standard Cooler",
+      cases: [{ id: PG_SHARED, name: "Standard Cooler", label: "", caseId: null }],
+      items,
+    };
+    const sections = contract.groupPlanogramItemsByCase(pg, items);
+    expect(sections).toHaveLength(1);
+    expect(sections[0].isCaseSection).toBe(false);
+    expect(sections[0].label).toBeNull();
+    expect(sections[0].items).toHaveLength(2);
+  });
+
+  test("a single display case with a real caseId is still grouped under its heading", () => {
+    const items = [
+      { itemId: CASE_A + ":" + PG_SHARED + ":cola", name: "Front Cooler · Cola", requiredQty: 5, caseId: CASE_A, caseLabel: "Front Cooler", planogramId: PG_SHARED },
+    ];
+    const pg = {
+      id: PG_SHARED,
+      name: "Front Cooler",
+      cases: [{ caseId: CASE_A, planogramId: PG_SHARED, label: "Front Cooler" }],
+      items,
+    };
+    const sections = contract.groupPlanogramItemsByCase(pg, items);
+    expect(sections).toHaveLength(1);
+    expect(sections[0].isCaseSection).toBe(true);
+    expect(sections[0].label).toBe("Front Cooler");
+  });
+});
