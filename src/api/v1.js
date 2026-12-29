@@ -12,6 +12,7 @@ import { errorCodeOf } from "./errorCode";
 import { buildDeliveryBody, buildLoadBody, buildReturnBody, DSD_MOVEMENTS_LIMIT } from "./dsd";
 import { photosQueryString } from "@/utils/photosGallery";
 import { normalizeRemovalsList, removalRequestBody } from "@/utils/removals";
+import { buildVisitCountsApiBody, parseScopedCellId, buildScopedCellMeta } from "./planogramMultiCaseContract";
 
 export { errorCodeOf };
 import {
@@ -1059,26 +1060,20 @@ export function createV1Api(
     submitJobPlanogramCounts: (jobId, items, visit) =>
       call(`/v1/jobs/${jid(jobId)}/planogram/counts`, {
         method: "POST",
-        body: {
-          ...(visit && Number.isInteger(visit.generation) ? { generation: visit.generation, overrides: visit.overrides } : {}),
-          items: (Array.isArray(items) ? items : []).map((i) => ({
-            itemId: String(i?.itemId ?? ""),
-            onShelfCount: i?.onShelfCount,
-          })),
-        },
+        body: buildVisitCountsApiBody(items, visit),
       }),
     // v1.2.8: set one cell. cellId is r<row>c<col>. Body is strict {status, note?}: leaving
     // note out keeps the earlier note. Idempotency-Key is required (missing key: 422).
     updatePlanogramCell(jobId, cellId, fields, opts = {}) {
       // Keep the case and generation in the queued key. Split only at the HTTP boundary.
-      const scoped = /^(?:([a-f0-9]{24})_)?([a-f0-9]{24})g(0|[1-9]\d{0,8})_(r\d+c\d+)$/.exec(String(cellId));
-      if (scoped) cellId = scoped[4];
+      const scoped = parseScopedCellId(cellId);
+      if (scoped) cellId = scoped.cellId;
       if (!CELL_ID_RE.test(String(cellId))) {
         return Promise.resolve({ ok: false, status: 422, data: { error: "Invalid cell." } });
       }
       return call(
         `/v1/jobs/${jid(jobId)}/planogram/cells/${encodeURIComponent(cellId)}`,
-        { method: "PUT", body: { ...pickFields(fields, ["status", "note"]), ...(scoped && { ...(scoped[1] && { caseId: scoped[1] }), planogramId: scoped[2], generation: Number(scoped[3]) }) }, ...opts },
+        { method: "PUT", body: { ...pickFields(fields, ["status", "note"]), ...buildScopedCellMeta(scoped) }, ...opts },
       );
     },
     getPlanogramProgress: (jobId) =>

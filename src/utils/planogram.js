@@ -1,11 +1,34 @@
 // vc14: Planogram Enforcement (api/planogram-enforcement). Pure helpers, no role checks.
 // Branching is purely data-driven: the job carries planogramEnforcement.enforced and planogram.items.
 import { errorCodeOf } from "@/api/errorCode";
+import {
+  MAX_OVERRIDE_QTY,
+  MAX_OVERRIDE_NOTE_LEN,
+  OVERRIDE_REASONS,
+  planogramItemKey,
+  groupPlanogramItemsByCase,
+  stripCasePrefix,
+  formatCountItemForApi,
+  formatOverrideForApi,
+} from "@/api/planogramMultiCaseContract";
+
+export {
+  MAX_OVERRIDE_QTY,
+  MAX_OVERRIDE_NOTE_LEN,
+  OVERRIDE_REASONS,
+  planogramItemKey,
+  groupPlanogramItemsByCase,
+  stripCasePrefix,
+};
 
 export const MAX_ON_SHELF_COUNT = 1000000;
 
 export const PLANOGRAM_MESSAGES = Object.freeze({
   invalid: "The planogram counts are not valid. Check each item and try again.",
+  invalidOverride: "Check your restock override quantity (0–1,000) and reason, then try again.",
+  staleVisit: "This job's display cases changed. Pull down to refresh and try again.",
+  inventoryLimit: "Too many inventory lines for this job. Contact dispatch for help.",
+  payloadTooLarge: "Too many planogram counts to save in one request. Contact dispatch for help.",
   noActivePlanogram: "This job no longer has an active planogram. Pull down to refresh the job.",
   jobCompleted: "This job is completed, so planogram counts can no longer be changed.",
   jobCancelled: "This job is cancelled, so planogram counts can no longer be changed.",
@@ -97,7 +120,9 @@ export function computePlanogramRow(item, onShelfCount) {
   const counted = isValidOnShelfCount(onShelfCount);
   const toAddQty = counted ? Math.max(0, requiredQty - onShelfCount) : null;
   return {
+    itemKey: planogramItemKey(item),
     itemId: item?.itemId !== undefined && item?.itemId !== null ? String(item.itemId) : "",
+    caseId: typeof item?.caseId === "string" && item.caseId.trim() !== "" ? item.caseId.trim() : null,
     name: typeof item?.name === "string" ? item.name : "",
     sku: typeof item?.sku === "string" && item.sku.trim() !== "" ? item.sku : null,
     // vc15: additive API field (e.g. "Shelf 1, Col A"); null when absent, empty or not a string.
@@ -110,18 +135,19 @@ export function computePlanogramRow(item, onShelfCount) {
   };
 }
 
-export function countFor(countsByItemId, itemId) {
-  if (!countsByItemId || typeof countsByItemId !== "object") return null;
-  const v = countsByItemId[String(itemId)];
+export function countFor(countsByKey, itemOrId) {
+  if (!countsByKey || typeof countsByKey !== "object") return null;
+  const key = isObj(itemOrId) ? planogramItemKey(itemOrId) : String(itemOrId);
+  const v = countsByKey[key];
   return isValidOnShelfCount(v) ? v : null;
 }
 
-export function computePlanogramSummary(items, countsByItemId) {
+export function computePlanogramSummary(items, countsByKey) {
   const list = (Array.isArray(items) ? items : []).filter(isObj);
   let countedCount = 0;
   let totalToAdd = 0;
   for (const item of list) {
-    const c = countFor(countsByItemId, item.itemId);
+    const c = countFor(countsByKey, item);
     if (c === null) continue;
     countedCount += 1;
     totalToAdd += Math.max(0, requiredQtyOf(item) - c);
@@ -135,14 +161,14 @@ export function computePlanogramSummary(items, countsByItemId) {
 }
 
 // Exact 1:1 payload in planogram.items order. Returns null if any item is uncounted.
-export function buildPlanogramCountsPayload(items, countsByItemId) {
+export function buildPlanogramCountsPayload(items, countsByKey) {
   const list = (Array.isArray(items) ? items : []).filter(isObj);
   if (list.length === 0) return null;
   const out = [];
   for (const item of list) {
-    const c = countFor(countsByItemId, item.itemId);
+    const c = countFor(countsByKey, item);
     if (c === null) return null;
-    out.push({ itemId: String(item.itemId), onShelfCount: c });
+    out.push(formatCountItemForApi(item, c));
   }
   return out;
 }
@@ -162,21 +188,22 @@ function snapshotEntries(snapshot) {
 
 // Pre-fill: saved compliance snapshot first (items / counts shapes), then counts the server
 // merged onto planogram.items (onShelfCount). Only items of the current planogram are kept.
+// Keyed by planogramItemKey so two display cases sharing a planogram stay independent.
 export function extractInitialPlanogramCounts(planogram, compliance) {
   const items = planogramItemsOf(planogram);
-  const known = new Set(items.map((i) => String(i.itemId)));
+  const known = new Set(items.map((i) => planogramItemKey(i)));
   const out = {};
   for (const e of snapshotEntries(compliance)) {
     if (!isObj(e) || e.itemId === undefined || e.itemId === null) continue;
-    const id = String(e.itemId);
-    if (!known.has(id) || out[id] !== undefined) continue;
+    const key = planogramItemKey(e);
+    if (!known.has(key) || out[key] !== undefined) continue;
     const c = e.onShelfCount ?? e.on_shelf_count ?? e.count;
-    if (isValidOnShelfCount(c)) out[id] = c;
+    if (isValidOnShelfCount(c)) out[key] = c;
   }
   for (const i of items) {
-    const id = String(i.itemId);
-    if (out[id] !== undefined) continue;
-    if (isValidOnShelfCount(i.onShelfCount)) out[id] = i.onShelfCount;
+    const key = planogramItemKey(i);
+    if (out[key] !== undefined) continue;
+    if (isValidOnShelfCount(i.onShelfCount)) out[key] = i.onShelfCount;
   }
   return out;
 }
@@ -193,6 +220,15 @@ export function mapPlanogramError(err, phase = "save") {
   const status = Number(err.status);
   if (err.network || !Number.isFinite(status) || status === 0) return fallback;
   const code = errorCodeOf(err);
+  if (code === "INVALID_OVERRIDE" || code === "OVERRIDE_LIMIT_EXCEEDED" || code === "OVERRIDE_REASON_REQUIRED") {
+    return PLANOGRAM_MESSAGES.invalidOverride;
+  }
+  if (code === "STALE_VISIT" || code === "GENERATION_MISMATCH" || code === "PLANOGRAM_CHANGED") {
+    return PLANOGRAM_MESSAGES.staleVisit;
+  }
+  if (code === "JOB_LINE_LIMIT" || code === "INVENTORY_LINE_LIMIT" || code === "INVENTORY_LIMIT_EXCEEDED") {
+    return PLANOGRAM_MESSAGES.inventoryLimit;
+  }
   if (status === 400 || code === "PLANOGRAM_COUNTS_INVALID") {
     if (code === "PLANOGRAM_COUNTS_INVALID" || status === 400) return PLANOGRAM_MESSAGES.invalid;
   }
@@ -204,40 +240,57 @@ export function mapPlanogramError(err, phase = "save") {
   if (status === 403) return PLANOGRAM_MESSAGES.forbidden;
   if (status === 404) return PLANOGRAM_MESSAGES.notFound;
   if (status === 409) return PLANOGRAM_MESSAGES.jobClosed;
+  if (status === 413) return PLANOGRAM_MESSAGES.payloadTooLarge;
   if (status === 422) return PLANOGRAM_MESSAGES.invalid;
   if (status === 429) return PLANOGRAM_MESSAGES.rateLimited;
   return fallback;
 }
 
-// True when a save refusal means the job is closed / the planogram is gone: the screen should refresh.
+// True when a save refusal means the job is closed / the planogram changed: the screen should refresh.
 export function planogramErrorNeedsRefresh(err) {
   const code = errorCodeOf(err);
-  return Number(err?.status) === 409 || code === "NO_ACTIVE_PLANOGRAM" || code === "JOB_COMPLETED" || code === "JOB_CANCELLED";
+  return (
+    Number(err?.status) === 409 ||
+    code === "NO_ACTIVE_PLANOGRAM" ||
+    code === "JOB_COMPLETED" ||
+    code === "JOB_CANCELLED" ||
+    code === "STALE_VISIT" ||
+    code === "GENERATION_MISMATCH" ||
+    code === "PLANOGRAM_CHANGED"
+  );
 }
 
-// Counts are observations. An exception changes only what the driver actually added.
-export const OVERRIDE_REASONS = {
-  short_inventory: "Short on inventory",
-  inaccurate: "Planogram is inaccurate",
-  other: "Other",
-};
-
+// Counts are observations. A visit override can raise or lower the actual restock quantity
+// (0..1000, different from suggested) with a required reason (and note when reason is "other").
 export function visitChanges(items, counts, drafts) {
   const overrides = [];
   let total = 0;
-  for (const item of items) {
-    const row = computePlanogramRow(item, counts[item.itemId]);
-    const draft = drafts[item.itemId];
+  for (const item of Array.isArray(items) ? items : []) {
+    const key = planogramItemKey(item);
+    const row = computePlanogramRow(item, counts?.[key]);
+    const draft = drafts?.[key];
     if (!draft) {
       total += item.overridden && item.onShelfCount === row.onShelfCount ? item.addedQty : row.toAddQty || 0;
       continue;
     }
+    const rawQty = typeof draft.qty === "string" ? draft.qty.trim() : "";
     const note = (draft.note || "").trim();
-    const actualQty = Number(draft.qty);
-    if (!item.planogramId || !row.isCounted || !/^\d+$/.test(draft.qty) || actualQty >= row.toAddQty ||
-        !Object.prototype.hasOwnProperty.call(OVERRIDE_REASONS, draft.reason) ||
-        (draft.reason === "other" && !note) || note.length > 500) return null;
-    overrides.push({ ...(item.caseId && { caseId: item.caseId }), itemId: item.itemId, planogramId: item.planogramId, actualQty, reason: draft.reason, note });
+    const actualQty = Number(rawQty);
+    if (
+      !item.planogramId ||
+      !row.isCounted ||
+      !/^\d+$/.test(rawQty) ||
+      !Number.isInteger(actualQty) ||
+      actualQty < 0 ||
+      actualQty > MAX_OVERRIDE_QTY ||
+      actualQty === row.toAddQty ||
+      !Object.prototype.hasOwnProperty.call(OVERRIDE_REASONS, draft.reason) ||
+      (draft.reason === "other" && !note) ||
+      note.length > MAX_OVERRIDE_NOTE_LEN
+    ) {
+      return null;
+    }
+    overrides.push(formatOverrideForApi(item, { actualQty, reason: draft.reason, note }));
     total += actualQty;
   }
   return { overrides, total };

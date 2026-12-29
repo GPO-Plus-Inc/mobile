@@ -8,9 +8,11 @@ import {
   buildPlanogramCountsPayload,
   computePlanogramSummary,
   extractInitialPlanogramCounts,
+  groupPlanogramItemsByCase,
   mapPlanogramError,
   parseOnShelfCount,
   planogramErrorNeedsRefresh,
+  planogramItemKey,
   planogramItemsOf,
   requiredQtyOf,
 } from "@/utils/planogram";
@@ -34,19 +36,29 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
   );
 
   const [drafts, setDrafts] = useState({});
-  const visitKey = String(id) + "|" + planogramId + "|" + planogram?.generation + "|" +
-    (planogram?.cases || []).map((c) => [c.caseId, c.id].join(":")).join(",");
+  const visitKey =
+    String(id) +
+    "|" +
+    planogramId +
+    "|" +
+    planogram?.generation +
+    "|" +
+    (planogram?.cases || [])
+      .map((c) => [c.caseId, c.planogramId ?? c.id, c.label].join(":"))
+      .join(",");
   const [counts, setCounts] = useState(initial);
   const [savedCounts, setSavedCounts] = useState(initial);
   const [savedCompliance, setSavedCompliance] = useState(jobCompliance);
   const items = useMemo(() => {
-    const saved = new Map((savedCompliance?.items || []).map((row) => [row.itemId, row]));
+    const saved = new Map((savedCompliance?.items || []).map((row) => [planogramItemKey(row), row]));
     return planogramItemsOf(planogram).map((item) => {
-      const row = saved.get(item.itemId);
+      const key = planogramItemKey(item);
+      const row = saved.get(key) || (!item.caseId ? saved.get(String(item.itemId)) : null);
       if (!row || !item.planogramId) return item;
       return { ...item, overridden: !!row.overridden, addedQty: row.addedQty, onShelfCount: row.onShelfCount };
     });
   }, [planogram, savedCompliance]);
+  const caseSections = useMemo(() => groupPlanogramItemsByCase(planogram, items), [planogram, items]);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -118,11 +130,11 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsFetch, visitKey]);
 
-  const itemById = useMemo(() => new Map(items.map((i) => [String(i.itemId), i])), [items]);
+  const itemByKey = useMemo(() => new Map(items.map((i) => [planogramItemKey(i), i])), [items]);
 
-  const put = useCallback((itemId, value) => {
-    const key = String(itemId);
-    if (!itemById.has(key)) return;
+  const put = useCallback((itemKey, value) => {
+    const key = String(itemKey);
+    if (!itemByKey.has(key)) return;
     dirtyRef.current = true;
     setCounts((prev) => {
       const next = { ...prev };
@@ -131,59 +143,60 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
       return next;
     });
     setError((e) => (e ? null : e));
-  }, [itemById]);
+  }, [itemByKey]);
 
   const currentOf = (prev, key) => (typeof prev[key] === "number" ? prev[key] : null);
 
-  const increment = useCallback((itemId) => {
-    const key = String(itemId);
-    if (!itemById.has(key)) return;
+  const increment = useCallback((itemKey) => {
+    const key = String(itemKey);
+    if (!itemByKey.has(key)) return;
     dirtyRef.current = true;
     setCounts((prev) => {
       const cur = currentOf(prev, key);
       return { ...prev, [key]: cur === null ? 1 : Math.min(MAX_ON_SHELF_COUNT, cur + 1) };
     });
     setError((e) => (e ? null : e));
-  }, [itemById]);
+  }, [itemByKey]);
 
-  const decrement = useCallback((itemId) => {
-    const key = String(itemId);
-    if (!itemById.has(key)) return;
+  const decrement = useCallback((itemKey) => {
+    const key = String(itemKey);
+    if (!itemByKey.has(key)) return;
     dirtyRef.current = true;
     setCounts((prev) => {
       const cur = currentOf(prev, key);
       return { ...prev, [key]: cur === null ? 0 : Math.max(0, cur - 1) };
     });
     setError((e) => (e ? null : e));
-  }, [itemById]);
+  }, [itemByKey]);
 
   // Direct keypad input: blank clears the count; otherwise parsed (clamped 0..1000000).
-  const setExact = useCallback((itemId, raw) => {
+  const setExact = useCallback((itemKey, raw) => {
     if (typeof raw === "string" && raw.trim() === "") {
-      put(itemId, null);
+      put(itemKey, null);
       return;
     }
     const v = parseOnShelfCount(raw);
     if (v === null) return; // ignore non-numeric keystrokes
-    put(itemId, v);
+    put(itemKey, v);
   }, [put]);
 
-  const setZero = useCallback((itemId) => put(itemId, 0), [put]);
-  const setFull = useCallback((itemId) => {
-    const item = itemById.get(String(itemId));
+  const setZero = useCallback((itemKey) => put(itemKey, 0), [put]);
+  const setFull = useCallback((itemKey) => {
+    const item = itemByKey.get(String(itemKey));
     if (!item) return;
-    put(itemId, Math.min(MAX_ON_SHELF_COUNT, requiredQtyOf(item)));
-  }, [itemById, put]);
+    put(itemKey, Math.min(MAX_ON_SHELF_COUNT, requiredQtyOf(item)));
+  }, [itemByKey, put]);
 
   const summary = useMemo(() => computePlanogramSummary(items, counts), [items, counts]);
-  const changes = visitChanges(items, counts, drafts);
+  const changes = useMemo(() => visitChanges(items, counts, drafts), [items, counts, drafts]);
   const dirty = !sameCounts(counts, savedCounts) || Object.keys(drafts).length > 0;
   const editOverride = useCallback((key, fields) => {
+    const k = String(key);
     dirtyRef.current = true;
     setDrafts((prev) => {
       const next = { ...prev };
-      if (fields === null) delete next[key];
-      else next[key] = { ...prev[key], ...fields };
+      if (fields === null) delete next[k];
+      else next[k] = { ...prev[k], ...fields };
       return next;
     });
   }, []);
@@ -209,7 +222,10 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
         const d = r.data || {};
         const compliance = d.compliance ?? d.planogramCompliance ?? null;
         const next = compliance || d.planogram ? extractInitialPlanogramCounts(d.planogram || planogram, compliance) : null;
-        const saved = next && Object.keys(next).length > 0 ? next : Object.fromEntries(payload.map((p) => [p.itemId, p.onShelfCount]));
+        const saved =
+          next && Object.keys(next).length > 0
+            ? next
+            : Object.fromEntries(items.map((item, idx) => [planogramItemKey(item), payload[idx].onShelfCount]));
         dirtyRef.current = false;
         if (aliveRef.current) {
           setDrafts({});
@@ -248,11 +264,14 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
 
   return {
     items,
+    caseSections,
     counts,
     savedCounts,
     savedCompliance,
     hasSaved: !!savedCompliance && Object.keys(savedCounts).length > 0,
-    drafts, editOverride, changes,
+    drafts,
+    editOverride,
+    changes,
     summary,
     dirty,
     saving,

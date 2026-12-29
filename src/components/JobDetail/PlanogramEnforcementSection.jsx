@@ -5,6 +5,8 @@
 // vc15: reworded as an arrival count -> set point restock workflow: two-step helper copy, shelf/column
 // position (item.positionLabel), "Set point: M", a visible "On shelf upon arrival" input label, quick
 // buttons "None (0)" / "Already full (M)", and a bold restock directive banner on every row.
+// Multi-case: groups items under a Blend heading for each display case, keeps counts separate per case
+// even when two cases share a planogram, and supports bidirectional restock overrides (0..1000) with reason.
 import {
   View,
   Text,
@@ -16,12 +18,16 @@ import { ClipboardList, CheckCircle2 } from "lucide-react-native";
 import { BLEND, RADIUS } from "@/constants/brand";
 import { usePlanogramEnforcement } from "@/hooks/usePlanogramEnforcement";
 import {
+  MAX_OVERRIDE_QTY,
   OVERRIDE_REASONS,
   ARRIVAL_COUNT_LABEL,
   PLANOGRAM_STEPS_COPY,
   computePlanogramRow,
+  computePlanogramSummary,
+  planogramItemKey,
   restockDirective,
   setPointText,
+  stripCasePrefix,
 } from "@/utils/planogram";
 
 export const BEFORE_PHOTO_REQUIRED_NOTICE = "Take the Before Photo above to begin counting shelf inventory";
@@ -111,12 +117,49 @@ function RestockDirective({ row, id }) {
   );
 }
 
-function PlanogramRow({ item, count, editable, actions }) {
+function CaseHeading({ section, counts }) {
+  const s = computePlanogramSummary(section.items, counts);
+  return (
+    <View
+      testID={"planogram-case-heading-" + section.key}
+      style={{
+        marginTop: 12,
+        marginBottom: 2,
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: RADIUS.control,
+        backgroundColor: BLEND.primaryTint,
+        borderWidth: 1,
+        borderColor: BLEND.primaryTintBorder,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      <Text
+        accessibilityRole="header"
+        style={{ fontSize: 15, fontWeight: "700", color: BLEND.text, flexShrink: 1 }}
+      >
+        {section.label}
+      </Text>
+      <Text
+        testID={"planogram-case-progress-" + section.key}
+        style={{ fontSize: 12, fontWeight: "700", color: BLEND.primary, marginLeft: 8 }}
+      >
+        {s.countedCount + " of " + s.totalCount + " counted"}
+      </Text>
+    </View>
+  );
+}
+
+function PlanogramRow({ item, caseLabel, count, editable, hasGeneration, actions }) {
   const row = computePlanogramRow(item, count);
-  const id = row.itemId;
+  const id = row.itemKey;
+  const displayName = (caseLabel ? stripCasePrefix(row.name, caseLabel) : row.name) || "Item";
   const draft = actions.drafts?.[id];
   const update = (fields) => actions.editOverride(id, fields);
   const saved = item.overridden && item.onShelfCount === count;
+  const canOverride = editable && hasGeneration && Boolean(item.planogramId) && (row.isCounted || Boolean(draft));
   return (
     <View
       testID={"planogram-row-" + id}
@@ -127,7 +170,7 @@ function PlanogramRow({ item, count, editable, actions }) {
       }}
     >
       <Text style={{ fontSize: 15, fontWeight: "600", color: BLEND.text }} numberOfLines={2}>
-        {row.name || "Item"}
+        {displayName}
       </Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginTop: 2 }}>
         {row.positionLabel ? (
@@ -153,7 +196,7 @@ function PlanogramRow({ item, count, editable, actions }) {
         <StepButton
           testID={"planogram-minus-" + id}
           sign="−"
-          label={"Decrease " + (row.name || "item")}
+          label={"Decrease " + displayName}
           disabled={!editable}
           onPress={() => actions.decrement(id)}
         />
@@ -167,7 +210,7 @@ function PlanogramRow({ item, count, editable, actions }) {
           maxLength={7}
           placeholder="–"
           placeholderTextColor={BLEND.textMuted}
-          accessibilityLabel={ARRIVAL_COUNT_LABEL + " for " + (row.name || "item")}
+          accessibilityLabel={ARRIVAL_COUNT_LABEL + " for " + displayName}
           selectTextOnFocus
           style={{
             width: 72,
@@ -186,37 +229,95 @@ function PlanogramRow({ item, count, editable, actions }) {
         <StepButton
           testID={"planogram-plus-" + id}
           sign="+"
-          label={"Increase " + (row.name || "item")}
+          label={"Increase " + displayName}
           disabled={!editable}
           onPress={() => actions.increment(id)}
         />
         <View style={{ flex: 1 }} />
-        <Pill testID={"planogram-zero-" + id} label="None (0)" accessibilityLabel={"None, 0 on shelf upon arrival for " + (row.name || "item")} disabled={!editable} active={row.isCounted && row.onShelfCount === 0} onPress={() => actions.setZero(id)} />
+        <Pill testID={"planogram-zero-" + id} label="None (0)" accessibilityLabel={"None, 0 on shelf upon arrival for " + displayName} disabled={!editable} active={row.isCounted && row.onShelfCount === 0} onPress={() => actions.setZero(id)} />
         <View style={{ width: 8 }} />
-        <Pill testID={"planogram-full-" + id} label={"Already full (" + row.requiredQty + ")"} accessibilityLabel={"Already full, " + row.requiredQty + " on shelf upon arrival for " + (row.name || "item")} disabled={!editable} active={row.isFull} onPress={() => actions.setFull(id)} />
+        <Pill testID={"planogram-full-" + id} label={"Already full (" + row.requiredQty + ")"} accessibilityLabel={"Already full, " + row.requiredQty + " on shelf upon arrival for " + displayName} disabled={!editable} active={row.isFull} onPress={() => actions.setFull(id)} />
       </View>
 
-      {saved && !draft ? <Text style={{ color: BLEND.primary, fontWeight: "700" }}>
-        Visit override · Added {item.addedQty} instead of {row.toAddQty}
-      </Text> : draft ? <Text>Suggested restock · {row.toAddQty} units</Text> : <RestockDirective row={row} id={id} />}
-      {editable && item.planogramId && (row.toAddQty > 0 || draft) ? (
+      {saved && !draft ? (
+        <Text testID={"planogram-override-saved-" + id} style={{ marginTop: 8, color: BLEND.primary, fontWeight: "700" }}>
+          Visit override · Added {item.addedQty} instead of {row.toAddQty}
+        </Text>
+      ) : draft ? (
+        <Text style={{ marginTop: 8, color: BLEND.textSecondary, fontWeight: "600" }}>
+          Suggested restock · {row.toAddQty} units
+        </Text>
+      ) : (
+        <RestockDirective row={row} id={id} />
+      )}
+      {canOverride ? (
         <View style={{ marginTop: 8 }}>
-          <Pill testID={"override-" + id} label={draft ? "Cancel override" : "Override restock for this visit"}
-            onPress={() => update(draft ? null : { qty: "", reason: "", note: "" })} />
-          {draft && <>
-            <Text style={{ marginVertical: 8 }}>Actual units added (less than {row.toAddQty})</Text>
-            <TextInput testID={"override-qty-" + id} accessibilityLabel="Actual units added" keyboardType="number-pad" maxLength={7}
-              value={draft.qty} onChangeText={(qty) => update({ qty })}
-              style={{ minHeight: 46, padding: 8, borderWidth: 1, borderColor: BLEND.border }} />
-            <Text style={{ marginVertical: 8 }}>Reason required</Text>
-            {Object.entries(OVERRIDE_REASONS).map(([reason, label]) => (
-              <Pill key={reason} testID={"override-" + reason + "-" + id} label={label} active={draft.reason === reason} onPress={() => update({ reason })} />
-            ))}
-            <TextInput testID={"override-note-" + id} accessibilityLabel="Override note" multiline maxLength={500}
-              placeholder={draft.reason === "other" ? "Note required" : "Optional note"}
-              value={draft.note} onChangeText={(note) => update({ note })}
-              style={{ minHeight: 64, marginTop: 8, padding: 8, borderWidth: 1, borderColor: BLEND.border }} />
-          </>}
+          <Pill
+            testID={"override-" + id}
+            label={draft ? "Cancel override" : "Override restock for this visit"}
+            onPress={() => update(draft ? null : { qty: "", reason: "", note: "" })}
+          />
+          {draft ? (
+            <View style={{ marginTop: 8 }}>
+              <Text style={{ marginBottom: 6, fontSize: 13, fontWeight: "600", color: BLEND.text }}>
+                Actual units added (0–{MAX_OVERRIDE_QTY.toLocaleString("en-US")}, different from {row.toAddQty})
+              </Text>
+              <TextInput
+                testID={"override-qty-" + id}
+                accessibilityLabel="Actual units added"
+                keyboardType="number-pad"
+                inputMode="numeric"
+                maxLength={7}
+                value={draft.qty}
+                onChangeText={(qty) => update({ qty })}
+                placeholder="0–1000"
+                placeholderTextColor={BLEND.textMuted}
+                style={{
+                  minHeight: 46,
+                  padding: 8,
+                  borderWidth: 1,
+                  borderColor: BLEND.border,
+                  borderRadius: RADIUS.control,
+                  color: BLEND.text,
+                  backgroundColor: BLEND.card,
+                }}
+              />
+              <Text style={{ marginVertical: 8, fontSize: 13, fontWeight: "600", color: BLEND.text }}>
+                Reason required
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {Object.entries(OVERRIDE_REASONS).map(([reason, label]) => (
+                  <Pill
+                    key={reason}
+                    testID={"override-" + reason + "-" + id}
+                    label={label}
+                    active={draft.reason === reason}
+                    onPress={() => update({ reason })}
+                  />
+                ))}
+              </View>
+              <TextInput
+                testID={"override-note-" + id}
+                accessibilityLabel="Override note"
+                multiline
+                maxLength={500}
+                placeholder={draft.reason === "other" ? "Note required" : "Optional note"}
+                placeholderTextColor={BLEND.textMuted}
+                value={draft.note}
+                onChangeText={(note) => update({ note })}
+                style={{
+                  minHeight: 64,
+                  marginTop: 8,
+                  padding: 8,
+                  borderWidth: 1,
+                  borderColor: BLEND.border,
+                  borderRadius: RADIUS.control,
+                  color: BLEND.text,
+                  backgroundColor: BLEND.card,
+                }}
+              />
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -235,6 +336,7 @@ export function PlanogramEnforcementSection({
   const p = usePlanogramEnforcement(job, { jobId, onSaved, ...(api ? { api } : {}) });
   const waitingForBefore = !readOnly && !hasBeforePhoto;
   const editable = !readOnly && !waitingForBefore && !p.saving && canSave;
+  const hasGeneration = Number.isInteger(job?.planogram?.generation);
   const saveEnabled = editable && p.summary.allCounted && p.changes !== null;
   const name = typeof job?.planogram?.name === "string" && job.planogram.name ? job.planogram.name : "Planogram";
   const s = p.summary;
@@ -291,19 +393,31 @@ export function PlanogramEnforcementSection({
 
       {p.loading ? <ActivityIndicator testID="planogram-loading" color={BLEND.primary} style={{ marginVertical: 8 }} /> : null}
 
-      {p.items.map((item) => (
-        <PlanogramRow
-          key={String(item.itemId)}
-          item={item}
-          count={p.counts[String(item.itemId)]}
-          editable={editable}
-          actions={p}
-        />
+      {p.caseSections.map((section) => (
+        <View key={section.key} testID={section.isCaseSection ? "planogram-case-section-" + section.key : undefined}>
+          {section.isCaseSection ? <CaseHeading section={section} counts={p.counts} /> : null}
+          {section.items.map((item) => {
+            const key = planogramItemKey(item);
+            return (
+              <PlanogramRow
+                key={key}
+                item={item}
+                caseLabel={section.isCaseSection ? section.label : null}
+                count={p.counts[key]}
+                editable={editable}
+                hasGeneration={hasGeneration}
+                actions={p}
+              />
+            );
+          })}
+        </View>
       ))}
 
-      {p.changes === null && <Text accessibilityRole="alert" style={{ color: BLEND.alert }}>
-        Enter fewer units than suggested and choose a reason. Other requires a note.
-      </Text>}
+      {p.changes === null ? (
+        <Text testID="planogram-override-alert" accessibilityRole="alert" style={{ marginTop: 8, color: BLEND.alert, fontSize: 13, fontWeight: "600" }}>
+          Enter a whole number from 0 to 1,000 (different from suggested) and choose a reason. Other requires a note.
+        </Text>
+      ) : null}
       {p.error ? (
         <View testID="planogram-error" style={{ marginTop: 12, padding: 10, borderRadius: RADIUS.control, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA", flexDirection: "row", alignItems: "center" }}>
           <Text style={{ flex: 1, fontSize: 13, color: BLEND.alert }}>{p.error}</Text>

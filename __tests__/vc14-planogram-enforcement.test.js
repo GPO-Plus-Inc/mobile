@@ -515,27 +515,36 @@ describe("standing rules", () => {
 });
 
 test("two displays with the same SKU require separate counts and an explained visit override", async () => {
-  const cases = ["Front", "Back"].map((label, i) => ({ id: String(i + 1).repeat(24), label }));
-  const items = cases.map(({ id, label }) => ({
-    ...ITEMS[0], itemId: id + ":cola", caseId: label === "Front" ? "a".repeat(24) : "b".repeat(24), planogramId: id, caseLabel: label, name: label + " · Cola",
+  const cases = ["Front", "Back"].map((label, i) => ({
+    id: String(i + 1).repeat(24),
+    caseId: label === "Front" ? "a".repeat(24) : "b".repeat(24),
+    label,
+  }));
+  const items = cases.map(({ id, caseId, label }) => ({
+    ...ITEMS[0], itemId: id + ":cola", caseId, planogramId: id, caseLabel: label, name: label + " · Cola",
   }));
   const tree = await renderNode(section(enforcedJob({ planogram: { generation: 2, id: cases[0].id, cases, items } })));
-  expect(texts(tree)).toContain("Back · Cola");
-  const key = items[0].itemId;
-  await press(tree, "planogram-zero-" + key);
+  expect(texts(tree)).toContain("Front");
+  expect(texts(tree)).toContain("Back");
+  expect(texts(tree)).toContain("Cola");
+  const { planogramItemKey } = require("../src/utils/planogram");
+  const key0 = planogramItemKey(items[0]);
+  const key1 = planogramItemKey(items[1]);
+  await press(tree, "planogram-zero-" + key0);
   expect(disabledOf(tree, "planogram-save")).toBe(true);
-  await press(tree, "planogram-full-" + items[1].itemId);
-  await press(tree, "override-" + key);
-  await type(tree, "override-qty-" + key, "2");
+  await press(tree, "planogram-full-" + key1);
+  await press(tree, "override-" + key0);
+  await type(tree, "override-qty-" + key0, "2");
   expect(disabledOf(tree, "planogram-save")).toBe(true);
-  await press(tree, "override-other-" + key);
-  await type(tree, "override-note-" + key, "  ");
+  await press(tree, "override-other-" + key0);
+  await type(tree, "override-note-" + key0, "  ");
   expect(disabledOf(tree, "planogram-save")).toBe(true);
-  await type(tree, "override-note-" + key, "Broken shelf");
+  await type(tree, "override-note-" + key0, "Broken shelf");
   expect(disabledOf(tree, "planogram-save")).toBe(false);
   await press(tree, "planogram-save");
   expect(posts()[0].body).toEqual({
-    generation: 2, items: [{ itemId: key, onShelfCount: 0 }, { itemId: items[1].itemId, onShelfCount: 5 }],
-    overrides: [{ caseId: items[0].caseId, planogramId: cases[0].id, itemId: key, actualQty: 2, reason: "other", note: "Broken shelf" }],
+    generation: 2,
+    items: [{ itemId: items[0].itemId, onShelfCount: 0 }, { itemId: items[1].itemId, onShelfCount: 5 }],
+    overrides: [{ caseId: items[0].caseId, planogramId: cases[0].id, itemId: items[0].itemId, actualQty: 2, reason: "other", note: "Broken shelf" }],
   });
 });
