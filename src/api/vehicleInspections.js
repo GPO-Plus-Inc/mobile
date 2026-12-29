@@ -287,9 +287,46 @@ export function createVehicleInspectionsApi(
         fetchImpl = (...a) => fetch(...a),
       } = {},
     ) {
+      // Security L-1: remember JPEG copies written for this upload and delete them when it ends.
+      const copies = new Set();
+      const photoFiles = () => require("@/utils/vehicleChecklistPhotoFiles");
+      const converting = async (source, options = {}) => {
+        if (convertImpl !== convertToJpeg) return convertImpl(source, options);
+        const m = options.manipulator || require("expo-image-manipulator");
+        const manipulator = {
+          SaveFormat: m.SaveFormat,
+          manipulateAsync: async (...args) => {
+            const result = await m.manipulateAsync(...args);
+            if (result?.uri && result.uri !== source) {
+              copies.add(result.uri);
+              await photoFiles().trackVehicleChecklistPhotoFiles([result.uri]);
+            }
+            return result;
+          },
+        };
+        return convertToJpeg(source, { ...options, manipulator });
+      };
+      try {
+        return await uploadPrepared.call(this);
+      } finally {
+        const stale = [...copies].filter((u) => u !== uri);
+        if (stale.length > 0) {
+          try {
+            await photoFiles().deleteVehicleChecklistPhotoFiles(stale);
+          } catch {
+            // best-effort; sign-out cleanup deletes tracked files
+          }
+        }
+      }
+
+      async function uploadPrepared() {
       let prepared;
       try {
-        prepared = await convertImpl(uri, { fetchImpl });
+        prepared = await converting(uri, { fetchImpl });
+        if (prepared?.uri && prepared.uri !== uri) {
+          copies.add(prepared.uri);
+          await photoFiles().trackVehicleChecklistPhotoFiles([prepared.uri]);
+        }
       } catch {
         return {
           ok: false,
@@ -363,6 +400,7 @@ export function createVehicleInspectionsApi(
           errorCode: "NETWORK_ERROR",
           error: VEHICLE_CHECKLIST_ERRORS.OFFLINE,
         };
+      }
       }
     },
 

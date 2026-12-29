@@ -6,6 +6,7 @@ import React from "react";
 import { View, Text, TouchableOpacity, Image } from "react-native";
 import { Truck, AlertTriangle, CheckCircle2, Clock, RefreshCw } from "lucide-react-native";
 import { BLEND, RADIUS } from "@/constants/brand";
+import { safePhotoUrl } from "@/utils/photosGallery";
 import {
   OUT_OF_SERVICE_RULE,
   VEHICLE_INSPECTION_PHASES,
@@ -108,7 +109,10 @@ function SubmittedSummary({ title, inspection, draft, onSelectPhase, onRetryPend
               )}
               {Array.isArray(g.photos) && g.photos.length > 0 && (
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-                  {g.photos.map((photo, idx) => (
+                  {g.photos.map((photo, idx) => {
+                    // Security I-2: only render server photo links that pass safePhotoUrl.
+                    const photoSrc = safePhotoUrl(photo?.url);
+                    return (
                     <View
                       key={photo.id || `photo-${idx}`}
                       style={{
@@ -119,9 +123,9 @@ function SubmittedSummary({ title, inspection, draft, onSelectPhase, onRetryPend
                         backgroundColor: BLEND.card,
                       }}
                     >
-                      {photo.url ? (
+                      {photoSrc ? (
                         <Image
-                          source={{ uri: photo.url }}
+                          source={{ uri: photoSrc }}
                           accessibilityLabel={photo.filename || "Defect photo"}
                           style={{ width: 52, height: 52 }}
                         />
@@ -141,7 +145,8 @@ function SubmittedSummary({ title, inspection, draft, onSelectPhase, onRetryPend
                         </View>
                       )}
                     </View>
-                  ))}
+                    );
+                  })}
                 </View>
               )}
             </View>

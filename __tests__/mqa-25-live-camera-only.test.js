@@ -119,6 +119,7 @@ describe("MQA-25 audit: no photo-library picker anywhere in the Technician app s
     expect(users.map(rel).sort()).toEqual([
       "src/components/Dsd/DsdRemoveFlow.jsx", // vc19 removal dispute photo: live camera only
       "src/components/JobDetail/EquipmentAssetsSection.jsx",
+      "src/components/VehicleChecklist/VehicleInspectionForm.jsx", // LD-001 defect photos: live camera only
       "src/hooks/useJobNotes.js", // vc14 job notes: live-camera photo / video capture only
       "src/hooks/usePhotoCapture.js",
     ]);
