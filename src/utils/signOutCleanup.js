@@ -17,6 +17,7 @@ import { clearLocationBatches } from "@/utils/locationBatchBuffer";
 import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
 import { clearClockAttempt } from "@/utils/clockAttempt";
 import { resetConfirmedJobStatuses } from "@/utils/jobsListSync";
+import { clearVehicleChecklistLocalData } from "@/utils/vehicleChecklistDrafts";
 
 export async function clearUserDataOnSignOut() {
   const result = { held: false, failed: [] };
@@ -65,6 +66,7 @@ export async function clearUserDataOnSignOut() {
     ["jobCaches", () => clearJobCaches()],
     ["locationBatches", () => clearLocationBatches()],
     ["statusQueue", () => require("@/utils/statusQueue").wipeStatusQueues()],
+    ["vehicleChecklist", clearVehicleChecklistLocalData],
   ];
   for (const [name, run] of steps) {
     try {

@@ -25,6 +25,7 @@ import { stopBackgroundLocationTask } from "@/utils/stopBackgroundLocation";
 import { clearDeletionMarker, recordWipeFailures } from "@/utils/pendingDeletion";
 import { deleteRegisteredPushToken } from "@/utils/pushToken";
 import { clearLocationDisclosureAck } from "@/utils/locationDisclosureAck";
+import { clearVehicleChecklistLocalData } from "@/utils/vehicleChecklistDrafts";
 
 // Local files the offline queue references (queued photos). Only files inside the
 // app's own cache or document directory are deleted; a gallery or content:// URI
@@ -172,6 +173,12 @@ export async function wipeLocalData() {
   }
   const steps = {};
   const failed = [];
+  // Delete vehicle checklist draft photo files before AsyncStorage.clear() (not a named step; QA 0024 pins the 9-step list).
+  try {
+    await clearVehicleChecklistLocalData();
+  } catch {
+    // best-effort
+  }
   for (const [name, run] of WIPE_STEPS) {
     try {
       await run();

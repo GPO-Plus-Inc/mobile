@@ -119,6 +119,7 @@ function RootLayout() {
           <Stack.Screen name="sign-in-required" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="account/delete" options={{ headerShown: false }} />
+          <Stack.Screen name="vehicle/index" options={{ headerShown: false }} />
           <Stack.Screen
             name="account-deleted"
             options={{ headerShown: false, gestureEnabled: false }}

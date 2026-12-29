@@ -8,6 +8,7 @@ import { useBreakHistory } from "@/hooks/useBreakHistory";
 import { Header } from "@/components/JobsScreen/Header";
 import { DashboardCard } from "@/components/JobsScreen/DashboardCard";
 import { NextJobCard } from "@/components/JobsScreen/NextJobCard";
+import { VehicleChecklistEntryCard } from "@/components/VehicleChecklist/VehicleChecklistEntryCard";
 import { BreakHistoryCard } from "@/components/JobsScreen/BreakHistoryCard";
 import useBranding from "@/utils/useBranding";
 import { useRoleCapabilities } from "@/utils/useRoleCapabilities";
@@ -164,6 +165,8 @@ export default function MobileHome() {
       </View>
 
       <NextJobCard nextJob={nextJob} />
+
+      <VehicleChecklistEntryCard />
 
       {caps.clockInOut && (
         <BreakHistoryCard
