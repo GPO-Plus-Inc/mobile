@@ -7,9 +7,24 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { currentOwner } from "@/utils/sessionOwner";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
+import { getSessionEpoch } from "@/utils/sessionReset";
+import {
+  emitVehicleChecklistChange,
+  endVehicleChecklistSession,
+  getVehicleChecklistGeneration,
+  onVehicleChecklistSessionEnd,
+  vehicleChecklistOwnerKey,
+} from "@/utils/vehicleChecklistEvents";
+
+export {
+  onVehicleChecklistChange,
+  onVehicleChecklistSessionEnd,
+  vehicleChecklistOwnerKey,
+} from "@/utils/vehicleChecklistEvents";
 import {
   buildVehicleInspectionBody,
   newVehicleInspectionSubmissionId,
+  validateVehicleInspectionDraft,
   vehicleInspectionsApi,
 } from "@/api/vehicleInspections";
 import {
@@ -111,6 +126,167 @@ function clearExpiredPhotoStorageKeys(draft, nowMs) {
   };
 }
 
+let storageChain = Promise.resolve();
+const inFlight = new Map();
+const sentSubmissions = new Set();
+
+onVehicleChecklistSessionEnd(() => {
+  inFlight.clear();
+  sentSubmissions.clear();
+});
+
+function serial(fn) {
+  const run = storageChain.then(fn, fn);
+  storageChain = run.catch(() => {});
+  return run;
+}
+
+function captureSession(owner, isActive) {
+  return {
+    owner,
+    generation: getVehicleChecklistGeneration(),
+    epoch: getSessionEpoch(),
+    current: currentOwner(),
+    isActive,
+  };
+}
+
+function isSessionValid(ctx) {
+  if (
+    ctx.generation !== getVehicleChecklistGeneration() ||
+    ctx.epoch !== getSessionEpoch() ||
+    isLocalWipeInProgress()
+  )
+    return false;
+  if (ctx.isActive && !ctx.isActive()) return false;
+  if (
+    ctx.current &&
+    (!sameOwner(ctx.current, currentOwner()) ||
+      !sameOwner(ctx.current, ctx.owner))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function assertSession(ctx) {
+  if (ctx && !isSessionValid(ctx)) {
+    const e = new Error("Vehicle checklist session ended");
+    e.vehicleSessionEnded = true;
+    throw e;
+  }
+}
+
+const LEGACY_SIGNATURE_FIELDS = [
+  "signed_drawn",
+  "signature",
+  "signatureData",
+  "signature_data",
+  "signatureUri",
+];
+
+function withoutLegacySignature(draft) {
+  if (!draft || typeof draft !== "object") return draft;
+  if (
+    !LEGACY_SIGNATURE_FIELDS.some((k) =>
+      Object.prototype.hasOwnProperty.call(draft, k),
+    )
+  )
+    return draft;
+  const next = { ...draft };
+  for (const k of LEGACY_SIGNATURE_FIELDS) delete next[k];
+  return next;
+}
+
+const PERMANENT_CODES = new Set([
+  "VEHICLE_NOT_ASSIGNED",
+  "FORBIDDEN",
+  "IDEMPOTENCY_CONFLICT",
+  "INSPECTION_ALREADY_SUBMITTED",
+  "VALIDATION_ERROR",
+  "PHOTO_PREP_FAILED",
+  "INVALID_PHOTO",
+]);
+
+function permanentFailure(result) {
+  return Boolean(
+    result &&
+    ([400, 403, 409].includes(result.status) ||
+      (!result.network && PERMANENT_CODES.has(result.errorCode))),
+  );
+}
+
+export function isVehicleChecklistDraftPending(draft) {
+  return Boolean(
+    draft &&
+    draft.pendingSubmit === true &&
+    !draft.retryStopped &&
+    !PERMANENT_CODES.has(draft.lastErrorCode) &&
+    ![400, 403, 409].includes(draft.lastErrorStatus),
+  );
+}
+
+function lockKey(owner, phase) {
+  return vehicleChecklistOwnerKey(owner) + ":" + phase;
+}
+
+export function isVehicleChecklistSubmitting(phase, owner = currentOwner()) {
+  return inFlight.has(lockKey(owner, phase));
+}
+
+// Preserve identifiers and uploaded photo keys when the screen holds an older copy.
+function preserveSubmittedIdentity(draft, prev) {
+  if (!draft || !prev) return draft;
+  if (
+    draft.vehicle_id &&
+    prev.vehicle_id &&
+    String(draft.vehicle_id) !== String(prev.vehicle_id)
+  )
+    return draft;
+  const next = { ...draft };
+  if (
+    prev.client_submission_id &&
+    (prev.occurred_at || !draft.client_submission_id)
+  ) {
+    next.client_submission_id = prev.client_submission_id;
+  }
+  if (prev.occurred_at) next.occurred_at = prev.occurred_at;
+  if (draft.groups) {
+    const groups = {};
+    for (const [key, entry] of Object.entries(draft.groups)) {
+      const previousPhotos = prev.groups?.[key]?.photos;
+      if (
+        !entry ||
+        !Array.isArray(entry.photos) ||
+        !Array.isArray(previousPhotos)
+      ) {
+        groups[key] = entry;
+        continue;
+      }
+      groups[key] = {
+        ...entry,
+        photos: entry.photos.map((photo) => {
+          if (!photo || photo.storage_key || !photo.localUri) return photo;
+          const old = previousPhotos.find(
+            (p) => p?.localUri === photo.localUri && p?.storage_key,
+          );
+          return old
+            ? {
+                ...photo,
+                storage_key: old.storage_key,
+                content_type: old.content_type,
+                filename: old.filename,
+                uploaded_at: old.uploaded_at,
+              }
+            : photo;
+        }),
+      };
+    }
+    next.groups = groups;
+  }
+  return next;
+}
+
 async function readEnvelope() {
   try {
     const raw = await AsyncStorage.getItem(VEHICLE_DRAFTS_STORAGE_KEY);
@@ -122,70 +298,150 @@ async function readEnvelope() {
   }
 }
 
-export async function loadVehicleChecklistDrafts(owner = currentOwner()) {
+async function readDrafts(owner) {
   if (!owner) return {};
   const env = await readEnvelope();
   if (!env || !sameOwner(env.owner, owner)) return {};
   return env.drafts && typeof env.drafts === "object" ? env.drafts : {};
 }
 
-export async function saveVehicleChecklistDraft(phase, draft, owner = currentOwner()) {
-  if (!owner || !phase || isLocalWipeInProgress()) return null;
-  const existing = await loadVehicleChecklistDrafts(owner);
-  const prev = existing[phase];
-  const next = {
-    ...draft,
-    phase,
-    client_submission_id:
-      draft?.client_submission_id ||
-      prev?.client_submission_id ||
-      newVehicleInspectionSubmissionId(),
-    updated_at: new Date().toISOString(),
-  };
-  const updated = { ...existing, [phase]: next };
-  await AsyncStorage.setItem(
-    VEHICLE_DRAFTS_STORAGE_KEY,
-    JSON.stringify({ owner, drafts: updated }),
-  );
-  return next;
+export async function loadVehicleChecklistDrafts(owner = currentOwner()) {
+  if (!owner) return {};
+  await storageChain;
+  const drafts = await readDrafts(owner);
+  if (!Object.values(drafts).some((d) => withoutLegacySignature(d) !== d))
+    return drafts;
+  // Remove signature state stored by the previous version.
+  return serial(async () => {
+    const env = await readEnvelope();
+    if (!env || !sameOwner(env.owner, owner)) return {};
+    const cleaned = {};
+    for (const [phase, d] of Object.entries(env.drafts || {}))
+      cleaned[phase] = withoutLegacySignature(d);
+    if (!isLocalWipeInProgress()) {
+      await AsyncStorage.setItem(
+        VEHICLE_DRAFTS_STORAGE_KEY,
+        JSON.stringify({ ...env, drafts: cleaned }),
+      );
+    }
+    return cleaned;
+  });
 }
 
-export async function removeVehicleChecklistDraft(phase, owner = currentOwner()) {
-  if (!owner || !phase) return;
-  const existing = await loadVehicleChecklistDrafts(owner);
-  const target = existing[phase];
-  if (target) {
-    const uris = collectDraftPhotoUris({ drafts: { [phase]: target } });
-    for (const uri of uris) {
-      try {
-        await FileSystem.deleteAsync(uri, { idempotent: true });
-      } catch {
-        // best-effort file cleanup
-      }
+function saveInternal(phase, draft, owner, ctx = null, options = {}) {
+  const context = ctx || captureSession(owner);
+  return serial(async () => {
+    if (!owner || !phase || isLocalWipeInProgress()) return null;
+    if (!isSessionValid(context)) {
+      if (ctx) assertSession(context);
+      return null;
     }
-  }
-  const rest = { ...existing };
-  delete rest[phase];
-  if (Object.keys(rest).length === 0) {
-    await AsyncStorage.removeItem(VEHICLE_DRAFTS_STORAGE_KEY);
-  } else if (!isLocalWipeInProgress()) {
+    const existing = await readDrafts(owner);
+    const prev = existing[phase];
+    if (options.external) {
+      if (inFlight.has(lockKey(owner, phase))) return prev || null;
+      if (
+        draft?.client_submission_id &&
+        sentSubmissions.has(
+          vehicleChecklistOwnerKey(owner) + ":" + draft.client_submission_id,
+        )
+      )
+        return null;
+    }
+    const base = withoutLegacySignature(
+      options.replace ? draft : preserveSubmittedIdentity(draft, prev),
+    );
+    const next = {
+      ...base,
+      phase,
+      client_submission_id:
+        base?.client_submission_id ||
+        prev?.client_submission_id ||
+        newVehicleInspectionSubmissionId(),
+      updated_at: new Date().toISOString(),
+    };
+    if (options.external && prev?.retryStopped) {
+      next.retryStopped = true;
+      next.pendingSubmit = false;
+      next.lastErrorCode = prev.lastErrorCode;
+      next.lastErrorStatus = prev.lastErrorStatus;
+    }
     await AsyncStorage.setItem(
       VEHICLE_DRAFTS_STORAGE_KEY,
-      JSON.stringify({ owner, drafts: rest }),
+      JSON.stringify({ owner, drafts: { ...existing, [phase]: next } }),
     );
-  }
+    emitVehicleChecklistChange({ type: "drafts", phase, owner });
+    return next;
+  });
+}
+
+export async function saveVehicleChecklistDraft(
+  phase,
+  draft,
+  owner = currentOwner(),
+) {
+  return saveInternal(phase, draft, owner, null, { external: true });
+}
+
+async function removeInternal(phase, owner, ctx = null) {
+  await serial(async () => {
+    if (!owner || !phase) return;
+    assertSession(ctx);
+    const env = await readEnvelope();
+    if (!env || !sameOwner(env.owner, owner)) return;
+    const existing =
+      env.drafts && typeof env.drafts === "object" ? env.drafts : {};
+    const target = existing[phase];
+    if (target) {
+      const uris = collectDraftPhotoUris({ drafts: { [phase]: target } });
+      for (const uri of uris) {
+        try {
+          await FileSystem.deleteAsync(uri, { idempotent: true });
+        } catch {
+          // best-effort file cleanup
+        }
+      }
+    }
+    assertSession(ctx);
+    const rest = { ...existing };
+    delete rest[phase];
+    if (Object.keys(rest).length === 0) {
+      await AsyncStorage.removeItem(VEHICLE_DRAFTS_STORAGE_KEY);
+    } else if (!isLocalWipeInProgress()) {
+      await AsyncStorage.setItem(
+        VEHICLE_DRAFTS_STORAGE_KEY,
+        JSON.stringify({ owner, drafts: rest }),
+      );
+    }
+  });
+}
+
+export async function removeVehicleChecklistDraft(
+  phase,
+  owner = currentOwner(),
+) {
+  await removeInternal(phase, owner);
+  emitVehicleChecklistChange({ type: "drafts", phase, owner });
 }
 
 export async function saveTodayVehicleCache(todayData, owner = currentOwner()) {
   if (!owner || !todayData || isLocalWipeInProgress()) return;
-  try {
-    await AsyncStorage.setItem(
-      VEHICLE_TODAY_CACHE_KEY,
-      JSON.stringify({ owner, data: todayData, cached_at: new Date().toISOString() }),
-    );
-  } catch {
-    // non-fatal cache write
-  }
+  const ctx = captureSession(owner);
+  await serial(async () => {
+    if (!isSessionValid(ctx)) return;
+    try {
+      await AsyncStorage.setItem(
+        VEHICLE_TODAY_CACHE_KEY,
+        JSON.stringify({
+          owner,
+          data: todayData,
+          cached_at: new Date().toISOString(),
+        }),
+      );
+    } catch {
+      // non-fatal cache write
+    }
+  });
 }
 
 export async function loadTodayVehicleCache(owner = currentOwner()) {
@@ -204,6 +460,11 @@ export async function loadTodayVehicleCache(owner = currentOwner()) {
 // Deletes all local draft photo files inside app cache/document dirs and clears AsyncStorage keys.
 // Called on sign-out (signOutCleanup.js) and full account wipe (wipeLocalData.js).
 export async function clearVehicleChecklistLocalData() {
+  endVehicleChecklistSession();
+  await serial(clearVehicleChecklistStorage);
+}
+
+async function clearVehicleChecklistStorage() {
   const env = await readEnvelope();
   const uris = collectDraftPhotoUris(env);
   let fileFailures = 0;
@@ -226,7 +487,7 @@ export async function clearVehicleChecklistLocalData() {
 // Uploads any failed-group local photos that do not yet have a storage_key, persisting each
 // storage_key + uploaded_at into the draft immediately as soon as its upload succeeds (before
 // uploading the next photo or calling submitInspection).
-async function uploadPendingDraftPhotos(draft, { owner, api, nowMs }) {
+async function uploadPendingDraftPhotos(draft, { owner, api, nowMs, ctx }) {
   let working = draft;
   const groups = working.groups && typeof working.groups === "object" ? working.groups : {};
   for (const [key, entry] of Object.entries(groups)) {
@@ -237,19 +498,23 @@ async function uploadPendingDraftPhotos(draft, { owner, api, nowMs }) {
       if (photo?.storage_key) continue;
       if (!photo?.localUri) continue;
 
+      assertSession(ctx);
       const uploadRes = await api.uploadPhoto({
         vehicleId: working.vehicle_id,
         uri: photo.localUri,
         filename: photo.filename,
       });
+      assertSession(ctx);
       if (!uploadRes.ok) {
         const failedDraft = {
           ...working,
-          pendingSubmit: uploadRes.status !== 403 && uploadRes.status !== 400,
+          pendingSubmit: !permanentFailure(uploadRes),
+          retryStopped: permanentFailure(uploadRes),
+          lastErrorStatus: uploadRes.status ?? null,
           lastErrorCode: uploadRes.errorCode || null,
           lastAttemptAt: new Date(nowMs).toISOString(),
         };
-        await saveVehicleChecklistDraft(working.phase, failedDraft, owner);
+        await saveInternal(working.phase, failedDraft, owner, ctx);
         return { ok: false, uploadRes, draft: failedDraft };
       }
 
@@ -268,7 +533,7 @@ async function uploadPendingDraftPhotos(draft, { owner, api, nowMs }) {
         },
       };
       // Persist immediately after each successful upload so retries never re-upload this photo.
-      await saveVehicleChecklistDraft(working.phase, working, owner);
+      await saveInternal(working.phase, working, owner, ctx);
     }
   }
   return { ok: true, draft: working };
@@ -283,19 +548,56 @@ async function uploadPendingDraftPhotos(draft, { owner, api, nowMs }) {
 //   attempt was never stored and the unattached uploads expired past the 24h attach window), clears
 //   only those expired keys, mints a fresh client_submission_id (preserving occurred_at), re-uploads
 //   those local photos, and re-submits once.
-export async function submitOrQueueVehicleChecklistDraft(
+async function runSubmission(
   draft,
   {
     serverGroups,
     owner = currentOwner(),
     api = vehicleInspectionsApi,
     online = true,
+    automatic = false,
+    ctx,
     now = () => Date.now(),
   } = {},
 ) {
+  assertSession(ctx);
+  await storageChain;
+  const stored = (await readDrafts(owner))[draft.phase];
+  assertSession(ctx);
+  if (automatic) {
+    if (!isVehicleChecklistDraftPending(stored))
+      return { ok: false, skipped: true };
+    // Always resend the persisted submission, including its original identifiers and photo keys.
+    draft = stored;
+    if (!validateVehicleInspectionDraft(draft, serverGroups).valid) {
+      await saveInternal(
+        draft.phase,
+        { ...draft, pendingSubmit: false, retryStopped: true },
+        owner,
+        ctx,
+      );
+      return {
+        ok: false,
+        skipped: true,
+        error: VEHICLE_CHECKLIST_ERRORS.VALIDATION,
+      };
+    }
+  } else if (
+    !stored &&
+    draft.client_submission_id &&
+    sentSubmissions.has(
+      vehicleChecklistOwnerKey(owner) + ":" + draft.client_submission_id,
+    )
+  ) {
+    return { ok: false, skipped: true, alreadySent: true };
+  }
+
   const nowMs = now();
   const stamped = {
-    ...draft,
+    ...withoutLegacySignature(draft),
+    retryStopped: false,
+    lastErrorCode: null,
+    lastErrorStatus: null,
     client_submission_id:
       draft.client_submission_id || newVehicleInspectionSubmissionId(),
     occurred_at: draft.occurred_at || new Date(nowMs).toISOString(),
@@ -303,7 +605,8 @@ export async function submitOrQueueVehicleChecklistDraft(
   };
 
   // Persist immediately so nothing is lost if the app closes or network drops mid-flight.
-  const persisted = (await saveVehicleChecklistDraft(stamped.phase, stamped, owner)) || stamped;
+  const persisted =
+    (await saveInternal(stamped.phase, stamped, owner, ctx)) || stamped;
 
   if (!online) {
     return {
@@ -314,7 +617,12 @@ export async function submitOrQueueVehicleChecklistDraft(
     };
   }
 
-  const uploadPass = await uploadPendingDraftPhotos(persisted, { owner, api, nowMs });
+  const uploadPass = await uploadPendingDraftPhotos(persisted, {
+    owner,
+    api,
+    nowMs,
+    ctx,
+  });
   if (!uploadPass.ok) {
     const { uploadRes, draft: failedDraft } = uploadPass;
     return {
@@ -328,7 +636,11 @@ export async function submitOrQueueVehicleChecklistDraft(
   }
 
   let readyDraft = uploadPass.draft;
-  let submitRes = await api.submitInspection(buildVehicleInspectionBody(readyDraft, serverGroups));
+  assertSession(ctx);
+  let submitRes = await api.submitInspection(
+    buildVehicleInspectionBody(readyDraft, serverGroups),
+  );
+  assertSession(ctx);
 
   // If the server rejected with 400 and any stored storage_key is older than the 24h attach window,
   // the first attempt was not stored (otherwise the server would have replayed 200). Re-upload the
@@ -339,8 +651,15 @@ export async function submitOrQueueVehicleChecklistDraft(
     hasExpiredLocalUploadedPhoto(readyDraft, nowMs)
   ) {
     const refreshed = clearExpiredPhotoStorageKeys(readyDraft, nowMs);
-    await saveVehicleChecklistDraft(refreshed.phase, refreshed, owner);
-    const reuploadPass = await uploadPendingDraftPhotos(refreshed, { owner, api, nowMs });
+    await saveInternal(refreshed.phase, refreshed, owner, ctx, {
+      replace: true,
+    });
+    const reuploadPass = await uploadPendingDraftPhotos(refreshed, {
+      owner,
+      api,
+      nowMs,
+      ctx,
+    });
     if (!reuploadPass.ok) {
       const { uploadRes, draft: failedDraft } = reuploadPass;
       return {
@@ -353,11 +672,29 @@ export async function submitOrQueueVehicleChecklistDraft(
       };
     }
     readyDraft = reuploadPass.draft;
-    submitRes = await api.submitInspection(buildVehicleInspectionBody(readyDraft, serverGroups));
+    assertSession(ctx);
+    submitRes = await api.submitInspection(
+      buildVehicleInspectionBody(readyDraft, serverGroups),
+    );
+    assertSession(ctx);
   }
 
   if (submitRes.ok) {
-    await removeVehicleChecklistDraft(readyDraft.phase, owner);
+    {
+      sentSubmissions.add(
+        vehicleChecklistOwnerKey(owner) + ":" + readyDraft.client_submission_id,
+      );
+      assertSession(ctx);
+      if (submitRes.ok)
+        await recordSubmittedInspection(submitRes.data, readyDraft, owner, ctx);
+      else
+        emitVehicleChecklistChange({
+          type: "conflict",
+          phase: readyDraft.phase,
+          owner,
+        });
+      await removeInternal(readyDraft.phase, owner, ctx);
+    }
     return {
       ok: true,
       status: submitRes.status,
@@ -367,7 +704,21 @@ export async function submitOrQueueVehicleChecklistDraft(
   }
 
   if (submitRes.errorCode === "INSPECTION_ALREADY_SUBMITTED") {
-    await removeVehicleChecklistDraft(readyDraft.phase, owner);
+    {
+      sentSubmissions.add(
+        vehicleChecklistOwnerKey(owner) + ":" + readyDraft.client_submission_id,
+      );
+      assertSession(ctx);
+      if (submitRes.ok)
+        await recordSubmittedInspection(submitRes.data, readyDraft, owner, ctx);
+      else
+        emitVehicleChecklistChange({
+          type: "conflict",
+          phase: readyDraft.phase,
+          owner,
+        });
+      await removeInternal(readyDraft.phase, owner, ctx);
+    }
     return {
       ok: false,
       alreadySubmitted: true,
@@ -379,18 +730,21 @@ export async function submitOrQueueVehicleChecklistDraft(
 
   // Stop auto-retry on 403 VEHICLE_NOT_ASSIGNED, 409 IDEMPOTENCY_CONFLICT, or 400 validation.
   const keepPending =
-    Boolean(submitRes.network) ||
-    submitRes.status === 0 ||
-    submitRes.status >= 500 ||
-    submitRes.status === 404;
+    !permanentFailure(submitRes) &&
+    (Boolean(submitRes.network) ||
+      submitRes.status === 0 ||
+      submitRes.status >= 500 ||
+      submitRes.status === 404);
 
   const failedDraft = {
     ...readyDraft,
     pendingSubmit: keepPending,
+    retryStopped: permanentFailure(submitRes),
+    lastErrorStatus: submitRes.status ?? null,
     lastErrorCode: submitRes.errorCode || null,
     lastAttemptAt: new Date(nowMs).toISOString(),
   };
-  await saveVehicleChecklistDraft(readyDraft.phase, failedDraft, owner);
+  await saveInternal(readyDraft.phase, failedDraft, owner, ctx);
 
   return {
     ok: false,
@@ -400,4 +754,68 @@ export async function submitOrQueueVehicleChecklistDraft(
     draft: failedDraft,
     error: submitRes.error,
   };
+}
+
+async function recordSubmittedInspection(inspection, draft, owner, ctx) {
+  let today = null;
+  try {
+    const raw = await AsyncStorage.getItem(VEHICLE_TODAY_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && sameOwner(parsed.owner, owner)) today = parsed.data || null;
+  } catch {
+    today = null;
+  }
+  assertSession(ctx);
+  if (
+    today &&
+    inspection &&
+    String(today.vehicle?.id || "") ===
+      String(inspection.vehicle_id || draft.vehicle_id || "") &&
+    (!inspection.date || !today.date || inspection.date === today.date)
+  ) {
+    today = { ...today, [draft.phase]: inspection };
+    await saveTodayVehicleCache(today, owner);
+    assertSession(ctx);
+    const { queryClient } = require("@/utils/queryClient");
+    queryClient.setQueryData(["vehicle-inspections-today"], today);
+    queryClient.setQueryData(
+      ["vehicle-inspections-today", vehicleChecklistOwnerKey(owner)],
+      today,
+    );
+  }
+  emitVehicleChecklistChange({
+    type: "submitted",
+    phase: draft.phase,
+    owner,
+    today,
+    inspection,
+  });
+}
+
+// Single shared in-flight guard: concurrent calls for the same owner's inspection join one submission.
+export function submitOrQueueVehicleChecklistDraft(draft, options = {}) {
+  const owner = Object.prototype.hasOwnProperty.call(options, "owner")
+    ? options.owner
+    : currentOwner();
+  const phase = draft?.phase;
+  const key = lockKey(owner, phase);
+  const existing = inFlight.get(key);
+  if (existing) return existing.promise;
+
+  const ctx = captureSession(owner, options.isActive);
+  const entry = { promise: null };
+  inFlight.set(key, entry);
+  entry.promise = (async () => {
+    try {
+      return await runSubmission(draft, { ...options, owner, ctx });
+    } catch (e) {
+      if (e?.vehicleSessionEnded) return { ok: false, cancelled: true };
+      throw e;
+    } finally {
+      if (inFlight.get(key) === entry) inFlight.delete(key);
+      emitVehicleChecklistChange({ type: "settled", phase, owner });
+    }
+  })();
+  emitVehicleChecklistChange({ type: "submitting", phase, owner });
+  return entry.promise;
 }

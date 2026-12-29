@@ -58,9 +58,9 @@ function SubmittedSummary({ title, inspection, draft, onSelectPhase, onRetryPend
           </View>
         ) : draft?.pendingSubmit ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Clock size={14} color="#B45309" />
-            <Text style={{ fontSize: 12, fontWeight: "700", color: "#B45309" }}>
-              Saved offline
+            <Clock size={14} color={BLEND.primary} />
+            <Text style={{ fontSize: 12, fontWeight: "700", color: BLEND.primary }}>
+              Waiting to send
             </Text>
           </View>
         ) : (

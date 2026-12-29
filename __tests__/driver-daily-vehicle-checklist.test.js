@@ -115,7 +115,6 @@ import {
 } from "../src/components/VehicleChecklist/VehicleInspectionForm";
 import { VehicleManagementCard } from "../src/components/VehicleChecklist/VehicleManagementCard";
 import { VehicleGuidanceModal } from "../src/components/VehicleChecklist/VehicleGuidanceModal";
-import { VehicleSignOffModal } from "../src/components/VehicleChecklist/VehicleSignOffModal";
 
 const OWNER_A = { user_id: "driver-a", org_id: "org-1", origin: "https://stage.prismplus.ai" };
 const OWNER_B = { user_id: "driver-b", org_id: "org-1", origin: "https://stage.prismplus.ai" };
@@ -149,7 +148,6 @@ function makeValidDraft(phase = VEHICLE_INSPECTION_PHASES.START_OF_DAY, override
     groups: makeCompleteGroups(phase),
     notes: "",
     sign_off_name: "Jordan Driver",
-    signed_drawn: true,
     sign_off_confirmed: true,
     ...override,
   };
@@ -243,13 +241,14 @@ describe("LD-001 Rev. 2 groups, validation & strict contract payload", () => {
     expect(r1.valid).toBe(false);
     expect(r1.errors.some((e) => e.includes("defect note"))).toBe(true);
 
-    const missingSignOff = makeValidDraft(VEHICLE_INSPECTION_PHASES.END_OF_DAY, {
-      signed_drawn: false,
-      sign_off_confirmed: false,
-    });
+    const missingSignOff = makeValidDraft(
+      VEHICLE_INSPECTION_PHASES.END_OF_DAY,
+      {
+        sign_off_confirmed: false,
+      },
+    );
     const r2 = validateVehicleInspectionDraft(missingSignOff);
     expect(r2.valid).toBe(false);
-    expect(r2.errors.some((e) => e.includes("signature"))).toBe(true);
     expect(r2.errors.some((e) => e.includes("Confirm"))).toBe(true);
 
     const validFail = makeValidDraft(VEHICLE_INSPECTION_PHASES.END_OF_DAY, {
@@ -644,10 +643,10 @@ describe("Offline draft persistence, idempotent retry & owner isolation", () => 
   });
 });
 
-describe("UI components: Do-Not-Drive warning, Sign-Off modal, Guidance, Vehicle Management", () => {
+describe("UI components: Do-Not-Drive warning, Sign-Off confirmation, Guidance, Vehicle Management", () => {
   test("VehicleInspectionForm renders Do-Not-Drive safety-critical criteria when a group fails and gates Submit on sign-off", () => {
     const failDraft = makeValidDraft(VEHICLE_INSPECTION_PHASES.START_OF_DAY, {
-      signed_drawn: false,
+      sign_off_confirmed: false,
       groups: makeCompleteGroups(VEHICLE_INSPECTION_PHASES.START_OF_DAY, {
         cab_brakes_steering: { result: "fail", note: "Soft brake pedal", photos: [] },
       }),
@@ -674,27 +673,113 @@ describe("UI components: Do-Not-Drive warning, Sign-Off modal, Guidance, Vehicle
       expect(txt).toContain(defect);
     }
 
-    // Submit button is disabled until drawn signature is captured.
-    const submitBtn = tree.root.findByProps({ testID: "vehicle-submit-inspection-btn" });
+    // Submit button is disabled until the driver confirms sign-off.
+    const submitBtn = tree.root.findByProps({
+      testID: "vehicle-submit-inspection-btn",
+    });
     expect(submitBtn.props.disabled).toBe(true);
     act(() => tree.unmount());
   });
 
-  test("VehicleSignOffModal wraps SignaturePad in GestureHandlerRootView", () => {
+  test("driver signs off with a confirmation showing their name and no drawn signature", () => {
+    let current = makeValidDraft(VEHICLE_INSPECTION_PHASES.START_OF_DAY, {
+      sign_off_name: "",
+      sign_off_confirmed: false,
+    });
+    const onSubmit = jest.fn();
+    function Harness() {
+      const [draft, setDraft] = React.useState(current);
+      return React.createElement(VehicleInspectionForm, {
+        phase: VEHICLE_INSPECTION_PHASES.START_OF_DAY,
+        vehicle: SAMPLE_VEHICLE,
+        driverName: "Jordan Driver",
+        draft,
+        onChangeDraft: (next) => {
+          current = next;
+          setDraft(next);
+        },
+        onSaveDraft: jest.fn(),
+        onSubmit,
+        onOpenGuidance: jest.fn(),
+      });
+    }
     let tree;
     act(() => {
-      tree = renderer.create(
-        React.createElement(VehicleSignOffModal, {
-          visible: true,
-          driverName: "Jordan Driver",
-          phaseLabel: "Start of Day",
-          onSignatureCaptured: jest.fn(),
-          onClose: jest.fn(),
-        }),
-      );
+      tree = renderer.create(React.createElement(Harness));
     });
-    expect(tree.root.findByProps({ testID: "gesture-root" })).toBeTruthy();
+    const section = tree.root.findByProps({
+      testID: "vehicle-sign-off-section",
+    });
+    expect(
+      textContent(
+        tree.root.findAllByProps({ testID: "vehicle-sign-off-name" })[0],
+      ),
+    ).toContain("Jordan Driver");
+    expect(textContent(section)).toContain("I, Jordan Driver, confirm");
+    const rendered = JSON.stringify(tree.toJSON());
+    expect(rendered).not.toMatch(
+      /Draw Driver Signature|Signature Captured|gesture-root/,
+    );
+    expect(
+      tree.root.findAllByProps({ testID: "vehicle-open-signature-pad-btn" }),
+    ).toHaveLength(0);
+    expect(
+      fs.existsSync(
+        path.join(
+          __dirname,
+          "../src/components/VehicleChecklist/VehicleSignOffModal.jsx",
+        ),
+      ),
+    ).toBe(false);
+
+    const submit = () =>
+      tree.root.findAllByProps({ testID: "vehicle-submit-inspection-btn" })[0];
+    const checkbox = () =>
+      tree.root.findAllByProps({
+        testID: "vehicle-sign-off-confirm-checkbox",
+      })[0];
+    expect(submit().props.disabled).toBe(true);
+    act(() => checkbox().props.onPress());
+    expect(current.sign_off_confirmed).toBe(true);
+    expect(current).not.toHaveProperty("signed_drawn");
+    expect(submit().props.disabled).toBe(false);
+    expect(buildVehicleInspectionBody(current).sign_off).toEqual({
+      name: "Jordan Driver",
+      confirmed: true,
+    });
+    act(() => checkbox().props.onPress());
+    expect(submit().props.disabled).toBe(true);
     act(() => tree.unmount());
+  });
+
+  test("stored drafts drop signature state from the previous version", async () => {
+    await AsyncStorage.setItem(
+      VEHICLE_DRAFTS_STORAGE_KEY,
+      JSON.stringify({
+        owner: OWNER_A,
+        drafts: {
+          start_of_day: {
+            ...makeValidDraft(),
+            signature: "data:image/png;base64,AAAA",
+          },
+        },
+      }),
+    );
+    const loaded = await loadVehicleChecklistDrafts(OWNER_A);
+    expect(loaded.start_of_day).not.toHaveProperty("signed_drawn");
+    expect(loaded.start_of_day).not.toHaveProperty("signature");
+    const raw = await AsyncStorage.getItem(VEHICLE_DRAFTS_STORAGE_KEY);
+    expect(raw).not.toContain("signed_drawn");
+    expect(raw).not.toContain("base64");
+    const saved = await saveVehicleChecklistDraft(
+      "end_of_day",
+      { ...makeValidDraft("end_of_day"), signed_drawn: true },
+      OWNER_A,
+    );
+    expect(saved).not.toHaveProperty("signed_drawn");
+    expect(
+      await AsyncStorage.getItem(VEHICLE_DRAFTS_STORAGE_KEY),
+    ).not.toContain("signed_drawn");
   });
 
   test("VehicleGuidanceModal renders all LD-001 Rev. 2 sections", () => {
@@ -830,7 +915,9 @@ describe("Sign-out cleanup, account wipe & standing constraints", () => {
       "src/components/VehicleChecklist/VehicleChecklistEntryCard.jsx",
       "src/components/VehicleChecklist/VehicleManagementCard.jsx",
       "src/components/VehicleChecklist/VehicleGuidanceModal.jsx",
-      "src/components/VehicleChecklist/VehicleSignOffModal.jsx",
+      "src/components/VehicleChecklist/VehicleChecklistAutoSync.jsx",
+      "src/components/VehicleChecklist/VehicleChecklistAutoSyncRunner.jsx",
+      "src/utils/vehicleChecklistEvents.js",
       "src/components/VehicleChecklist/VehicleInspectionForm.jsx",
       "src/app/vehicle/index.jsx",
     ];

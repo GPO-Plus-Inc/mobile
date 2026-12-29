@@ -1,7 +1,7 @@
 // Start-of-Day (groups 1–7) and End-of-Day (groups 1–8) Daily Vehicle Inspection Form.
 // - Required defect note + optional live-camera photos (up to 5, allowsEditing: false, no library chooser) on Fail.
 // - Prominent Do-Not-Drive warning for safety-critical defects (LD-001 Section 6).
-// - Driver sign-off (name + drawn signature via SignaturePad + confirmation checkbox) required before submit.
+// - Driver sign-off (confirmation showing the signed-in driver's name) required before submit.
 // - Persists owner-scoped offline drafts and submits via the isolated vehicleInspectionsApi adapter.
 import React, { useState, useCallback } from "react";
 import {
@@ -19,7 +19,6 @@ import {
   CheckCircle2,
   XCircle,
   BookOpen,
-  PenTool,
   Trash2,
   Save,
   Send,
@@ -36,7 +35,6 @@ import {
   groupsForPhase,
 } from "@/constants/vehicleChecklist";
 import { validateVehicleInspectionDraft } from "@/api/vehicleInspections";
-import { VehicleSignOffModal } from "./VehicleSignOffModal";
 
 // Live camera only (MQA-25: no photo-library chooser; MQA-13: allowsEditing: false).
 export async function captureDefectPhotoLive(imagePicker = ImagePicker) {
@@ -68,6 +66,7 @@ export function VehicleInspectionForm({
   phase,
   vehicle,
   serverGroups,
+  driverName = "",
   draft,
   canSubmit = true,
   submitting = false,
@@ -79,7 +78,6 @@ export function VehicleInspectionForm({
   onOpenGuidance,
   imagePicker = ImagePicker,
 }) {
-  const [signModalVisible, setSignModalVisible] = useState(false);
   const [showSafetyList, setShowSafetyList] = useState(false);
   const [cameraError, setCameraError] = useState(null);
 
@@ -92,8 +90,24 @@ export function VehicleInspectionForm({
     (g) => groupState[g.key]?.result === VEHICLE_INSPECTION_RESULTS.FAIL,
   );
 
+  const signedInName = typeof driverName === "string" ? driverName.trim() : "";
+  // A queued inspection keeps the name the driver confirmed, so retries send the same content.
+  const signOffName =
+    draft?.pendingSubmit && draft?.sign_off_name
+      ? String(draft.sign_off_name).trim()
+      : signedInName || String(draft?.sign_off_name || "").trim();
+  const signOffConfirmed =
+    draft?.sign_off_confirmed === true &&
+    signOffName.length > 0 &&
+    String(draft?.sign_off_name || "").trim() === signOffName;
+
   const validation = validateVehicleInspectionDraft(
-    { ...draft, phase, vehicle_id: vehicle?.id },
+    {
+      ...draft,
+      phase,
+      vehicle_id: vehicle?.id,
+      sign_off_confirmed: signOffConfirmed,
+    },
     serverGroups,
   );
 
@@ -568,63 +582,94 @@ export function VehicleInspectionForm({
           Driver Sign-Off *
         </Text>
 
-        <Text style={{ fontSize: 12, fontWeight: "600", color: BLEND.textSecondary, marginBottom: 4 }}>
-          Driver Name
-        </Text>
-        <TextInput
-          testID="vehicle-sign-off-name-input"
-          value={draft?.sign_off_name || ""}
-          onChangeText={(text) =>
-            onChangeDraft({ ...draft, phase, vehicle_id: vehicle?.id, sign_off_name: text })
-          }
-          placeholder="Enter your full name"
-          placeholderTextColor={BLEND.textMuted}
-          maxLength={VEHICLE_CHECKLIST_LIMITS.MAX_SIGN_OFF_NAME}
+        <View
           style={{
+            backgroundColor: BLEND.primaryTint,
+            borderColor: BLEND.primaryTintBorder,
             borderWidth: 1,
-            borderColor: BLEND.border,
             borderRadius: RADIUS.control,
-            paddingHorizontal: 12,
-            paddingVertical: 10,
-            fontSize: 14,
-            color: BLEND.text,
-            backgroundColor: BLEND.screen,
-            marginBottom: 10,
-          }}
-        />
-
-        <TouchableOpacity
-          testID="vehicle-open-signature-pad-btn"
-          onPress={() => setSignModalVisible(true)}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 8,
-            paddingVertical: 11,
-            borderRadius: RADIUS.control,
-            borderWidth: 1,
-            borderColor: draft?.signed_drawn ? BLEND.primary : BLEND.border,
-            backgroundColor: draft?.signed_drawn ? BLEND.primaryTint : BLEND.screen,
-            marginBottom: 10,
+            padding: 12,
+            marginBottom: 12,
           }}
         >
-          <PenTool size={16} color={BLEND.primary} />
-          <Text style={{ fontSize: 13, fontWeight: "700", color: BLEND.primary }}>
-            {draft?.signed_drawn ? "Signature Captured (Tap to Re-Sign)" : "Draw Driver Signature"}
+          <Text style={{ fontSize: 12, color: BLEND.textSecondary }}>
+            Signing off as
           </Text>
-        </TouchableOpacity>
+          {signedInName || draft?.pendingSubmit ? (
+            <Text
+              testID="vehicle-sign-off-name"
+              style={{
+                fontSize: 15,
+                fontWeight: "700",
+                color: BLEND.text,
+                marginTop: 2,
+              }}
+            >
+              {signOffName}
+            </Text>
+          ) : (
+            <TextInput
+              testID="vehicle-sign-off-name-input"
+              accessibilityLabel="Driver name"
+              value={draft?.sign_off_name || ""}
+              onChangeText={(text) =>
+                onChangeDraft({
+                  ...draft,
+                  phase,
+                  vehicle_id: vehicle?.id,
+                  sign_off_name: text,
+                  sign_off_confirmed: false,
+                })
+              }
+              placeholder="Enter your full name"
+              placeholderTextColor={BLEND.textMuted}
+              maxLength={VEHICLE_CHECKLIST_LIMITS.MAX_SIGN_OFF_NAME}
+              editable={!submitting}
+              style={{
+                borderWidth: 1,
+                borderColor: BLEND.border,
+                borderRadius: RADIUS.control,
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                fontSize: 14,
+                color: BLEND.text,
+                backgroundColor: BLEND.card,
+                marginTop: 6,
+              }}
+            />
+          )}
+          <Text
+            style={{
+              fontSize: 12,
+              color: BLEND.textSecondary,
+              marginTop: 6,
+              lineHeight: 17,
+            }}
+          >
+            Your name and the time you submit will be saved with this
+            inspection.
+          </Text>
+        </View>
 
         <TouchableOpacity
           testID="vehicle-sign-off-confirm-checkbox"
           accessibilityRole="checkbox"
-          accessibilityState={{ checked: draft?.sign_off_confirmed === true }}
+          accessibilityState={{
+            checked: signOffConfirmed,
+            disabled: submitting || !canSubmit,
+          }}
+          disabled={submitting || !canSubmit || !signOffName}
           onPress={() =>
             onChangeDraft({
               ...draft,
               phase,
               vehicle_id: vehicle?.id,
-              sign_off_confirmed: !draft?.sign_off_confirmed,
+              sign_off_name: signOffName,
+              sign_off_confirmed: !signOffConfirmed,
+              // Withdrawing confirmation also stops an automatic retry until the driver confirms again.
+              pendingSubmit: signOffConfirmed
+                ? false
+                : Boolean(draft?.pendingSubmit),
             })
           }
           style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
@@ -635,18 +680,35 @@ export function VehicleInspectionForm({
               height: 22,
               borderRadius: 6,
               borderWidth: 2,
-              borderColor: draft?.sign_off_confirmed ? BLEND.primary : BLEND.textMuted,
-              backgroundColor: draft?.sign_off_confirmed ? BLEND.primary : BLEND.card,
+              borderColor: signOffConfirmed ? BLEND.primary : BLEND.textMuted,
+              backgroundColor: signOffConfirmed ? BLEND.primary : BLEND.card,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            {draft?.sign_off_confirmed && (
-              <Text style={{ color: BLEND.onPrimary, fontSize: 13, fontWeight: "700" }}>✓</Text>
+            {signOffConfirmed && (
+              <Text
+                style={{
+                  color: BLEND.onPrimary,
+                  fontSize: 13,
+                  fontWeight: "700",
+                }}
+              >
+                ✓
+              </Text>
             )}
           </View>
-          <Text style={{ flex: 1, fontSize: 12, color: BLEND.textSecondary, lineHeight: 17 }}>
-            I confirm this {phaseLabel.toLowerCase()} vehicle inspection is accurate and complete.
+          <Text
+            style={{
+              flex: 1,
+              fontSize: 12,
+              color: BLEND.textSecondary,
+              lineHeight: 17,
+            }}
+          >
+            {signOffName ? "I, " + signOffName + ", confirm" : "I confirm"} that
+            this {phaseLabel.toLowerCase()} vehicle inspection is accurate and
+            complete.
           </Text>
         </TouchableOpacity>
       </View>
@@ -753,22 +815,6 @@ export function VehicleInspectionForm({
           </Text>
         </TouchableOpacity>
       </View>
-
-      <VehicleSignOffModal
-        visible={signModalVisible}
-        driverName={draft?.sign_off_name}
-        phaseLabel={phaseLabel}
-        onClose={() => setSignModalVisible(false)}
-        onSignatureCaptured={() => {
-          onChangeDraft({
-            ...draft,
-            phase,
-            vehicle_id: vehicle?.id,
-            signed_drawn: true,
-          });
-          setSignModalVisible(false);
-        }}
-      />
     </View>
   );
 }

@@ -126,9 +126,6 @@ export function validateVehicleInspectionDraft(draft, serverGroups) {
   if (!signOffName || signOffName.length > VEHICLE_CHECKLIST_LIMITS.MAX_SIGN_OFF_NAME) {
     errors.push("Enter your name to sign off.");
   }
-  if (!draft.signed_drawn) {
-    errors.push("Draw your signature before submitting.");
-  }
   if (draft.sign_off_confirmed !== true) {
     errors.push("Confirm your inspection sign-off before submitting.");
   }
@@ -264,6 +261,11 @@ export function createVehicleInspectionsApi(
   return {
     getToday() {
       return callJson("/v1/dsd/vehicle-inspections/today", { method: "GET" });
+    },
+
+    // Lightweight reachability probe, used only while an inspection is waiting to send.
+    checkConnection() {
+      return callJson("/v1/me", { method: "HEAD", timeout: 5000 });
     },
 
     presignUpload({ vehicleId, contentType, byteSize }) {

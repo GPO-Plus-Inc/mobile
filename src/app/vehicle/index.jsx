@@ -1,6 +1,6 @@
 // Standalone Vehicle Management & Driver Daily Vehicle Checklist screen (/vehicle).
 // Role-gated to DSD Drivers (inventory.view.scoped for read; stock.load/deliver/return for submit).
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -17,15 +17,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BLEND, RADIUS } from "@/constants/brand";
 import { useAuthStore } from "@/utils/auth/store";
 import { useVehicleChecklistCapabilities } from "@/utils/vehicleChecklistAccess";
-import { vehicleInspectionsApi } from "@/api/vehicleInspections";
 import {
+  validateVehicleInspectionDraft,
+  vehicleInspectionsApi,
+} from "@/api/vehicleInspections";
+import {
+  isVehicleChecklistSubmitting,
   loadTodayVehicleCache,
   loadVehicleChecklistDrafts,
+  onVehicleChecklistChange,
   saveTodayVehicleCache,
+  vehicleChecklistOwnerKey,
   saveVehicleChecklistDraft,
   submitOrQueueVehicleChecklistDraft,
 } from "@/utils/vehicleChecklistDrafts";
 import { isProbablyOnline, onNetworkChange } from "@/utils/networkState";
+import { currentOwner } from "@/utils/sessionOwner";
 import useOfflineMode from "@/utils/useOfflineMode";
 import {
   VEHICLE_CHECKLIST_ERRORS,
@@ -41,6 +48,22 @@ const TABS = [
   { id: VEHICLE_INSPECTION_PHASES.END_OF_DAY, label: "End of Day" },
 ];
 
+function contentOfGroups(groups) {
+  return JSON.stringify(
+    Object.keys(groups || {})
+      .sort()
+      .map((key) => {
+        const g = groups[key] || {};
+        return [
+          key,
+          g.result || null,
+          g.note || "",
+          (g.photos || []).map((p) => p?.localUri || p?.storage_key || ""),
+        ];
+      }),
+  );
+}
+
 function createEmptyDraft(phase, vehicleId, driverName) {
   return {
     phase,
@@ -48,8 +71,7 @@ function createEmptyDraft(phase, vehicleId, driverName) {
     mileage: "",
     groups: {},
     notes: "",
-    sign_off_name: driverName || "",
-    signed_drawn: false,
+    sign_off_name: String(driverName || "").trim(),
     sign_off_confirmed: false,
     pendingSubmit: false,
   };
@@ -65,6 +87,8 @@ export default function VehicleChecklistScreen() {
   const [activeTab, setActiveTab] = useState("overview");
   const [todayData, setTodayData] = useState(null);
   const [drafts, setDrafts] = useState({});
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
@@ -100,6 +124,13 @@ export default function VehicleChecklistScreen() {
         setTodayData(res.data);
         await saveTodayVehicleCache(res.data);
         queryClient.setQueryData(["vehicle-inspections-today"], res.data);
+        queryClient.setQueryData(
+          [
+            "vehicle-inspections-today",
+            vehicleChecklistOwnerKey(currentOwner()),
+          ],
+          res.data,
+        );
       } else {
         const cached = await loadTodayVehicleCache();
         if (cached) setTodayData(cached);
@@ -115,13 +146,25 @@ export default function VehicleChecklistScreen() {
     loadData();
   }, [loadData]);
 
+  const loadDataRef = useRef(loadData);
+  loadDataRef.current = loadData;
+
   const handleRetryPhase = useCallback(
     async (phase) => {
       const targetDraft = drafts[phase];
       if (!targetDraft || !canSubmit) return;
-      setSubmittingPhase(phase);
+      if (isVehicleChecklistSubmitting(phase)) return;
       setStatusError(null);
       setStatusMessage(null);
+      const validation = validateVehicleInspectionDraft(
+        targetDraft,
+        todayData?.groups,
+      );
+      if (!validation.valid) {
+        setStatusError(VEHICLE_CHECKLIST_ERRORS.VALIDATION);
+        return;
+      }
+      setSubmittingPhase(phase);
       const res = await submitOrQueueVehicleChecklistDraft(targetDraft, {
         serverGroups: todayData?.groups,
         online: effectiveOnline,
@@ -147,29 +190,49 @@ export default function VehicleChecklistScreen() {
     [canSubmit, drafts, effectiveOnline, loadData, queryClient, todayData?.groups],
   );
 
-  // Auto-retry any pending offline drafts when connectivity returns.
+  // Retries run at app level (VehicleChecklistAutoSync). Keep this screen in sync with them.
   useEffect(() => {
-    return onNetworkChange((state, { cameOnline }) => {
+    return onNetworkChange((state) => {
       setOnline(state.online !== false);
-      if (cameOnline && !offlineMode && canSubmit) {
-        (async () => {
-          const currentDrafts = await loadVehicleChecklistDrafts();
-          for (const phase of [
-            VEHICLE_INSPECTION_PHASES.START_OF_DAY,
-            VEHICLE_INSPECTION_PHASES.END_OF_DAY,
-          ]) {
-            if (currentDrafts[phase]?.pendingSubmit) {
-              await submitOrQueueVehicleChecklistDraft(currentDrafts[phase], {
-                serverGroups: todayData?.groups,
-                online: true,
-              });
-            }
-          }
-          await loadData({ silent: true });
-        })();
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let sequence = 0;
+    const stop = onVehicleChecklistChange((event) => {
+      if (event?.type === "session") {
+        setDrafts({});
+        setTodayData(null);
+        return;
+      }
+      if (event?.type === "submitted") {
+        if (event.today) setTodayData(event.today);
+        else if (event.inspection) {
+          setTodayData((prev) =>
+            prev ? { ...prev, [event.phase]: event.inspection } : prev,
+          );
+        }
+      }
+      if (
+        ["submitting", "settled", "submitted", "conflict"].includes(event?.type)
+      ) {
+        const seq = ++sequence;
+        loadVehicleChecklistDrafts()
+          .then((stored) => {
+            if (active && seq === sequence) setDrafts(stored);
+          })
+          .catch(() => {});
+        if (event.type === "conflict" && isProbablyOnline()) {
+          loadDataRef.current({ silent: true }).catch(() => {});
+        }
       }
     });
-  }, [canSubmit, loadData, offlineMode, todayData?.groups]);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
 
   const activeDraftFor = (phase) => {
     return (
@@ -178,18 +241,34 @@ export default function VehicleChecklistScreen() {
     );
   };
 
-  const handleChangeDraft = useCallback(
-    (nextDraft) => {
-      setStatusError(null);
-      setStatusMessage(null);
-      setDrafts((prev) => ({ ...prev, [nextDraft.phase]: nextDraft }));
-      saveVehicleChecklistDraft(nextDraft.phase, nextDraft).catch(() => {});
-    },
-    [],
-  );
+  const handleChangeDraft = useCallback((nextDraft) => {
+    if (isVehicleChecklistSubmitting(nextDraft.phase)) return;
+    setStatusError(null);
+    setStatusMessage(null);
+    let changed = nextDraft;
+    const previous = draftsRef.current[nextDraft.phase];
+    // Changing inspection content after confirming requires a new confirmation.
+    if (
+      previous?.sign_off_confirmed === true &&
+      nextDraft.sign_off_confirmed === true &&
+      (previous.mileage !== nextDraft.mileage ||
+        (previous.notes || "") !== (nextDraft.notes || "") ||
+        contentOfGroups(previous.groups) !== contentOfGroups(nextDraft.groups))
+    ) {
+      changed = {
+        ...nextDraft,
+        sign_off_confirmed: false,
+        pendingSubmit: false,
+      };
+    }
+    draftsRef.current = { ...draftsRef.current, [changed.phase]: changed };
+    setDrafts((prev) => ({ ...prev, [changed.phase]: changed }));
+    saveVehicleChecklistDraft(changed.phase, changed).catch(() => {});
+  }, []);
 
   const handleSaveDraft = useCallback(async () => {
-    if (activeTab === "overview") return;
+    if (activeTab === "overview" || isVehicleChecklistSubmitting(activeTab))
+      return;
     const current = activeDraftFor(activeTab);
     const saved = await saveVehicleChecklistDraft(activeTab, current);
     if (saved) {
@@ -203,6 +282,14 @@ export default function VehicleChecklistScreen() {
   const handleSubmitActive = useCallback(async () => {
     if (activeTab === "overview" || !canSubmit) return;
     const current = activeDraftFor(activeTab);
+    const validation = validateVehicleInspectionDraft(
+      current,
+      todayData?.groups,
+    );
+    if (!validation.valid) {
+      setStatusError(VEHICLE_CHECKLIST_ERRORS.VALIDATION);
+      return;
+    }
     setSubmittingPhase(activeTab);
     setStatusError(null);
     setStatusMessage(null);
@@ -458,12 +545,17 @@ export default function VehicleChecklistScreen() {
             </View>
           ) : (
             <VehicleInspectionForm
+              key={activeTab}
               phase={activeTab}
               vehicle={todayData.vehicle}
+              driverName={user?.name || ""}
               serverGroups={todayData.groups}
               draft={activeDraftFor(activeTab)}
               canSubmit={canSubmit}
-              submitting={submittingPhase === activeTab}
+              submitting={
+                submittingPhase === activeTab ||
+                isVehicleChecklistSubmitting(activeTab)
+              }
               statusMessage={statusMessage}
               statusError={statusError}
               onChangeDraft={handleChangeDraft}
