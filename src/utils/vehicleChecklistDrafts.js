@@ -9,6 +9,12 @@ import { currentOwner } from "@/utils/sessionOwner";
 import { isLocalWipeInProgress } from "@/utils/wipeGate";
 import { getSessionEpoch } from "@/utils/sessionReset";
 import {
+  clearVehicleChecklistPhotoFiles,
+  deleteVehicleChecklistPhotoFiles,
+  draftPhotoUris,
+  trackVehicleChecklistPhotoFiles,
+} from "@/utils/vehicleChecklistPhotoFiles";
+import {
   emitVehicleChecklistChange,
   endVehicleChecklistSession,
   getVehicleChecklistGeneration,
@@ -336,6 +342,8 @@ function saveInternal(phase, draft, owner, ctx = null, options = {}) {
       if (ctx) assertSession(context);
       return null;
     }
+    // Read the raw envelope so a different owner's leftover drafts (held or failed cleanup) are seen.
+    const priorEnv = await readEnvelope();
     const existing = await readDrafts(owner);
     const prev = existing[phase];
     if (options.external) {
@@ -366,10 +374,18 @@ function saveInternal(phase, draft, owner, ctx = null, options = {}) {
       next.lastErrorCode = prev.lastErrorCode;
       next.lastErrorStatus = prev.lastErrorStatus;
     }
+    const storedDrafts = { ...existing, [phase]: next };
     await AsyncStorage.setItem(
       VEHICLE_DRAFTS_STORAGE_KEY,
-      JSON.stringify({ owner, drafts: { ...existing, [phase]: next } }),
+      JSON.stringify({ owner, drafts: storedDrafts }),
     );
+    // Security L-1: remember new photo files, and delete photo files this save dropped
+    // (removed photos, Fail switched to Pass, or another owner's replaced envelope).
+    const kept = new Set(draftPhotoUris(storedDrafts));
+    const before = priorEnv ? draftPhotoUris(priorEnv.drafts) : [];
+    await trackVehicleChecklistPhotoFiles(draftPhotoUris({ [phase]: next }));
+    const dropped = before.filter((uri) => !kept.has(uri));
+    if (dropped.length > 0) await deleteVehicleChecklistPhotoFiles(dropped);
     emitVehicleChecklistChange({ type: "drafts", phase, owner });
     return next;
   });
@@ -467,14 +483,9 @@ export async function clearVehicleChecklistLocalData() {
 async function clearVehicleChecklistStorage() {
   const env = await readEnvelope();
   const uris = collectDraftPhotoUris(env);
-  let fileFailures = 0;
-  for (const uri of uris) {
-    try {
-      await FileSystem.deleteAsync(uri, { idempotent: true });
-    } catch {
-      fileFailures += 1;
-    }
-  }
+  // Security L-1: also delete tracked photo files the drafts no longer reference
+  // (removed photos, JPEG upload copies) and sweep untracked leftovers.
+  const fileFailures = await clearVehicleChecklistPhotoFiles(uris);
   await AsyncStorage.multiRemove([
     VEHICLE_DRAFTS_STORAGE_KEY,
     VEHICLE_TODAY_CACHE_KEY,
