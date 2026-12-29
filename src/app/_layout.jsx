@@ -16,6 +16,7 @@ import { markWipeComplete } from "@/utils/wipeComplete";
 import { onForcedSignOut } from "@/utils/onForcedSignOut";
 import { loadBrandFonts } from "@/theme/fonts";
 import StartupLoadingScreen, { hideNativeSplashSafely } from "@/components/StartupLoadingScreen";
+import VehicleChecklistAutoSync from "@/components/VehicleChecklist/VehicleChecklistAutoSync";
 
 // GRO-58 Blend: start loading the bundled Poppins / Open Sans fonts in the background. Never awaited,
 // so the splash screen and first render never wait for fonts; on failure the system font is used.
@@ -119,11 +120,13 @@ function RootLayout() {
           <Stack.Screen name="sign-in-required" options={{ headerShown: false }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="account/delete" options={{ headerShown: false }} />
+          <Stack.Screen name="vehicle/index" options={{ headerShown: false }} />
           <Stack.Screen
             name="account-deleted"
             options={{ headerShown: false, gestureEnabled: false }}
           />
         </Stack>
+        <VehicleChecklistAutoSync />
         <AuthModal />
       </GestureHandlerRootView>
     </QueryClientProvider>

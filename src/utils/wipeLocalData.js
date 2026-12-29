@@ -172,6 +172,12 @@ export async function wipeLocalData() {
   }
   const steps = {};
   const failed = [];
+  // Delete vehicle checklist draft photo files before AsyncStorage.clear() (not a named step; QA 0024 pins the 9-step list).
+  try {
+    await require("@/utils/vehicleChecklistDrafts").clearVehicleChecklistLocalData();
+  } catch {
+    // best-effort
+  }
   for (const [name, run] of WIPE_STEPS) {
     try {
       await run();

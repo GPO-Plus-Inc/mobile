@@ -65,6 +65,8 @@ export async function clearUserDataOnSignOut() {
     ["jobCaches", () => clearJobCaches()],
     ["locationBatches", () => clearLocationBatches()],
     ["statusQueue", () => require("@/utils/statusQueue").wipeStatusQueues()],
+    // Lazy, like statusQueue: importing the drafts module loads AsyncStorage at startup.
+    ["vehicleChecklist", () => require("@/utils/vehicleChecklistDrafts").clearVehicleChecklistLocalData()],
   ];
   for (const [name, run] of steps) {
     try {
