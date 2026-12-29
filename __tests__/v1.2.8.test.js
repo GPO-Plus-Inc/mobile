@@ -47,6 +47,16 @@ describe("offline queue: planogram_cell", () => {
   const deps = { now: () => 1000 };
   it.each([[403], [404], [409], [422]])("%i is dropped", (st) => expect(classify({ ok: false, status: st })).toBe("drop"));
   it.each([[500], [503], [429]])("%i retries", (st) => expect(classify({ ok: false, status: st })).toBe("retry"));
+  it("replays a case edit with the original case, layout and visit generation", async () => {
+    const { api, calls } = fakeApi();
+    const caseId = "a".repeat(24);
+    const planogramId = "b".repeat(24);
+    const cellId = caseId + "_" + planogramId + "g3_r2c5";
+    await executeOperation(op({ data: { jobId: "j1", cellId, status: "done" } }), api, deps);
+    expect(calls[0].path).toBe("/v1/jobs/j1/planogram/cells/r2c5");
+    expect(calls[0].body).toEqual({ caseId, planogramId, generation: 3, status: "done" });
+    expect(calls[0].headers["Idempotency-Key"]).toBe("stable-key-1");
+  });
   it("replays with the stored key and the strict body", async () => {
     const { api, calls } = fakeApi();
     await executeOperation(op({ data: { jobId: "j1", cellId: "r0c0", status: "done", note: "n" } }), api, deps);

@@ -121,6 +121,10 @@ export function getStatusActions(job, checklist, updateJobStatus, { userId, role
           color: BLEND.primary,
           icon: CheckCircle,
           action: () => {
+            if (job?.proof?.missing?.includes("planogram")) {
+              Alert.alert("Display cases incomplete", "Count and save every display case before completing this job.");
+              return;
+            }
             const isChecklistComplete = checkChecklistComplete(checklist);
 
             if (!isChecklistComplete) {
