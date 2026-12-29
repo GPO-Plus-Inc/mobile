@@ -44,6 +44,8 @@ const GAP_TEXT = {
   photo: "Add the required photo.",
   photos: "Add the required photo.",
   signature: "Add the customer signature.",
+  // Security L-2: multi-case planogram completion proof (missing: ["planogram"] or PLANOGRAM_REQUIRED).
+  planogram: "Count and save every display case.",
   time_entry_open: "Stop the job timer.",
 };
 
