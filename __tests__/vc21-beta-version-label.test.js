@@ -74,6 +74,7 @@ const { BetaBadge } = require("../src/components/BetaBadge");
 
 const ROOT = path.join(__dirname, "..");
 const BASE = "b7bd4db568ac58c901c9e7f936f3693dc4cbe68e";
+const LABEL_RELEASE = "bedca43dc8620dde2420bc2a118e602f0c9820cf"; // #93
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
 
 const trees = [];
@@ -223,21 +224,29 @@ describe("vc21 Settings version", () => {
 });
 
 describe("vc21 active job screen untouched", () => {
-  test("job detail screen and job header carry no BETA label and are unchanged since the base", async () => {
-    for (const f of ["src/app/(tabs)/job/[id].jsx", "src/components/JobDetail/JobHeader.jsx"]) {
+  test("the label release left job detail untouched and visit planograms carry no BETA label", async () => {
+    const visitFiles = [
+      "src/components/JobDetail/PlanogramEnforcementSection.jsx",
+      "src/components/JobDetail/PlanogramSection.jsx",
+    ];
+    for (const f of ["src/app/(tabs)/job/[id].jsx", "src/components/JobDetail/JobHeader.jsx", ...visitFiles]) {
       expect(read(f)).not.toMatch(/BetaBadge|beta-badge|BETA/);
     }
-    let changed = null;
-    try {
-      changed = execFileSync("git", ["diff", "--name-only", BASE, "--", "src/app/(tabs)/job", "src/components/JobDetail"], {
-        cwd: ROOT,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-    } catch {
-      changed = null; // git metadata unavailable (e.g. exported tree): source checks above still apply
-    }
-    if (changed != null) expect(changed.trim()).toBe("");
+    const diff = (...refs) => {
+      try {
+        return execFileSync("git", ["diff", "--name-only", ...refs, "--", "src/app/(tabs)/job", "src/components/JobDetail"], {
+          cwd: ROOT,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim().split("\n").filter(Boolean);
+      } catch {
+        return null; // exported source tree without history
+      }
+    };
+    const release = diff(BASE, LABEL_RELEASE);
+    if (release) expect(release).toEqual([]);
+    const current = diff(BASE);
+    if (current) expect(current.filter((file) => !visitFiles.includes(file))).toEqual([]);
   });
 
   test("no API/contract, config or dependency files changed for the label", async () => {

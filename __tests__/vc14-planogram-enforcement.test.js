@@ -513,3 +513,29 @@ describe("standing rules", () => {
     expect(pkg.dependencies["expo-image-picker"]).toBeTruthy();
   });
 });
+
+test("two displays with the same SKU require separate counts and an explained visit override", async () => {
+  const cases = ["Front", "Back"].map((label, i) => ({ id: String(i + 1).repeat(24), label }));
+  const items = cases.map(({ id, label }) => ({
+    ...ITEMS[0], itemId: id + ":cola", caseId: label === "Front" ? "a".repeat(24) : "b".repeat(24), planogramId: id, caseLabel: label, name: label + " · Cola",
+  }));
+  const tree = await renderNode(section(enforcedJob({ planogram: { generation: 2, id: cases[0].id, cases, items } })));
+  expect(texts(tree)).toContain("Back · Cola");
+  const key = items[0].itemId;
+  await press(tree, "planogram-zero-" + key);
+  expect(disabledOf(tree, "planogram-save")).toBe(true);
+  await press(tree, "planogram-full-" + items[1].itemId);
+  await press(tree, "override-" + key);
+  await type(tree, "override-qty-" + key, "2");
+  expect(disabledOf(tree, "planogram-save")).toBe(true);
+  await press(tree, "override-other-" + key);
+  await type(tree, "override-note-" + key, "  ");
+  expect(disabledOf(tree, "planogram-save")).toBe(true);
+  await type(tree, "override-note-" + key, "Broken shelf");
+  expect(disabledOf(tree, "planogram-save")).toBe(false);
+  await press(tree, "planogram-save");
+  expect(posts()[0].body).toEqual({
+    generation: 2, items: [{ itemId: key, onShelfCount: 0 }, { itemId: items[1].itemId, onShelfCount: 5 }],
+    overrides: [{ caseId: items[0].caseId, planogramId: cases[0].id, itemId: key, actualQty: 2, reason: "other", note: "Broken shelf" }],
+  });
+});

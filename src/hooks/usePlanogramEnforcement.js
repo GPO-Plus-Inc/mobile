@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { v1 as defaultApi } from "@/api/v1";
 import {
+  visitChanges,
   MAX_ON_SHELF_COUNT,
   PLANOGRAM_MESSAGES,
   buildPlanogramCountsPayload,
@@ -23,7 +24,6 @@ const sameCounts = (a, b) => {
 export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved } = {}) {
   const id = jobId ?? job?.id ?? job?._id ?? null;
   const planogram = job?.planogram ?? null;
-  const items = useMemo(() => planogramItemsOf(planogram), [planogram]);
   const planogramId = planogram?.id ?? job?.planogramEnforcement?.planogramId ?? null;
   const jobCompliance = job?.planogramCompliance ?? null;
 
@@ -33,9 +33,20 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
     [planogram, jobCompliance],
   );
 
+  const [drafts, setDrafts] = useState({});
+  const visitKey = String(id) + "|" + planogramId + "|" + planogram?.generation + "|" +
+    (planogram?.cases || []).map((c) => [c.caseId, c.id].join(":")).join(",");
   const [counts, setCounts] = useState(initial);
   const [savedCounts, setSavedCounts] = useState(initial);
   const [savedCompliance, setSavedCompliance] = useState(jobCompliance);
+  const items = useMemo(() => {
+    const saved = new Map((savedCompliance?.items || []).map((row) => [row.itemId, row]));
+    return planogramItemsOf(planogram).map((item) => {
+      const row = saved.get(item.itemId);
+      if (!row || !item.planogramId) return item;
+      return { ...item, overridden: !!row.overridden, addedQty: row.addedQty, onShelfCount: row.onShelfCount };
+    });
+  }, [planogram, savedCompliance]);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -43,7 +54,7 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
   const savingRef = useRef(false);
   const dirtyRef = useRef(false);
   const aliveRef = useRef(true);
-  const keyRef = useRef(String(id) + "|" + String(planogramId));
+  const keyRef = useRef(visitKey);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -54,16 +65,19 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
 
   // Adopt server counts when the job (re)loads, unless the driver has unsaved edits.
   useEffect(() => {
-    const key = String(id) + "|" + String(planogramId);
+    const key = visitKey;
     const switched = key !== keyRef.current;
     keyRef.current = key;
-    if (switched) dirtyRef.current = false;
+    if (switched) {
+      dirtyRef.current = false;
+      setDrafts({});
+    }
     if (!switched && dirtyRef.current) return;
     setCounts(initial);
     setSavedCounts(initial);
     setSavedCompliance(jobCompliance);
     if (switched) setError(null);
-  }, [initial, id, planogramId, jobCompliance]);
+  }, [initial, visitKey, jobCompliance]);
 
   // When the job response did not carry the planogram items' counts or a snapshot, read
   // GET /v1/jobs/:jobId/planogram once for the saved snapshot.
@@ -102,7 +116,7 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
   useEffect(() => {
     if (needsFetch) fetchSaved();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsFetch, id, planogramId]);
+  }, [needsFetch, visitKey]);
 
   const itemById = useMemo(() => new Map(items.map((i) => [String(i.itemId), i])), [items]);
 
@@ -162,11 +176,22 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
   }, [itemById, put]);
 
   const summary = useMemo(() => computePlanogramSummary(items, counts), [items, counts]);
-  const dirty = !sameCounts(counts, savedCounts);
+  const changes = visitChanges(items, counts, drafts);
+  const dirty = !sameCounts(counts, savedCounts) || Object.keys(drafts).length > 0;
+  const editOverride = useCallback((key, fields) => {
+    dirtyRef.current = true;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      if (fields === null) delete next[key];
+      else next[key] = { ...prev[key], ...fields };
+      return next;
+    });
+  }, []);
 
   const saveCounts = useCallback(async () => {
     if (savingRef.current) return { ok: false, skipped: true };
     const payload = buildPlanogramCountsPayload(items, counts);
+    if (!changes) return { ok: false };
     if (!payload) {
       setError(PLANOGRAM_MESSAGES.incomplete);
       setErrorPhase("save");
@@ -177,7 +202,9 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
     setSaving(true);
     setError(null);
     try {
-      const r = await api.submitJobPlanogramCounts(id, payload);
+      const r = Number.isInteger(planogram?.generation)
+        ? await api.submitJobPlanogramCounts(id, payload, { generation: planogram.generation, overrides: changes.overrides })
+        : await api.submitJobPlanogramCounts(id, payload);
       if (r && r.ok) {
         const d = r.data || {};
         const compliance = d.compliance ?? d.planogramCompliance ?? null;
@@ -185,6 +212,7 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
         const saved = next && Object.keys(next).length > 0 ? next : Object.fromEntries(payload.map((p) => [p.itemId, p.onShelfCount]));
         dirtyRef.current = false;
         if (aliveRef.current) {
+          setDrafts({});
           setCounts(saved);
           setSavedCounts(saved);
           setSavedCompliance(compliance || { items: payload });
@@ -209,7 +237,7 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
       if (aliveRef.current) setSaving(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, api, items, counts, planogram, onSaved]);
+  }, [id, api, items, counts, planogram, onSaved, changes]);
 
   const retry = useCallback(() => {
     if (errorPhase === "load") return fetchSaved();
@@ -224,6 +252,7 @@ export function usePlanogramEnforcement(job, { api = defaultApi, jobId, onSaved 
     savedCounts,
     savedCompliance,
     hasSaved: !!savedCompliance && Object.keys(savedCounts).length > 0,
+    drafts, editOverride, changes,
     summary,
     dirty,
     saving,

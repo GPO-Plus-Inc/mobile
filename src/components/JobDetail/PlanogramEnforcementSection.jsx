@@ -16,6 +16,7 @@ import { ClipboardList, CheckCircle2 } from "lucide-react-native";
 import { BLEND, RADIUS } from "@/constants/brand";
 import { usePlanogramEnforcement } from "@/hooks/usePlanogramEnforcement";
 import {
+  OVERRIDE_REASONS,
   ARRIVAL_COUNT_LABEL,
   PLANOGRAM_STEPS_COPY,
   computePlanogramRow,
@@ -113,6 +114,9 @@ function RestockDirective({ row, id }) {
 function PlanogramRow({ item, count, editable, actions }) {
   const row = computePlanogramRow(item, count);
   const id = row.itemId;
+  const draft = actions.drafts?.[id];
+  const update = (fields) => actions.editOverride(id, fields);
+  const saved = item.overridden && item.onShelfCount === count;
   return (
     <View
       testID={"planogram-row-" + id}
@@ -192,7 +196,29 @@ function PlanogramRow({ item, count, editable, actions }) {
         <Pill testID={"planogram-full-" + id} label={"Already full (" + row.requiredQty + ")"} accessibilityLabel={"Already full, " + row.requiredQty + " on shelf upon arrival for " + (row.name || "item")} disabled={!editable} active={row.isFull} onPress={() => actions.setFull(id)} />
       </View>
 
-      <RestockDirective row={row} id={id} />
+      {saved && !draft ? <Text style={{ color: BLEND.primary, fontWeight: "700" }}>
+        Visit override · Added {item.addedQty} instead of {row.toAddQty}
+      </Text> : draft ? <Text>Suggested restock · {row.toAddQty} units</Text> : <RestockDirective row={row} id={id} />}
+      {editable && item.planogramId && (row.toAddQty > 0 || draft) ? (
+        <View style={{ marginTop: 8 }}>
+          <Pill testID={"override-" + id} label={draft ? "Cancel override" : "Override restock for this visit"}
+            onPress={() => update(draft ? null : { qty: "", reason: "", note: "" })} />
+          {draft && <>
+            <Text style={{ marginVertical: 8 }}>Actual units added (less than {row.toAddQty})</Text>
+            <TextInput testID={"override-qty-" + id} accessibilityLabel="Actual units added" keyboardType="number-pad" maxLength={7}
+              value={draft.qty} onChangeText={(qty) => update({ qty })}
+              style={{ minHeight: 46, padding: 8, borderWidth: 1, borderColor: BLEND.border }} />
+            <Text style={{ marginVertical: 8 }}>Reason required</Text>
+            {Object.entries(OVERRIDE_REASONS).map(([reason, label]) => (
+              <Pill key={reason} testID={"override-" + reason + "-" + id} label={label} active={draft.reason === reason} onPress={() => update({ reason })} />
+            ))}
+            <TextInput testID={"override-note-" + id} accessibilityLabel="Override note" multiline maxLength={500}
+              placeholder={draft.reason === "other" ? "Note required" : "Optional note"}
+              value={draft.note} onChangeText={(note) => update({ note })}
+              style={{ minHeight: 64, marginTop: 8, padding: 8, borderWidth: 1, borderColor: BLEND.border }} />
+          </>}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -209,7 +235,7 @@ export function PlanogramEnforcementSection({
   const p = usePlanogramEnforcement(job, { jobId, onSaved, ...(api ? { api } : {}) });
   const waitingForBefore = !readOnly && !hasBeforePhoto;
   const editable = !readOnly && !waitingForBefore && !p.saving && canSave;
-  const saveEnabled = editable && p.summary.allCounted;
+  const saveEnabled = editable && p.summary.allCounted && p.changes !== null;
   const name = typeof job?.planogram?.name === "string" && job.planogram.name ? job.planogram.name : "Planogram";
   const s = p.summary;
 
@@ -259,7 +285,7 @@ export function PlanogramEnforcementSection({
 
       <View testID="planogram-summary" style={{ marginTop: 12, marginBottom: 4, padding: 10, borderRadius: RADIUS.control, backgroundColor: "#F9FAFB" }}>
         <Text style={{ fontSize: 14, fontWeight: "600", color: BLEND.text }}>
-          {s.countedCount + " of " + s.totalCount + " items counted · Total to add: " + s.totalToAdd}
+          {s.countedCount + " of " + s.totalCount + " items counted · Total to add: " + (p.changes?.total ?? s.totalToAdd)}
         </Text>
       </View>
 
@@ -275,6 +301,9 @@ export function PlanogramEnforcementSection({
         />
       ))}
 
+      {p.changes === null && <Text accessibilityRole="alert" style={{ color: BLEND.alert }}>
+        Enter fewer units than suggested and choose a reason. Other requires a note.
+      </Text>}
       {p.error ? (
         <View testID="planogram-error" style={{ marginTop: 12, padding: 10, borderRadius: RADIUS.control, backgroundColor: "#FEF2F2", borderWidth: 1, borderColor: "#FECACA", flexDirection: "row", alignItems: "center" }}>
           <Text style={{ flex: 1, fontSize: 13, color: BLEND.alert }}>{p.error}</Text>

@@ -87,7 +87,7 @@ function Cell({ cell, onPress, queued }) {
       onPress={onPress}
       style={[styles.cell, { backgroundColor: st.bg }]}
     >
-      <Text style={styles.cellLabel}>{cell.cell_id}</Text>
+      <Text style={styles.cellLabel}>{cell.caseLabel ? cell.caseLabel + " · r" + cell.caseRow + "c" + cell.col : cell.cell_id}</Text>
       <Text style={styles.cellProduct} numberOfLines={2}>
         {cellLabel(cell)}
       </Text>
@@ -138,8 +138,8 @@ export default function PlanogramSection({
   // Nothing at all when the lock is off, the user is not a driver, or planogram_id is null.
   if (!active) return null;
 
-  const editable = !!canEdit && String(job?.status).toLowerCase() !== "completed";
-  const merged = (query.data?.cells || []).map((c) =>
+  const editable = !!canEdit && !["completed", "cancelled"].includes(String(job?.status).toLowerCase());
+  const merged = (query.data?.cells || []).map((c) => c.progressKey ? { ...c, cell_id: c.progressKey } : c).map((c) =>
     overrides[c.cell_id] ? { ...c, ...overrides[c.cell_id] } : c,
   );
   const grid = buildGrid(merged);

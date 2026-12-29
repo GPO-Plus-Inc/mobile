@@ -214,3 +214,31 @@ export function planogramErrorNeedsRefresh(err) {
   const code = errorCodeOf(err);
   return Number(err?.status) === 409 || code === "NO_ACTIVE_PLANOGRAM" || code === "JOB_COMPLETED" || code === "JOB_CANCELLED";
 }
+
+// Counts are observations. An exception changes only what the driver actually added.
+export const OVERRIDE_REASONS = {
+  short_inventory: "Short on inventory",
+  inaccurate: "Planogram is inaccurate",
+  other: "Other",
+};
+
+export function visitChanges(items, counts, drafts) {
+  const overrides = [];
+  let total = 0;
+  for (const item of items) {
+    const row = computePlanogramRow(item, counts[item.itemId]);
+    const draft = drafts[item.itemId];
+    if (!draft) {
+      total += item.overridden && item.onShelfCount === row.onShelfCount ? item.addedQty : row.toAddQty || 0;
+      continue;
+    }
+    const note = (draft.note || "").trim();
+    const actualQty = Number(draft.qty);
+    if (!item.planogramId || !row.isCounted || !/^\d+$/.test(draft.qty) || actualQty >= row.toAddQty ||
+        !Object.prototype.hasOwnProperty.call(OVERRIDE_REASONS, draft.reason) ||
+        (draft.reason === "other" && !note) || note.length > 500) return null;
+    overrides.push({ ...(item.caseId && { caseId: item.caseId }), itemId: item.itemId, planogramId: item.planogramId, actualQty, reason: draft.reason, note });
+    total += actualQty;
+  }
+  return { overrides, total };
+}
