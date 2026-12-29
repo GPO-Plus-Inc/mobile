@@ -1,7 +1,8 @@
 // Owner-scoped offline draft & today-cache storage for Driver Daily Vehicle Checklist.
 // Keeps OFFLINE_STATUS_QUEUE_ENABLED false and never puts DSD writes into the legacy offline queue.
-// Every draft is bound to { user_id, org_id, origin } via currentOwner(), reuses client_submission_id
-// and occurred_at across retries (per CONTRACT.md), and is wiped on sign-out and account deletion.
+// Every draft is bound to { user_id, org_id, origin } via currentOwner(), keeps photos local until
+// submit, persists each storage_key + uploaded_at immediately after its upload succeeds (before
+// submit), and reuses client_submission_id, occurred_at, and storage_keys across retries.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { currentOwner } from "@/utils/sessionOwner";
@@ -18,6 +19,8 @@ import {
 
 export const VEHICLE_DRAFTS_STORAGE_KEY = "vehicleChecklist:drafts:v1";
 export const VEHICLE_TODAY_CACHE_KEY = "vehicleChecklist:todayCache:v1";
+// Server requires uploaded inspection photos to be attached within 24 hours.
+export const PHOTO_ATTACH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function sameOwner(a, b) {
   if (!a || !b) return false;
@@ -62,6 +65,50 @@ export function collectDraftPhotoUris(envelope, dirs) {
     }
   }
   return [...uris];
+}
+
+function isPhotoUploadExpired(photo, nowMs) {
+  if (!photo?.storage_key || !photo?.uploaded_at) return false;
+  const ts = Date.parse(photo.uploaded_at);
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts >= PHOTO_ATTACH_WINDOW_MS;
+}
+
+function hasExpiredLocalUploadedPhoto(draft, nowMs) {
+  const groups = draft?.groups && typeof draft.groups === "object" ? draft.groups : {};
+  for (const entry of Object.values(groups)) {
+    if (entry?.result !== VEHICLE_INSPECTION_RESULTS.FAIL) continue;
+    const photos = Array.isArray(entry.photos) ? entry.photos : [];
+    for (const photo of photos) {
+      if (photo?.localUri && isPhotoUploadExpired(photo, nowMs)) return true;
+    }
+  }
+  return false;
+}
+
+function clearExpiredPhotoStorageKeys(draft, nowMs) {
+  const groups = draft?.groups && typeof draft.groups === "object" ? draft.groups : {};
+  const nextGroups = {};
+  for (const [key, entry] of Object.entries(groups)) {
+    if (entry?.result !== VEHICLE_INSPECTION_RESULTS.FAIL) {
+      nextGroups[key] = entry;
+      continue;
+    }
+    const photos = (Array.isArray(entry.photos) ? entry.photos : []).map((photo) => {
+      if (photo?.localUri && isPhotoUploadExpired(photo, nowMs)) {
+        const { storage_key, uploaded_at, ...rest } = photo;
+        return rest;
+      }
+      return photo;
+    });
+    nextGroups[key] = { ...entry, photos };
+  }
+  return {
+    ...draft,
+    // New storage_keys will be attached, so mint a fresh client_submission_id while keeping occurred_at unchanged.
+    client_submission_id: newVehicleInspectionSubmissionId(),
+    groups: nextGroups,
+  };
 }
 
 async function readEnvelope() {
@@ -176,9 +223,66 @@ export async function clearVehicleChecklistLocalData() {
   }
 }
 
-// Submits a validated draft (uploads any un-uploaded defect photos first, persists storage_key
-// on the draft so retries never re-upload, and reuses client_submission_id & occurred_at).
-// Never pretends a submission succeeded if the endpoint is unavailable or offline.
+// Uploads any failed-group local photos that do not yet have a storage_key, persisting each
+// storage_key + uploaded_at into the draft immediately as soon as its upload succeeds (before
+// uploading the next photo or calling submitInspection).
+async function uploadPendingDraftPhotos(draft, { owner, api, nowMs }) {
+  let working = draft;
+  const groups = working.groups && typeof working.groups === "object" ? working.groups : {};
+  for (const [key, entry] of Object.entries(groups)) {
+    if (entry?.result !== VEHICLE_INSPECTION_RESULTS.FAIL) continue;
+    const photos = Array.isArray(entry.photos) ? [...entry.photos] : [];
+    for (let i = 0; i < photos.length; i += 1) {
+      const photo = photos[i];
+      if (photo?.storage_key) continue;
+      if (!photo?.localUri) continue;
+
+      const uploadRes = await api.uploadPhoto({
+        vehicleId: working.vehicle_id,
+        uri: photo.localUri,
+        filename: photo.filename,
+      });
+      if (!uploadRes.ok) {
+        const failedDraft = {
+          ...working,
+          pendingSubmit: uploadRes.status !== 403 && uploadRes.status !== 400,
+          lastErrorCode: uploadRes.errorCode || null,
+          lastAttemptAt: new Date(nowMs).toISOString(),
+        };
+        await saveVehicleChecklistDraft(working.phase, failedDraft, owner);
+        return { ok: false, uploadRes, draft: failedDraft };
+      }
+
+      photos[i] = {
+        ...photo,
+        storage_key: uploadRes.attachment.storage_key,
+        content_type: uploadRes.attachment.content_type,
+        filename: uploadRes.attachment.filename,
+        uploaded_at: new Date(nowMs).toISOString(),
+      };
+      working = {
+        ...working,
+        groups: {
+          ...working.groups,
+          [key]: { ...entry, photos: [...photos] },
+        },
+      };
+      // Persist immediately after each successful upload so retries never re-upload this photo.
+      await saveVehicleChecklistDraft(working.phase, working, owner);
+    }
+  }
+  return { ok: true, draft: working };
+}
+
+// Submits a validated draft:
+// - Keeps photos local until submit; uploads un-uploaded photos right before submit and persists
+//   each storage_key + uploaded_at immediately.
+// - On retry, always reuses persisted storage_keys, client_submission_id, and occurred_at first so
+//   a stored first attempt cleanly replays (200 replayed: true) instead of 409 IDEMPOTENCY_CONFLICT.
+// - If submit returns 400 and the draft holds storage_keys older than 24 hours (meaning the first
+//   attempt was never stored and the unattached uploads expired past the 24h attach window), clears
+//   only those expired keys, mints a fresh client_submission_id (preserving occurred_at), re-uploads
+//   those local photos, and re-submits once.
 export async function submitOrQueueVehicleChecklistDraft(
   draft,
   {
@@ -186,13 +290,15 @@ export async function submitOrQueueVehicleChecklistDraft(
     owner = currentOwner(),
     api = vehicleInspectionsApi,
     online = true,
+    now = () => Date.now(),
   } = {},
 ) {
+  const nowMs = now();
   const stamped = {
     ...draft,
     client_submission_id:
       draft.client_submission_id || newVehicleInspectionSubmissionId(),
-    occurred_at: draft.occurred_at || new Date().toISOString(),
+    occurred_at: draft.occurred_at || new Date(nowMs).toISOString(),
     pendingSubmit: true,
   };
 
@@ -208,59 +314,47 @@ export async function submitOrQueueVehicleChecklistDraft(
     };
   }
 
-  // Upload any failed-group local photos that do not have a storage_key yet.
-  const nextGroups = { ...(persisted.groups || {}) };
-  for (const [key, entry] of Object.entries(nextGroups)) {
-    if (entry?.result !== VEHICLE_INSPECTION_RESULTS.FAIL) continue;
-    const photos = Array.isArray(entry.photos) ? entry.photos : [];
-    const updatedPhotos = [];
-    for (const photo of photos) {
-      if (photo?.storage_key) {
-        updatedPhotos.push(photo);
-        continue;
-      }
-      if (!photo?.localUri) continue;
-      const uploadRes = await api.uploadPhoto({
-        vehicleId: persisted.vehicle_id,
-        uri: photo.localUri,
-        filename: photo.filename,
-      });
-      if (!uploadRes.ok) {
-        const failedDraft = {
-          ...persisted,
-          groups: {
-            ...nextGroups,
-            [key]: { ...entry, photos: [...updatedPhotos, ...photos.slice(updatedPhotos.length)] },
-          },
-          pendingSubmit: uploadRes.status !== 403 && uploadRes.status !== 400,
-          lastErrorCode: uploadRes.errorCode || null,
-          lastAttemptAt: new Date().toISOString(),
-        };
-        await saveVehicleChecklistDraft(persisted.phase, failedDraft, owner);
-        return {
-          ok: false,
-          queuedOffline: Boolean(uploadRes.network),
-          status: uploadRes.status,
-          errorCode: uploadRes.errorCode,
-          draft: failedDraft,
-          error: uploadRes.error || VEHICLE_CHECKLIST_ERRORS.PHOTO_UPLOAD_FAILED,
-        };
-      }
-      updatedPhotos.push({
-        ...photo,
-        storage_key: uploadRes.attachment.storage_key,
-        content_type: uploadRes.attachment.content_type,
-        filename: uploadRes.attachment.filename,
-      });
-    }
-    nextGroups[key] = { ...entry, photos: updatedPhotos };
+  const uploadPass = await uploadPendingDraftPhotos(persisted, { owner, api, nowMs });
+  if (!uploadPass.ok) {
+    const { uploadRes, draft: failedDraft } = uploadPass;
+    return {
+      ok: false,
+      queuedOffline: Boolean(uploadRes.network),
+      status: uploadRes.status,
+      errorCode: uploadRes.errorCode,
+      draft: failedDraft,
+      error: uploadRes.error || VEHICLE_CHECKLIST_ERRORS.PHOTO_UPLOAD_FAILED,
+    };
   }
 
-  const readyDraft = { ...persisted, groups: nextGroups };
-  await saveVehicleChecklistDraft(readyDraft.phase, readyDraft, owner);
+  let readyDraft = uploadPass.draft;
+  let submitRes = await api.submitInspection(buildVehicleInspectionBody(readyDraft, serverGroups));
 
-  const body = buildVehicleInspectionBody(readyDraft, serverGroups);
-  const submitRes = await api.submitInspection(body);
+  // If the server rejected with 400 and any stored storage_key is older than the 24h attach window,
+  // the first attempt was not stored (otherwise the server would have replayed 200). Re-upload the
+  // expired local photos under a fresh client_submission_id (keeping occurred_at unchanged) once.
+  if (
+    !submitRes.ok &&
+    submitRes.status === 400 &&
+    hasExpiredLocalUploadedPhoto(readyDraft, nowMs)
+  ) {
+    const refreshed = clearExpiredPhotoStorageKeys(readyDraft, nowMs);
+    await saveVehicleChecklistDraft(refreshed.phase, refreshed, owner);
+    const reuploadPass = await uploadPendingDraftPhotos(refreshed, { owner, api, nowMs });
+    if (!reuploadPass.ok) {
+      const { uploadRes, draft: failedDraft } = reuploadPass;
+      return {
+        ok: false,
+        queuedOffline: Boolean(uploadRes.network),
+        status: uploadRes.status,
+        errorCode: uploadRes.errorCode,
+        draft: failedDraft,
+        error: uploadRes.error || VEHICLE_CHECKLIST_ERRORS.PHOTO_UPLOAD_FAILED,
+      };
+    }
+    readyDraft = reuploadPass.draft;
+    submitRes = await api.submitInspection(buildVehicleInspectionBody(readyDraft, serverGroups));
+  }
 
   if (submitRes.ok) {
     await removeVehicleChecklistDraft(readyDraft.phase, owner);
@@ -283,7 +377,7 @@ export async function submitOrQueueVehicleChecklistDraft(
     };
   }
 
-  // Stop auto-retry on 403 VEHICLE_NOT_ASSIGNED or 409 IDEMPOTENCY_CONFLICT or 400 validation.
+  // Stop auto-retry on 403 VEHICLE_NOT_ASSIGNED, 409 IDEMPOTENCY_CONFLICT, or 400 validation.
   const keepPending =
     Boolean(submitRes.network) ||
     submitRes.status === 0 ||
@@ -294,7 +388,7 @@ export async function submitOrQueueVehicleChecklistDraft(
     ...readyDraft,
     pendingSubmit: keepPending,
     lastErrorCode: submitRes.errorCode || null,
-    lastAttemptAt: new Date().toISOString(),
+    lastAttemptAt: new Date(nowMs).toISOString(),
   };
   await saveVehicleChecklistDraft(readyDraft.phase, failedDraft, owner);
 

@@ -463,6 +463,165 @@ describe("Offline draft persistence, idempotent retry & owner isolation", () => 
     );
   });
 
+  test("failed submit followed by retry does NOT re-upload and sends identical storage_keys, client_submission_id, and occurred_at", async () => {
+    const draft = makeValidDraft(VEHICLE_INSPECTION_PHASES.START_OF_DAY, {
+      groups: makeCompleteGroups(VEHICLE_INSPECTION_PHASES.START_OF_DAY, {
+        tires_wheels_spare: {
+          result: "fail",
+          note: "Rear tire sidewall cut",
+          photos: [
+            { localUri: "file:///data/user/0/app/cache/tire-1.jpg", filename: "tire-1.jpg" },
+            { localUri: "file:///data/user/0/app/cache/tire-2.jpg", filename: "tire-2.jpg" },
+          ],
+        },
+      }),
+    });
+
+    let uploadCounter = 0;
+    const mockApi = {
+      uploadPhoto: jest.fn(async ({ filename }) => {
+        uploadCounter += 1;
+        return {
+          ok: true,
+          status: 201,
+          attachment: {
+            storage_key: `org-1/inspections/veh-1/key-${uploadCounter}.jpg`,
+            content_type: "image/jpeg",
+            filename,
+          },
+        };
+      }),
+      submitInspection: jest
+        .fn()
+        // First submit attempt fails transiently (503 / dropped connection) AFTER photos were uploaded.
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 0,
+          network: true,
+          errorCode: "NETWORK_ERROR",
+          error: VEHICLE_CHECKLIST_ERRORS.OFFLINE,
+        })
+        // Second submit attempt succeeds (replay or commit).
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          replayed: true,
+          data: { id: "insp-retry-1", phase: "start_of_day", has_fail: true },
+        }),
+    };
+
+    const t0 = Date.parse("2026-12-29T15:00:00.000Z");
+    const firstRes = await submitOrQueueVehicleChecklistDraft(draft, {
+      owner: OWNER_A,
+      api: mockApi,
+      online: true,
+      now: () => t0,
+    });
+    expect(firstRes.ok).toBe(false);
+    expect(firstRes.queuedOffline).toBe(true);
+    expect(mockApi.uploadPhoto).toHaveBeenCalledTimes(2);
+
+    // Persisted draft must already hold both storage_keys and uploaded_at before retry.
+    const persisted = (await loadVehicleChecklistDrafts(OWNER_A)).start_of_day;
+    expect(persisted.groups.tires_wheels_spare.photos.map((p) => p.storage_key)).toEqual([
+      "org-1/inspections/veh-1/key-1.jpg",
+      "org-1/inspections/veh-1/key-2.jpg",
+    ]);
+    expect(persisted.groups.tires_wheels_spare.photos.every((p) => Boolean(p.uploaded_at))).toBe(true);
+
+    // Retry 2 hours later: must NOT re-upload and must send identical storage_keys, client_submission_id, and occurred_at.
+    const retryRes = await submitOrQueueVehicleChecklistDraft(persisted, {
+      owner: OWNER_A,
+      api: mockApi,
+      online: true,
+      now: () => t0 + 2 * 60 * 60 * 1000,
+    });
+    expect(retryRes.ok).toBe(true);
+    expect(mockApi.uploadPhoto).toHaveBeenCalledTimes(2); // unchanged — zero re-uploads!
+    const body1 = mockApi.submitInspection.mock.calls[0][0];
+    const body2 = mockApi.submitInspection.mock.calls[1][0];
+    expect(body2.client_submission_id).toBe(body1.client_submission_id);
+    expect(body2.occurred_at).toBe(body1.occurred_at);
+    expect(body2.groups.find((g) => g.key === "tires_wheels_spare").photos).toEqual(
+      body1.groups.find((g) => g.key === "tires_wheels_spare").photos,
+    );
+  });
+
+  test("retry after >24h tries original storage_keys first, and on 400 re-uploads expired local photos under a fresh client_submission_id while keeping occurred_at", async () => {
+    const t0 = Date.parse("2026-12-27T15:00:00.000Z");
+    const tLater = t0 + 25 * 60 * 60 * 1000; // 25 hours later (> 24h attach window)
+    const draft = makeValidDraft(VEHICLE_INSPECTION_PHASES.END_OF_DAY, {
+      client_submission_id: "vi_old_attempt_001",
+      occurred_at: new Date(t0).toISOString(),
+      groups: makeCompleteGroups(VEHICLE_INSPECTION_PHASES.END_OF_DAY, {
+        exterior_lights: {
+          result: "fail",
+          note: "Headlight out",
+          photos: [
+            {
+              localUri: "file:///data/user/0/app/cache/headlight.jpg",
+              filename: "headlight.jpg",
+              storage_key: "org-1/inspections/veh-1/expired-key.jpg",
+              content_type: "image/jpeg",
+              uploaded_at: new Date(t0).toISOString(),
+            },
+          ],
+        },
+      }),
+    });
+
+    const mockApi = {
+      uploadPhoto: jest.fn(async () => ({
+        ok: true,
+        status: 201,
+        attachment: {
+          storage_key: "org-1/inspections/veh-1/fresh-key.jpg",
+          content_type: "image/jpeg",
+          filename: "headlight.jpg",
+        },
+      })),
+      submitInspection: jest
+        .fn()
+        // First call tries replay with original storage_key; server returns 400 because upload expired (>24h) and first attempt was never stored.
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          errorCode: "VALIDATION_ERROR",
+          error: VEHICLE_CHECKLIST_ERRORS.VALIDATION,
+        })
+        // Second call with fresh storage_key and fresh client_submission_id succeeds.
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 201,
+          data: { id: "insp-recovered-1", phase: "end_of_day", has_fail: true },
+        }),
+    };
+
+    const res = await submitOrQueueVehicleChecklistDraft(draft, {
+      owner: OWNER_A,
+      api: mockApi,
+      online: true,
+      now: () => tLater,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(mockApi.submitInspection).toHaveBeenCalledTimes(2);
+    // Attempt 1 tried the original client_submission_id & storage_key first (so a stored first attempt would replay 200).
+    const attempt1 = mockApi.submitInspection.mock.calls[0][0];
+    expect(attempt1.client_submission_id).toBe("vi_old_attempt_001");
+    expect(attempt1.groups.find((g) => g.key === "exterior_lights").photos[0].storage_key).toBe(
+      "org-1/inspections/veh-1/expired-key.jpg",
+    );
+    // Attempt 2 re-uploaded once, minted a fresh client_submission_id, and preserved occurred_at.
+    expect(mockApi.uploadPhoto).toHaveBeenCalledTimes(1);
+    const attempt2 = mockApi.submitInspection.mock.calls[1][0];
+    expect(attempt2.client_submission_id).not.toBe("vi_old_attempt_001");
+    expect(attempt2.occurred_at).toBe(new Date(t0).toISOString());
+    expect(attempt2.groups.find((g) => g.key === "exterior_lights").photos[0].storage_key).toBe(
+      "org-1/inspections/veh-1/fresh-key.jpg",
+    );
+  });
+
   test("stops auto-retry on 403 VEHICLE_NOT_ASSIGNED", async () => {
     const draft = makeValidDraft(VEHICLE_INSPECTION_PHASES.START_OF_DAY);
     const mockApi = {
