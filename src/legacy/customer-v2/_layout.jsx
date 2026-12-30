@@ -14,7 +14,6 @@ import { useEffect } from "react";
 import * as Notifications from "expo-notifications";
 import { Platform, View, Text } from "react-native";
 import { useAuth } from "@/utils/auth/useAuth";
-import SwitchViewControl from "@/components/SwitchViewControl";
 import { useLocalSearchParams } from "expo-router";
 import useBranding from "@/utils/useBranding";
 
@@ -88,7 +87,6 @@ export default function CustomerTabLayout() {
       <Tabs
         screenOptions={{
           headerShown: true,
-          headerLeft: () => <SwitchViewControl />,
           headerRight: () => <HeaderRight />,
           headerStyle: { backgroundColor: "#fff" },
           headerTitleStyle: { color: "#111827" },

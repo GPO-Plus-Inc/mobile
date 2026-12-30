@@ -48,7 +48,6 @@ jest.mock("../src/hooks/useOfflineSync", () => ({
 }));
 jest.mock("../src/components/LocationControl", () => ({ LocationControl: () => null }));
 jest.mock("../src/components/CrashTestPanel", () => ({ CrashTestPanel: () => null }));
-jest.mock("../src/components/SwitchViewControl", () => ({ __esModule: true, default: () => null }));
 jest.mock("../src/api/v1", () => {
   const actual = jest.requireActual("../src/api/v1");
   return { ...actual, v1: { ...actual.v1, getWorkStatus: jest.fn(async () => ({ ok: true, data: { isClockedIn: false } })) } };

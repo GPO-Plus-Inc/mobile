@@ -60,7 +60,6 @@ jest.mock("../src/hooks/useOfflineSync", () => ({
 }));
 jest.mock("../src/components/LocationControl", () => ({ LocationControl: () => null }));
 jest.mock("../src/components/CrashTestPanel", () => ({ CrashTestPanel: () => null }));
-jest.mock("../src/components/SwitchViewControl", () => ({ __esModule: true, default: () => null }));
 
 const React = require("react");
 const renderer = require("react-test-renderer");

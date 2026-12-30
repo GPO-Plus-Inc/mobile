@@ -64,7 +64,6 @@ const { seesFullCustomerEmail } = require("../src/utils/sendDocument");
 const RootLayout = require("../src/app/_layout").default;
 const TabLayout = require("../src/app/(tabs)/_layout").default;
 const IndexRoute = require("../src/app/index").default;
-const SwitchViewControl = require("../src/components/SwitchViewControl").default;
 
 const SUPER = ["super admin", "Super Admin", "SUPER ADMIN", "  Super Admin  ", "super_admin", "SUPER_ADMIN", "super-admin", "Super-Admin", "super  admin", { name: "Super Admin" }];
 const WAREHOUSE = ["warehouse manager", "Warehouse Manager", "WAREHOUSE MANAGER", "  Warehouse Manager  ", "warehouse_manager", "WAREHOUSE_MANAGER", "warehouse-manager", "Warehouse-Manager", "warehouse  manager", { name: "Warehouse Manager" }];
@@ -182,17 +181,6 @@ describe("tab sets and role-specific capabilities", () => {
     expect(canUseDriverPhotoFilter("Warehouse Manager")).toBe(false);
     expect(roleMaySeeHiddenServices("Warehouse Manager")).toBe(false);
     expect(seesFullCustomerEmail("Warehouse Manager")).toBe(false);
-  });
-
-  test.each([
-    ["Super Admin", true],
-    ["Admin", true],
-    ["Warehouse Manager", false],
-    ["DSD Driver", false],
-  ])("view switcher for %s: visible=%s", async (role, expected) => {
-    signIn(role);
-    await mount(React.createElement(SwitchViewControl));
-    expect(JSON.stringify(tree.toJSON() || "").includes("Switch View")).toBe(expected);
   });
 
   test.each([
