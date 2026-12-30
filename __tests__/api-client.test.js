@@ -168,6 +168,7 @@ describe("createApiClient", () => {
     }));
     const client = createClient(fetchImpl, storage);
     const result = await client.signIn({ username: "pat", password: "secret" });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({ email: "pat", password: "secret" });
     expect(result.profile).toEqual(PARSED_PROFILE);
     expect(result.user).toEqual(PARSED_PROFILE);
     expect(result.flags).toEqual({ dsd: false });

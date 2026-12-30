@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
+import { Eye, EyeOff } from "lucide-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { apiClient } from "@/api";
 import {
@@ -27,11 +28,23 @@ import { useBrandFont } from "@/theme/fonts";
 import { BrandMark } from "@/components/BrandMark";
 import { BetaBadge } from "@/components/BetaBadge";
 
+// Autofill off on both fields. Android password managers keyed on this package
+// (ai.prismplus.technician) can otherwise insert a saved Stage email or an old
+// password that the user did not type. Keep the email keyboard and the
+// no-capitalize / no-correct behaviour.
+const AUTOFILL_OFF = {
+  autoComplete: "off",
+  importantForAutofill: "no",
+  textContentType: "none",
+};
+
 export default function SignInScreen() {
   const insets = useSafeAreaInsets();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState(null);
+  const [attemptedEmail, setAttemptedEmail] = useState(null);
   const [loading, setLoading] = useState(false);
   const [apiEnv, setApiEnv] = useState(() => getApiEnvironment());
   const canSwitchEnv = Platform.OS === "web" && isStageToggleAllowed() && !isApiEnvironmentLocked();
@@ -46,6 +59,7 @@ export default function SignInScreen() {
       setApiEnvironment(env);
       setApiEnv(getApiEnvironment());
       setError(null);
+      setAttemptedEmail(null);
       // In-memory session only. Tokens stay in per-environment storage, so a
       // production token is never sent to stage and the other way round.
       useAuthStore.getState().clearAuth();
@@ -57,11 +71,17 @@ export default function SignInScreen() {
   const onSubmit = async () => {
     if (loading) return;
     setError(null);
+    setAttemptedEmail(null);
     setLoading(true);
+    // Email only, matching the web login: trim surrounding space and send the
+    // rest unchanged. The API looks the account up by email trimmed and
+    // lowercased. Do not lowercase, rewrite, or reject the address here.
+    // Password is sent exactly as typed: no trim, normalize, or length cap.
+    const email = username.trim();
     try {
       // A queue still on the device belongs to an earlier session; warn before a possible user switch.
       if (!(await confirmDiscardUnsynced({ kind: "signIn" }))) return;
-      const result = await apiClient.signIn({ email: username.trim(), password });
+      const result = await apiClient.signIn({ email, password });
       useAuthStore.getState().setAuth({
         isAuthenticated: true,
         user: result.profile ?? result.user ?? null,
@@ -74,6 +94,7 @@ export default function SignInScreen() {
       }
     } catch (err) {
       setError(err?.message || "Sign in failed");
+      setAttemptedEmail(email);
     } finally {
       setLoading(false);
     }
@@ -92,7 +113,7 @@ export default function SignInScreen() {
           <BetaBadge testID="sign-in-beta-badge" style={{ marginLeft: 10 }} />
         </View>
       </View>
-      <View style={styles.content}>
+      <View style={styles.content} importantForAutofill="noExcludeDescendants">
       <Text style={[styles.title, heading]}>Sign in</Text>
       <Text style={[styles.subtitle, body]}>Sign in with your staff account</Text>
       {canSwitchEnv ? (
@@ -116,36 +137,64 @@ export default function SignInScreen() {
           Stage account uses {API_ENVIRONMENTS.stage}. Nothing is sent to production.
         </Text>
       ) : null}
-      {error ? <Text style={[styles.error, body]}>{error}</Text> : null}
+      {error ? (
+        <View testID="sign-in-error-block">
+          <Text style={[styles.error, body]} testID="sign-in-error">{error}</Text>
+          {attemptedEmail != null ? (
+            <Text style={[styles.attemptedEmail, body]} testID="sign-in-attempted-email">
+              Tried: {attemptedEmail}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       <TextInput
         style={[styles.input, body]}
         autoCapitalize="none"
         autoCorrect={false}
-        autoComplete="email"
         keyboardType="email-address"
         placeholder="Email"
         placeholderTextColor="#9CA3AF"
         value={username}
         onChangeText={setUsername}
         editable={!loading}
+        testID="sign-in-email"
+        {...AUTOFILL_OFF}
       />
-      <TextInput
-        style={[styles.input, body]}
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete="password"
-        placeholder="Password"
-        placeholderTextColor="#9CA3AF"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-        editable={!loading}
-        onSubmitEditing={onSubmit}
-      />
+      <View style={styles.passwordRow}>
+        <TextInput
+          style={[styles.input, styles.passwordInput, body]}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="Password"
+          placeholderTextColor="#9CA3AF"
+          secureTextEntry={!passwordVisible}
+          value={password}
+          onChangeText={setPassword}
+          editable={!loading}
+          onSubmitEditing={onSubmit}
+          testID="sign-in-password"
+          {...AUTOFILL_OFF}
+        />
+        <Pressable
+          onPress={() => setPasswordVisible((visible) => !visible)}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+          testID="sign-in-password-toggle"
+          style={styles.passwordToggle}
+        >
+          {passwordVisible ? (
+            <EyeOff size={20} color={BLEND.textMuted} />
+          ) : (
+            <Eye size={20} color={BLEND.textMuted} />
+          )}
+        </Pressable>
+      </View>
       <Pressable
         style={({ pressed }) => [styles.button, pressed && styles.buttonPressed, loading && styles.buttonDisabled]}
         onPress={onSubmit}
         disabled={loading}
+        testID="sign-in-submit"
       >
         {loading ? (
           <ActivityIndicator color="#fff" />
@@ -182,7 +231,8 @@ const styles = StyleSheet.create({
   content: { flex: 1, paddingHorizontal: 24, paddingTop: 24 },
   title: { fontSize: 26, fontWeight: "700", color: BLEND.text, marginBottom: 8 },
   subtitle: { fontSize: 16, color: BLEND.textSecondary, marginBottom: 24 },
-  error: { color: BLEND.alert, marginBottom: 12 },
+  error: { color: BLEND.alert, marginBottom: 4 },
+  attemptedEmail: { color: BLEND.textSecondary, marginBottom: 12 },
   input: {
     backgroundColor: "#fff",
     borderWidth: 1,
@@ -193,6 +243,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginBottom: 12,
     color: "#0F172A",
+  },
+  passwordRow: {
+    position: "relative",
+    marginBottom: 12,
+  },
+  passwordInput: {
+    marginBottom: 0,
+    paddingRight: 48,
+  },
+  passwordToggle: {
+    position: "absolute",
+    right: 4,
+    top: 0,
+    bottom: 0,
+    width: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   button: {
     backgroundColor: BLEND.primary,
