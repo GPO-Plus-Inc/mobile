@@ -16,6 +16,8 @@ import { markWipeComplete } from "@/utils/wipeComplete";
 import { onForcedSignOut } from "@/utils/onForcedSignOut";
 import { loadBrandFonts } from "@/theme/fonts";
 import StartupLoadingScreen, { hideNativeSplashSafely } from "@/components/StartupLoadingScreen";
+import ForcedUpdateScreen from "@/components/ForcedUpdateScreen";
+import { useForcedUpdateGate } from "@/hooks/useForcedUpdateGate";
 import VehicleChecklistAutoSync from "@/components/VehicleChecklist/VehicleChecklistAutoSync";
 
 // GRO-58 Blend: start loading the bundled Poppins / Open Sans fonts in the background. Never awaited,
@@ -35,6 +37,8 @@ function RootLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = useAuthStore((s) => s.user);
   const segments = useSegments();
+  // Android only. Fail-open until a fresh /v1/health check says the install is below minVersionCode.
+  const forcedUpdate = useForcedUpdateGate();
 
   useEffect(() => {
     initiate();
@@ -104,6 +108,11 @@ function RootLayout() {
       }
     }
   }, [isReady, isAuthenticated, user, segments]);
+
+  if (forcedUpdate.blocked) {
+    // Sign-in and every other screen stay unmounted while the update is required.
+    return <ForcedUpdateScreen onUpdate={forcedUpdate.openStore} />;
+  }
 
   if (!isReady) {
     // vc16: show a moving, branded loading screen while the session is checked, so launch never looks

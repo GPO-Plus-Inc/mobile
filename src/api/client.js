@@ -495,6 +495,9 @@ export function createApiClient({
         "Content-Type": "application/json",
       },
       // Spec LoginRequest: only { email, password } (additionalProperties: false).
+      // Send both values unchanged. The sign-in screen trims the email; this
+      // client must not trim, lowercase, or otherwise rewrite the email or the
+      // password (leading/trailing spaces in a password are significant).
       body: JSON.stringify({ email: email ?? username, password }),
     });
     if (!response.ok) {
