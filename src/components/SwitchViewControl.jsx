@@ -10,7 +10,7 @@ export default function SwitchViewControl() {
   const [menuOpen, setMenuOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const visible = useVisibleStaffTabs();
-  const isAdmin = normalizeRole(user?.role) === "admin";
+  const isAdmin = ["admin", "super admin"].includes(normalizeRole(user?.role));
 
   const currentView = useMemo(() => {
     if (!pathname) return "Technician";

@@ -85,6 +85,10 @@ export const ROLE_CAPABILITIES = freeze({
   // Admin: everything, plus Start on unassigned jobs. The LIST stays assigned-only (not company-wide) until
   // a decision says otherwise (flagged in ROLE-MATRIX.md).
   admin: freeze({ ...all(), listCompanyJobs: false }),
+  // Super Admin: every capability; the API also allows the company-wide job list.
+  "super admin": freeze(all()),
+  // Warehouse Manager: the DSD Driver view and inventory actions.
+  "warehouse manager": FIELD,
   "sales manager": SALES_MANAGER,
 });
 

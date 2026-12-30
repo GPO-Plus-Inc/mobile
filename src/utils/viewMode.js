@@ -10,9 +10,11 @@ const useViewModeStore = create((set) => ({
   setRole: (role) => set({ role }),
 }));
 
-// "dsd" for a DSD Driver (any spelling normalizeRole knows), "technician" for every other role.
+// "dsd" for a DSD Driver, Super Admin or Warehouse Manager (any spelling normalizeRole knows),
+// "technician" for every other role.
+const DSD_VIEW_ROLES = new Set(["dsd driver", "super admin", "warehouse manager"]);
 export function viewRoleFor(userRole) {
-  return normalizeRole(userRole) === "dsd driver" ? "dsd" : "technician";
+  return DSD_VIEW_ROLES.has(normalizeRole(userRole)) ? "dsd" : "technician";
 }
 
 // Same shape as before ({ role, setRole }), but `role` is the effective view mode: an explicit override

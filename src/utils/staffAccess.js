@@ -29,6 +29,8 @@ const ROLE_ALIASES = {
   "sales-manager": "sales manager",
   admin: "admin",
   administrator: "admin",
+  "super admin": "super admin",
+  "warehouse manager": "warehouse manager",
 };
 
 // Roles allowed by EXACT name only (Bryan, Dec 1: Dispatch Manager and Billing Manager may use the
@@ -50,6 +52,10 @@ const DEFAULT_TABS_BY_ROLE = {
   // Dispatch Manager). Since Dec 4 they have no entry here, so they fail closed to the lockout screen like
   // any unknown role. They are never mapped to Dispatch Manager (exact-match rule).
   admin: ["home", "jobs", "photos", "sales", "settings", "scanner"],
+  // Super Admin: every tab (global feature locks still apply). Warehouse Manager: DSD Driver view;
+  // Scanner is the inventory / truck stock tab.
+  "super admin": [...TAB_NAMES],
+  "warehouse manager": ["home", "jobs", "photos", "settings", "scanner"],
   // View-only office roles: no Photos (capture), Sales (off), Scanner. See roleCapabilities.js.
   dispatchManager: ["home", "jobs", "settings"],
   billingManager: ["home", "jobs", "settings"],

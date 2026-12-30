@@ -44,11 +44,12 @@ export function photosErrorCopy(status, fallback = PHOTOS_LOAD_FAILED_COPY) {
 /** Technician and DSD Driver are assigned-only roles: no Driver / Technician filter, never a driverId. */
 export function isAssignedOnlyPhotoRole(role) {
   const n = normalizeRole(role);
-  return n === "technician" || n === "dsd driver";
+  return n === "technician" || n === "dsd driver" || n === "warehouse manager";
 }
 export function canUseDriverPhotoFilter(role) {
-  // Fail closed: only Admin gets the org-wide driver filter.
-  return normalizeRole(role) === "admin";
+  // Fail closed: only Admin and Super Admin get the org-wide driver filter.
+  const n = normalizeRole(role);
+  return n === "admin" || n === "super admin";
 }
 
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
