@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronLeft, ChevronRight, ImageOff, X } from "lucide-react-native";
 import { BLEND, FONT_FAMILY, RADIUS } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
+import { useAuthStore } from "@/utils/auth/store";
+import { photoImageCacheKey } from "@/utils/photoImageCache";
 import {
   driverInitials,
   formatGps,
@@ -32,6 +34,9 @@ function Row({ label, children, testID }) {
 
 function LightboxImage({ photo, alt }) {
   const src = photoFullSrc(photo);
+  // vc27: presigned URLs change per request, so cache by user + photo id + variant.
+  const userId = useAuthStore((s) => s.user && s.user.id);
+  const cacheKey = photoImageCacheKey(userId, photo && photo.id, "full");
   const [failedSrc, setFailedSrc] = useState(null);
   if (!src || failedSrc === src) {
     return (
@@ -44,7 +49,9 @@ function LightboxImage({ photo, alt }) {
   return (
     <Image
       testID="lightbox-img"
-      source={{ uri: src }}
+      source={cacheKey ? { uri: src, cacheKey } : { uri: src }}
+      cachePolicy="memory-disk"
+      recyclingKey={cacheKey}
       accessibilityLabel={alt}
       contentFit="contain"
       style={{ width: "100%", height: "100%" }}
