@@ -13,7 +13,6 @@ import {
 } from "lucide-react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useLocationTracking } from "@/hooks/useLocationTracking";
-import SwitchViewControl from "@/components/SwitchViewControl";
 import useBranding from "@/utils/useBranding";
 import { useAuthStore } from "@/utils/auth/store";
 import { useVisibleStaffTabs } from "@/utils/useVisibleStaffTabs";
@@ -154,7 +153,6 @@ export default function TabLayout() {
       screenOptions={{
         headerShown: true,
         headerRight: caps.gpsTracking ? () => <GPSBadge /> : undefined,
-        headerLeft: () => <SwitchViewControl />,
         headerStyle: {
           backgroundColor: headerColor(header),
         },

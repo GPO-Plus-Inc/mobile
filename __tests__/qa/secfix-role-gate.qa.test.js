@@ -34,7 +34,6 @@ jest.mock("../../src/utils/auth/useAuth", () => {
 });
 jest.mock("../../src/utils/useBranding", () => ({ __esModule: true, default: () => ({ accent: "#123456" }) }));
 jest.mock("../../src/hooks/useLocationTracking", () => ({ useLocationTracking: () => ({}) }));
-jest.mock("../../src/components/SwitchViewControl", () => ({ __esModule: true, default: () => null }));
 const mockWorkStatus = jest.fn(async () => ({ ok: true, data: { isClockedIn: false } }));
 jest.mock("../../src/api/v1", () => ({ v1: { getWorkStatus: (...a) => mockWorkStatus(...a) } }));
 
