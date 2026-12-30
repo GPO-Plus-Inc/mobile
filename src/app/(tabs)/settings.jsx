@@ -72,7 +72,7 @@ export default function SettingsScreen() {
     syncIssues,
     dismissSyncIssue,
     forceSync,
-    clearOfflineData,
+    clearCachedData,
   } = useOfflineSync();
 
   // MQA-24: the Delete account entry is tucked inside a collapsed-by-default "Manage Account" disclosure
@@ -85,11 +85,6 @@ export default function SettingsScreen() {
 
   const connectScanner = () => {
     setIsConnected((prev) => !prev);
-  };
-
-  const clearScannerData = () => {
-    // This would clear any local cached scan data if maintained globally
-    // For now, this acts as a no-op UI confirmation point
   };
 
   return (
@@ -168,7 +163,7 @@ export default function SettingsScreen() {
           syncIssues={syncIssues}
           onDismissIssue={dismissSyncIssue}
           onForceSync={forceSync}
-          onClearOfflineData={clearOfflineData}
+          onClearCache={clearCachedData}
         />
 
         {/* Location Control (roles without tracking.report never get GPS controls) */}
@@ -303,19 +298,6 @@ export default function SettingsScreen() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={clearScannerData}
-            style={{
-              backgroundColor: primary,
-              paddingVertical: 12,
-              borderRadius: 8,
-              alignItems: "center",
-            }}
-          >
-            <Text style={[{ color: "#FFFFFF", fontSize: 16, fontWeight: "600" }, buttonFont]}>
-              Clear All Data
-            </Text>
-          </TouchableOpacity>
         </View>
 
         {/* Settings Options */}

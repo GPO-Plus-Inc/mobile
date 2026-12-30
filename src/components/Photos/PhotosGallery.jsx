@@ -19,6 +19,7 @@ import { useAuthStore } from "@/utils/auth/store";
 import { BLEND, FONT_FAMILY, RADIUS } from "@/constants/brand";
 import { useBrandFont } from "@/theme/fonts";
 import { PhotoLightbox } from "./PhotoLightbox";
+import { photoImageCacheKey } from "@/utils/photoImageCache";
 import {
   EMPTY_FILTER_OPTIONS,
   EMPTY_PHOTO_FILTERS,
@@ -50,8 +51,10 @@ import {
 
 const TEXT_DEBOUNCE_MS = 350;
 
-function Thumb({ photo, alt }) {
+function Thumb({ photo, alt, userId }) {
   const src = photoThumbSrc(photo);
+  // vc27: presigned URLs change per request, so cache by user + photo id + variant.
+  const cacheKey = photoImageCacheKey(userId, photo && photo.id, "thumb");
   const [failedSrc, setFailedSrc] = useState(null);
   if (!src || failedSrc === src) {
     return (
@@ -63,7 +66,9 @@ function Thumb({ photo, alt }) {
   return (
     <Image
       testID="photo-thumb-img"
-      source={{ uri: src }}
+      source={cacheKey ? { uri: src, cacheKey } : { uri: src }}
+      cachePolicy="memory-disk"
+      recyclingKey={cacheKey}
       accessibilityLabel={alt}
       contentFit="cover"
       style={styles.thumb}
@@ -125,6 +130,7 @@ function OptionPicker({ label, value, options, onChange, testID, allLabel }) {
 
 export function PhotosGallery() {
   const role = useAuthStore((s) => s.user && s.user.role);
+  const userId = useAuthStore((s) => s.user && s.user.id);
   const showDriverFilter = canUseDriverPhotoFilter(role);
   const tz = useMemo(() => deviceTimeZone(), []);
   const heading = useBrandFont(FONT_FAMILY.headingBold);
@@ -478,7 +484,7 @@ export function PhotosGallery() {
                         onPress={() => setOpenIndex(idx)}
                         style={styles.photoCard}
                       >
-                        <Thumb photo={p} alt={place} />
+                        <Thumb photo={p} alt={place} userId={userId} />
                         <View style={{ padding: 8 }}>
                           <Text numberOfLines={1} testID="photo-place" style={{ fontWeight: "600", color: BLEND.text, fontSize: 13 }}>{place}</Text>
                           {p.customer && p.customer.name && p.customer.name !== place ? (

@@ -98,3 +98,18 @@ export async function dismissLegacyQueueNotice(storage = AsyncStorage) {
     // ignore
   }
 }
+
+// Settings > Clear Cache: explicit allowlist of refetchable cache entries only.
+// Never includes the pending queue, drafts, photos, location data or session data.
+export const CLEARABLE_CACHE_PREFIXES = Object.freeze([CACHED_DATA_PREFIX, JOB_CACHE_PREFIX]);
+
+export function isClearableCacheKey(key) {
+  return typeof key === "string" && CLEARABLE_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+export async function clearCachedStorage(storage = AsyncStorage) {
+  const keys = await storage.getAllKeys();
+  const toRemove = (keys || []).filter(isClearableCacheKey);
+  if (toRemove.length > 0) await storage.multiRemove(toRemove);
+  return toRemove;
+}

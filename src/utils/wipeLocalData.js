@@ -16,6 +16,7 @@ import { apiClient } from "@/api";
 import { tokenStorage } from "@/api/tokenStorage";
 import { OFFLINE_STORAGE_KEYS } from "@/api/offlineStorage";
 import { queryClient } from "@/utils/queryClient";
+import { clearImageCaches } from "@/utils/imageCache";
 import { resetConfirmedJobStatuses } from "@/utils/jobsListSync";
 import { useAuthStore } from "@/utils/auth/store";
 import { clearCrashBreadcrumbs, setCrashUser } from "@/utils/crashReporting";
@@ -71,18 +72,6 @@ export function collectQueuedFileUris(operations, dirs) {
 
 async function stopBackgroundLocation() {
   await stopBackgroundLocationTask();
-}
-
-async function clearImageCaches() {
-  try {
-    const Image = require("expo-image").Image;
-    await Promise.all([
-      Image?.clearDiskCache?.() || Promise.resolve(),
-      Image?.clearMemoryCache?.() || Promise.resolve(),
-    ]);
-  } catch {
-    // expo-image may be unavailable in tests; not a wipe failure.
-  }
 }
 
 // Reads the queue first, deletes the files, then the storage step clears the queue.
