@@ -75,7 +75,7 @@ export function customerEmailOnFile(job) {
 // QA I-1 (Grokbot's call, Dec 12): who sees the customer's address IN FULL in the dialog. Office roles only: Admin,
 // Dispatch Manager, Sales Manager and Billing Manager (QA's ruling, confirmed by Grokbot). Technician,
 // DSD Driver and any unknown role see it masked (fail closed). Display only: it never changes the request.
-const FULL_CUSTOMER_EMAIL_ROLES = new Set(["admin", "dispatchManager", "billingManager", "sales manager"]);
+const FULL_CUSTOMER_EMAIL_ROLES = new Set(["admin", "super admin", "dispatchManager", "billingManager", "sales manager"]);
 export function seesFullCustomerEmail(role) {
   return FULL_CUSTOMER_EMAIL_ROLES.has(normalizeRole(role));
 }

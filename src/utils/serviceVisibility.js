@@ -55,7 +55,7 @@ export function isTechnicianRole(role) {
 // Roles are matched with the app's normalizeRole, so Dispatch Manager and Billing Manager count only
 // with their exact names (the staff gate's exact-match rule); any other spelling is unrecognized.
 const OFFICE_ROLES_SEEING_HIDDEN_SERVICES = Object.freeze(
-  new Set(["admin", "sales manager", "dispatchManager", "billingManager"]),
+  new Set(["admin", "super admin", "sales manager", "dispatchManager", "billingManager"]),
 );
 
 export function roleMaySeeHiddenServices(role) {
