@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { View, Text, TouchableOpacity, Alert } from "react-native";
 import { BLEND } from "@/constants/brand";
 import { SYNC_REFRESH_FAILED_MESSAGE as SYNC_REFRESH_FAILED } from "@/hooks/useOfflineSync";
@@ -14,6 +14,14 @@ import {
   Download,
 } from "lucide-react-native";
 
+const CLEAR_CACHE_MESSAGES = Object.freeze({
+  OK: "Cache cleared. Your data is up to date.",
+  OFFLINE: "Connect to the internet to clear the cache.",
+  REFRESH_FAILED: "Cache cleared, but the latest data couldn't be loaded. Try Sync Now again.",
+  CLEAR_FAILED: "Couldn't clear all of the cache. Try again. Unsynced work is kept.",
+  UNAVAILABLE: "Couldn't clear the cache right now. Try again.",
+});
+
 export function OfflineSyncStatus({
   isOnline,
   isSyncing,
@@ -25,7 +33,7 @@ export function OfflineSyncStatus({
   syncIssues = [],
   onDismissIssue,
   onForceSync,
-  onClearOfflineData,
+  onClearCache,
 }) {
   const formatLastSyncTime = (time) => {
     if (!time) return "Never";
@@ -57,16 +65,48 @@ export function OfflineSyncStatus({
     else setSyncResult("Sync complete. Your data is up to date.");
   };
 
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheMessage, setCacheMessage] = useState(null);
+  const clearingCacheRef = useRef(false);
+  const clearOnlineRef = useRef(isOnline);
+  useEffect(() => {
+    clearOnlineRef.current = isOnline;
+  }, [isOnline]);
+
+  const confirmClearCache = async () => {
+    if (clearingCacheRef.current || typeof onClearCache !== "function") return;
+    if (!clearOnlineRef.current) {
+      setCacheMessage(CLEAR_CACHE_MESSAGES.OFFLINE);
+      return;
+    }
+    clearingCacheRef.current = true;
+    setClearingCache(true);
+    setSyncResult(null);
+    setCacheMessage(null);
+    let r;
+    try {
+      r = await onClearCache();
+    } catch {
+      r = null;
+    }
+    if (r && r.ok) setCacheMessage(CLEAR_CACHE_MESSAGES.OK);
+    else if (r && Object.prototype.hasOwnProperty.call(CLEAR_CACHE_MESSAGES, r.code))
+      setCacheMessage(CLEAR_CACHE_MESSAGES[r.code]);
+    else setCacheMessage(CLEAR_CACHE_MESSAGES.CLEAR_FAILED);
+    clearingCacheRef.current = false;
+    setClearingCache(false);
+  };
+
   const handleClearData = () => {
+    if (!isOnline || clearingCacheRef.current) return;
     Alert.alert(
-      "Clear Offline Data?",
-      "This will remove all pending sync operations and cached data. This action cannot be undone.",
+      "Clear cache?",
+      "This removes saved job and image data from this device and downloads fresh copies. Unsynced work, photos and location updates are kept.",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Clear Data",
-          style: "destructive",
-          onPress: onClearOfflineData,
+          text: "Clear Cache",
+          onPress: confirmClearCache,
         },
       ],
     );
@@ -288,29 +328,43 @@ export function OfflineSyncStatus({
         </TouchableOpacity>
 
         <TouchableOpacity
+          testID="clear-cache"
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !isOnline || clearingCache }}
           onPress={handleClearData}
+          disabled={!isOnline || clearingCache}
           style={{
             flex: 1,
-            backgroundColor: "#EF4444",
+            backgroundColor: !isOnline || clearingCache ? BLEND.disabled : BLEND.primary,
             borderRadius: 8,
             padding: 12,
             alignItems: "center",
             flexDirection: "row",
             justifyContent: "center",
+            opacity: !isOnline || clearingCache ? 0.6 : 1,
           }}
         >
-          <AlertTriangle size={16} color="white" style={{ marginRight: 8 }} />
+          <RefreshCw size={16} color={BLEND.onPrimary} style={{ marginRight: 8 }} />
           <Text
             style={{
-              color: "white",
+              color: BLEND.onPrimary,
               fontWeight: "600",
               fontSize: 14,
             }}
           >
-            Clear Data
+            {clearingCache ? "Clearing..." : "Clear Cache"}
           </Text>
         </TouchableOpacity>
       </View>
+      {!isOnline ? (
+        <Text testID="clear-cache-offline" style={{ fontSize: 12, color: BLEND.textSecondary, marginTop: 10 }}>
+          {CLEAR_CACHE_MESSAGES.OFFLINE}
+        </Text>
+      ) : cacheMessage ? (
+        <Text testID="clear-cache-result" style={{ fontSize: 13, color: cacheMessage === CLEAR_CACHE_MESSAGES.OK ? BLEND.textSecondary : BLEND.alert, marginTop: 10 }}>
+          {cacheMessage}
+        </Text>
+      ) : null}
       {syncResult && !isSyncing ? (
         <Text testID="sync-result" style={{ fontSize: 13, color: "#374151", marginTop: 10 }}>
           {syncResult}

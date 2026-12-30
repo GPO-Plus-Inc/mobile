@@ -21,6 +21,7 @@ import { apiClient } from "@/api";
 import {
   OFFLINE_STORAGE_KEYS,
   clearOfflineStorage,
+  clearCachedStorage,
   armLegacyQueueNotice,
   readLegacyQueueNotice,
   dismissLegacyQueueNotice,
@@ -39,7 +40,7 @@ import {
   dismissSyncIssue as dismissStoredSyncIssue,
   SYNC_FAILED_MESSAGE,
 } from "@/api/offlineQueueStore";
-import { setNetworkReachable, onNetworkChange } from "@/utils/networkState";
+import { setNetworkReachable, onNetworkChange, isProbablyOnline } from "@/utils/networkState";
 import { offlineStatusQueueEnabled } from "@/utils/featureLocks";
 import { enqueueStatusAction, replayStatusQueue } from "@/utils/statusQueue";
 import {
@@ -50,6 +51,8 @@ import {
   LocalFileError,
 } from "@/utils/signatureFile";
 import { refreshServerState, notifyServerRefresh } from "@/utils/syncRefresh";
+import { queryClient } from "@/utils/queryClient";
+import { clearImageCaches } from "@/utils/imageCache";
 import { recordPhotoQueueOutcomes } from "@/utils/photoQueueOutcomes";
 import { currentOwner } from "@/utils/sessionOwner";
 import { deleteStagedPhotoFiles } from "@/hooks/usePhotoCapture";
@@ -645,6 +648,48 @@ export function useOfflineSync() {
     }
   };
 
+  // Settings > Clear Cache. Removes only allowlisted caches and pulls fresh server data.
+  // Pull only: never replays, rewrites or deletes queued work or local photo files.
+  const clearingCacheRef = useRef(false);
+  const clearCachedData = async () => {
+    const offline = () => !onlineRef.current || !isProbablyOnline();
+    if (offline()) return { ok: false, code: "OFFLINE" };
+    if (isLocalWipeInProgress() || clearingCacheRef.current) return { ok: false, code: "UNAVAILABLE" };
+    clearingCacheRef.current = true;
+    const epoch = getSessionEpoch();
+    const stale = () => isLocalWipeInProgress() || epoch !== getSessionEpoch();
+    try {
+      let cleared = true;
+      try {
+        await clearCachedStorage();
+      } catch {
+        cleared = false;
+      }
+      if (stale()) return { ok: false, code: "UNAVAILABLE" };
+      try {
+        await clearImageCaches();
+      } catch {
+        cleared = false;
+      }
+      if (stale()) return { ok: false, code: "UNAVAILABLE" };
+      // Pull fresh data even after a partial clear, so removed entries are downloaded again.
+      const pulled = await refreshServerState();
+      if (stale()) return { ok: false, code: "UNAVAILABLE" };
+      notifyServerRefresh({ reason: "clear-cache" });
+      const queryFailed = queryClient
+        .getQueryCache()
+        .findAll({ type: "active" })
+        .some((q) => q.state.status === "error" || q.state.fetchStatus === "paused");
+      if (!cleared) return { ok: false, code: "CLEAR_FAILED" };
+      if (!pulled || queryFailed) return { ok: false, code: "REFRESH_FAILED" };
+      return { ok: true };
+    } catch {
+      return { ok: false, code: "CLEAR_FAILED" };
+    } finally {
+      clearingCacheRef.current = false;
+    }
+  };
+
   // Helper functions for common operations
   const queueLocationUpdate = async (locationData) => {
     return await queueOperation({
@@ -763,6 +808,7 @@ export function useOfflineSync() {
     syncWhenOnline,
     forceSync,
     clearOfflineData,
+    clearCachedData,
     checkConnectivity,
 
     // Helper functions
